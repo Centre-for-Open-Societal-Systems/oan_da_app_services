@@ -646,6 +646,7 @@ spec:
 {{- end }}
 {{- end }}
       paths:
+      - /v1/da-services/charts/visits
       - /v1/da-services/health
       methods:
       - GET
@@ -761,13 +762,13 @@ spec:
       - /v1/da-services/agent-imports/template
       - /v1/da-services/agents
       - /v1/da-services/agents/:da_id
+      - /v1/da-services/agents/my-team
+      - /v1/da-services/agents/my-team/tree
       - /v1/da-services/assignments
       - /v1/da-services/assignments/coverage
-      - /v1/da-services/assignments/me
       - /v1/da-services/attendance-punches
       - /v1/da-services/attendance-punches/today
       - /v1/da-services/beneficiary-segments
-      - /v1/da-services/crop-sown/geo-level-values
       - /v1/da-services/crop-sown/intake-form
       - /v1/da-services/dashboard/summary
       - /v1/da-services/dashboard/today
@@ -785,6 +786,8 @@ spec:
       - /v1/da-services/farmers/:farmer_id/profile
       - /v1/da-services/farmers/:farmer_id/update-status
       - /v1/da-services/farmers/:farmer_id/visits
+      - /v1/da-services/farmers/:internal_id/details
+      - /v1/da-services/farmers/:internal_id/land_details
       - /v1/da-services/farmers/registrations/:submission_id
       - /v1/da-services/gatherings
       - /v1/da-services/gatherings/:gathering_id
@@ -796,10 +799,7 @@ spec:
       - /v1/da-services/grievances/:ticket_id/timeline
       - /v1/da-services/grievances/options
       - /v1/da-services/grievances/summary
-      - /v1/da-services/livestock/geo-level-values
       - /v1/da-services/livestock/intake-form
-      - /v1/da-services/master/areas
-      - /v1/da-services/master/kebeles
       - /v1/da-services/me
       - /v1/da-services/notifications
       - /v1/da-services/profile/agents/:da_id
@@ -808,12 +808,11 @@ spec:
       - /v1/da-services/profile/change-requests/:request_id
       - /v1/da-services/profile/change-requests/:request_id/file
       - /v1/da-services/profile/documents/:document_id
-      - /v1/da-services/profile/me
+      - /v1/da-services/profile/my_profile
       - /v1/da-services/rbac-assignments
       - /v1/da-services/rbac-assignments/:assignment_id
       - /v1/da-services/registries/:registry/field-options
       - /v1/da-services/registries/:registry/intake-form
-      - /v1/da-services/registries/:registry/places
       - /v1/da-services/registries/:registry/registers
       - /v1/da-services/reports/activity
       - /v1/da-services/surveys
