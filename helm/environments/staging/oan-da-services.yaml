@@ -19,6 +19,14 @@ frappe:
   dbHost: oan-frappe-common-db-postgresql-subchart.frappe-common.svc.cluster.local
   dbRootUser: postgres
 
+  # The da-app namespace enforces the Pod Security "restricted" profile, which rejects the chart default
+  # (capabilities.add: [CAP_CHOWN]): no Pod is created and the install stalls. Same override as grievance on QA.
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      add: []
+      drop: [ALL]
+
   # QA is one shared node: at most two of each Pod (the chart defaults allow three).
   nginx:
     autoscaling:
