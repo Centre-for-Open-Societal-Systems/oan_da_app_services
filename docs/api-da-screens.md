@@ -285,8 +285,9 @@ Queued/Skipped log rows and enqueues a stub job.
 | Element | API | Source |
 |---|---|---|
 | Plan | `POST /gatherings` body: `user` (required), `title`, `scheduled_at` (or `date`+`time`), `location {name, landmark?, lat?, lng?}`, `farmers[{farmer_id, farmer_name, phone}]` (1–20, all required), `notify_farmers_sms`, `client_op_id` → `{name, status: Planned, attendees[], sms_logs[], location}` (address + geo stamped) | ours: DA Gathering (+ Attendee, SMS Log children) |
-| List | `GET /gatherings?date\|from&to&status&da_id&region&zone&woreda&kebele&limit&start` | ours |
+| List | `GET /gatherings?date\|from&to&status&da_id&region&zone&woreda&kebele&limit&start`. Rows carry the Visit Planner keys `visit_type: Gathering`, `physical_status`, `ui_status`, `planner_status` (`scheduled` / `completed` / `overdue`) | ours |
 | Detail | `GET /gatherings/{id}` | ours |
+| Complete | `POST /gatherings/{id}/complete` → `status: Completed`, `completed_at` | ours |
 | Cancel | `POST /gatherings/{id}/cancel {reason}` → `status: Cancelled` | ours |
 | Farmer picker | `GET /farmers` (Farmer Registry search, geo filters from User Permissions) | Farmer Registry |
 

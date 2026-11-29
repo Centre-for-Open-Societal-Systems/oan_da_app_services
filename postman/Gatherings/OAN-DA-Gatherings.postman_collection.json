@@ -222,6 +222,44 @@
           }
         },
         {
+          "name": "List gatherings for the Visit Planner (date range)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const rows = (pm.response.json() || {}).data || [];",
+                  "pm.test(\"rows carry the visit planner keys\", function () {",
+                  "  rows.forEach(function (row) {",
+                  "    pm.expect(row.visit_type).to.eql(\"Gathering\");",
+                  "    pm.expect(row.physical_status).to.be.oneOf([\"Planned\", \"Completed\", \"Cancelled\"]);",
+                  "    pm.expect(row.planner_status).to.be.oneOf([\"scheduled\", \"completed\", \"overdue\"]);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/gatherings?from=2026-11-23&to=2026-11-29&status=Planned",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "da-services", "gatherings"],
+              "query": [
+                { "key": "from", "value": "2026-11-23" },
+                { "key": "to", "value": "2026-11-29" },
+                { "key": "status", "value": "Planned" },
+                { "key": "da_id", "value": "{{da_id}}", "disabled": true }
+              ]
+            },
+            "description": "One calendar week, as the Visit Planner asks for visits. Each row carries visit_type \"Gathering\", physical_status and ui_status (Planned / Completed / Cancelled) and planner_status (completed, overdue when a Planned gathering's time has passed, else scheduled)."
+          }
+        },
+        {
           "name": "Get gathering",
           "event": [
             {
@@ -280,6 +318,35 @@
             },
             "url": "{{base_url}}/api/v1/da-services/gatherings/{{gathering_id}}/cancel",
             "description": "POST /gatherings/<id>/cancel — Planned → Cancelled."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Complete",
+      "item": [
+        {
+          "name": "Complete gathering",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Complete returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Status Completed\", function () { pm.expect(data.status).to.eql(\"Completed\"); });",
+                  "pm.test(\"Planner reads it as completed\", function () { pm.expect(data.planner_status).to.eql(\"completed\"); });",
+                  "pm.test(\"completed_at is set\", function () { pm.expect(data.completed_at).to.be.a(\"string\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/da-services/gatherings/{{gathering_id}}/complete",
+            "description": "POST /gatherings/<id>/complete — Planned → Completed, stamps completed_at. No body. Needs a Planned gathering: plan a new one first, a cancelled or completed gathering is refused (400)."
           }
         }
       ]
