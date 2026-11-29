@@ -393,7 +393,7 @@ ENDSSH
             when { beforeAgent true; branch 'staging' }
             steps {
                 sh '''
-                    url="https://da-services.qa.oanstaging.com/api/v1/da-services/health"
+                    url="https://da-services.qa.oanstaging.com/v1/da-services/health"
                     for i in $(seq 1 20); do
                         body=$(curl -skL -m 10 "$url" || true)
                         echo "attempt $i: $url -> $body"
