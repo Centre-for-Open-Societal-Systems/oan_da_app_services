@@ -1,8 +1,9 @@
-"""v1 gatherings: plan, list, detail, cancel.
+"""v1 gatherings: plan, list, detail, complete, cancel.
 
 POST /api/v1/da-services/gatherings                 plan a gathering (201)
 GET  /api/v1/da-services/gatherings?date|from&to&status&da_id&region&zone&woreda&kebele&limit&start
 GET  /api/v1/da-services/gatherings/<gathering_id>  one gathering
+POST /api/v1/da-services/gatherings/<gathering_id>/complete
 POST /api/v1/da-services/gatherings/<gathering_id>/cancel  {reason}
 
 Plan requires FE ``user`` (User Link) and ``farmers[]`` with ``farmer_id``,
@@ -149,6 +150,14 @@ def list_gatherings(**kwargs):
 def get_gathering(gathering_id: str, **kwargs):
 	gathering = gatherings_service.get_gathering(gathering_id)
 	return success_response(data=gathering)
+
+
+@route("/gatherings/<gathering_id>/complete", methods=("POST",), summary="Mark a planned gathering completed")
+@frappe.whitelist(methods=["POST"])
+@handle_api_errors
+def complete(gathering_id: str, **kwargs):
+	gathering = gatherings_service.complete_gathering(gathering_id)
+	return success_response(data=gathering, message="Gathering completed")
 
 
 @route("/gatherings/<gathering_id>/cancel", methods=("POST",), summary="Cancel a planned gathering")

@@ -256,6 +256,61 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 		rows_out_of_scope, _ = gatherings.list_gatherings(kebele=self.geo["kebele"])
 		self.assertNotIn(self.gathering["name"], {row["name"] for row in rows_out_of_scope})
 
+	def test_rows_carry_the_visit_planner_keys(self):
+		keys = ("visit_type", "physical_status", "ui_status", "planner_status")
+		expected = ("Gathering", "Planned", "Planned", "scheduled")
+		self.assertEqual(tuple(self.gathering[key] for key in keys), expected)
+		rows, _ = gatherings.list_gatherings(da_id="DA-000001")
+		row = next(row for row in rows if row["name"] == self.gathering["name"])
+		self.assertEqual(tuple(row[key] for key in keys), expected)
+
+	def test_a_planned_gathering_in_the_past_is_overdue_and_a_cancelled_one_is_not(self):
+		past = gatherings.plan_gathering(
+			title="Held last week",
+			scheduled_at=f"{add_days(today(), -7)} 09:00:00",
+			farmers=_farmers(F_IN),
+			location=_location(),
+			user=DA1,
+		)
+		self.assertEqual(past["planner_status"], "overdue")
+		self.assertEqual(past["physical_status"], "Planned")
+
+		cancelled = gatherings.cancel_gathering(past["name"], reason="Rain")
+		self.assertEqual(cancelled["physical_status"], "Cancelled")
+		self.assertEqual(cancelled["ui_status"], "Cancelled")
+		self.assertEqual(cancelled["planner_status"], "scheduled")
+
+	def test_complete_transition(self):
+		result = gatherings.complete_gathering(self.gathering["name"])
+		self.assertEqual(result["status"], "Completed")
+		self.assertEqual(result["planner_status"], "completed")
+		self.assertEqual(result["ui_status"], "Completed")
+		self.assertTrue(result["completed_at"])
+		# Completed is final: it cannot be completed again or cancelled.
+		with self.assertRaises(frappe.ValidationError):
+			gatherings.complete_gathering(self.gathering["name"])
+		with self.assertRaises(frappe.ValidationError):
+			gatherings.cancel_gathering(self.gathering["name"], reason="late")
+
+	def test_a_cancelled_gathering_cannot_be_completed(self):
+		gatherings.cancel_gathering(self.gathering["name"], reason="Rain")
+		with self.assertRaises(frappe.ValidationError):
+			gatherings.complete_gathering(self.gathering["name"])
+
+	def test_complete_is_refused_outside_the_callers_scope(self):
+		frappe.set_user(DA3)
+		with self.assertRaises(frappe.PermissionError):
+			gatherings.complete_gathering(self.gathering["name"])
+		frappe.set_user(ADMIN)
+		self.assertEqual(frappe.db.get_value("DA Gathering", self.gathering["name"], "status"), "Planned")
+
+	def test_list_filters_completed(self):
+		gatherings.complete_gathering(self.gathering["name"])
+		rows, _ = gatherings.list_gatherings(da_id="DA-000001", status="Completed")
+		self.assertEqual([row["name"] for row in rows], [self.gathering["name"]])
+		planned, _ = gatherings.list_gatherings(da_id="DA-000001", status="Planned")
+		self.assertNotIn(self.gathering["name"], {row["name"] for row in planned})
+
 	def test_get_gathering(self):
 		result = gatherings.get_gathering(self.gathering["name"])
 		self.assertEqual(result["name"], self.gathering["name"])

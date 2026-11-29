@@ -45,8 +45,10 @@ Do not hardcode fixture farmers or invent kebele codes in the page.
 | API | UI use |
 | --- | --- |
 | `name` | Gathering id |
-| `status` | Planned / Cancelled chip |
+| `status` | Planned / Completed / Cancelled chip |
 | `scheduled_at` | Calendar / detail |
+| `completed_at` | Set by `POST /gatherings/{id}/complete` ("Mark completed" on a Planned gathering) |
+| `visit_type` (`Gathering`), `physical_status`, `ui_status`, `planner_status` | Visit Planner card next to the visits: `scheduled` / `completed` / `overdue` dot, hide `Cancelled`. Use `title` as the card name |
 | `location` | Venue card |
 | `attendees[].farmer_id/name/phone/sms_status` | Invitee list + SMS state |
 | `sms_logs[]` | Ops / debug (optional) |
