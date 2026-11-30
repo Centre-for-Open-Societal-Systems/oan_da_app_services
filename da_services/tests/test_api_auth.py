@@ -167,11 +167,20 @@ class TestMe(_Base):
 		frappe.set_user("Administrator")
 		ensure_root()
 		frappe.db.delete("DA Hierarchy", {"user": SUP})
+		# designation links to DA Position; this test's own position, not a synced one.
+		if not frappe.db.exists("DA Position", "ZZTEST_WOREDA_SUPERVISOR"):
+			frappe.get_doc(
+				{
+					"doctype": "DA Position",
+					"position_code": "ZZTEST_WOREDA_SUPERVISOR",
+					"position_name": "Woreda Supervisor",
+				}
+			).insert(ignore_permissions=True)
 		frappe.get_doc(
 			{
 				"doctype": "DA Hierarchy",
 				"user": SUP,
-				"designation": "Woreda Supervisor",
+				"designation": "ZZTEST_WOREDA_SUPERVISOR",
 				"region": "ET04",
 				"zone": "ET04-Z01",
 				"woreda": "ET04-W01",
@@ -180,7 +189,7 @@ class TestMe(_Base):
 
 		frappe.set_user(SUP)
 		d = me_api.get_me()["data"]
-		self.assertEqual(d["designation"], "Woreda Supervisor")
+		self.assertEqual(d["designation"], "ZZTEST_WOREDA_SUPERVISOR")
 		self.assertEqual(d["region"], {"id": "ET04", "name": "Oromia"})
 		self.assertEqual(d["zone"], {"id": "ET04-Z01", "name": "West Shewa"})
 		self.assertEqual(d["woreda"], {"id": "ET04-W01", "name": "Bako Tibe"})
