@@ -28,7 +28,7 @@ Administrator, Communications Officer). The auth store keeps `user {id, name, em
 
 | Field | Type | Why |
 |---|---|---|
-| `role` | one of the five codes above | the frontend switches dashboards and nav on a single role |
+| `role` | one of the five codes above; with several roles, the first in `Admin`, `Executive`, `Supervisor`, `CommsOfficer`, `DA` | the frontend switches dashboards and nav on a single role |
 | `agent.da_id`, `agent.full_name`, `agent.kebele`, `agent.woreda`, `agent.region`, `agent.phone`, `agent.specialisation`, `agent.education_tier`, `agent.joined_at`, `agent.farmer_count`, `agent.active_status` | from Registry projection | header, footer, My Teams, Assignments |
 | `menu` | list of nav hrefs | must use the frontend's hrefs (next table), not our current section names |
 
