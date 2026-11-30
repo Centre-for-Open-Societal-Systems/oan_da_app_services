@@ -371,29 +371,28 @@ Unassigned / Breaching SLA / Resolved (30d).
 | Actions | `POST /issues/{id}/assign {assignee, note}`, `/request-info {note}`, `/resolve {note}`, `/reopen {note}` | ours; reporter notified (SMS/app) |
 | Assignee list | `GET /issues/assignees` (Supervisor, desks) | ours: DA Reference Value |
 
-### 2.14 Knowledge Base (`/knowledge`, `/knowledge/{id}`) and Broadcast (`/broadcast`)
+### 2.14 Knowledge Base (`/knowledge-base/...`) and Broadcast (`/broadcast`)
 
-`Article {id, title, category (Crop production | Livestock | Soil & water | Pest & disease | Markets & credit |
-Advisory), summary, body[], snippet (SMS ≤160), languages (en | am), updatedAt, author, sends}`;
-`KnowledgeVideo {id, title, category, summary, url, image, imageCredit}`; Create snippet (Supervisor, Admin,
-Comms): `{title, category, snippet}`. Send to farmers → `Dispatch`.
-Broadcast: `Signal {id, source (Knowledge | Emergency | Weather | Informational | Grievance), title, detail,
-receivedAt, severity (Info | Warning | Critical), status (New | Dismissed | Dispatched)}`, `Dispatch {id, message,
-source, channels (SMS | Telegram)[], audience, recipients, dispatchedBy, dispatchedAt, delivery {delivered,
-failed, pending}, evidence?}`; audiences include "My linked farmers" and kebele groups.
+Backend contract: [knowledge-base-integration.md](knowledge-base-integration.md). Postman: `postman/DA-Services/`.
+
+`Article {name, title, category (KB Category category_id), summary, languages[], status, send_count, audience_scopes[]}`;
+`KnowledgeVideo {name, title, category (category_id), youtube_url, status, audience_scopes[]}`;
+`KB Category {category_id (KB-CAT-#####), category_name (unique label), category_name_am, color, sort_order, enabled}`.
+
+Broadcast (prototype / later): `Signal`, `Dispatch` — audiences include "My linked farmers" and kebele groups.
 
 | Element | API | Source |
 |---|---|---|
-| Articles + categories + search | `GET /knowledge/articles?category&q&lang`, `GET /knowledge/articles/{id}` | ours: DA Knowledge Article (§7 of data-model) |
-| Videos | `GET /knowledge/videos` | ours (curated links) |
-| Create snippet | `POST /knowledge/articles` (Supervisor/Admin/Comms) | ours |
+| Categories (tabs) | `GET /knowledge-base/categories?enabled=` → rows with `category_id` + `enabled` (optional filter); `POST /knowledge-base/categories` (`category_name` required; optional `enabled`); `PATCH /knowledge-base/categories/{category_id}` | ours: KB Category |
+| Articles | `GET/POST /knowledge-base/articles`, `GET/PATCH /knowledge-base/articles/{id}` (`category` = `category_id`) | ours: KB Article |
+| Videos | `GET/POST /knowledge-base/videos`, `GET/PATCH /knowledge-base/videos/{id}` | ours: KB Video |
 | Send to farmers (DA: own linked farmers only) | `POST /broadcasts {article_id | message, channels[], audience {type: my_farmers / kebele / segment, id}, evidence[]}` → dispatch id | ours: DA Broadcast Dispatch → SMS/Telegram gateway |
 | Dispatch history + delivery | `GET /broadcasts?source&audience&channel`, `GET /broadcasts/{id}` | ours + gateway callbacks |
 | Signals inbox (Comms/Admin/Supervisor) | `GET /signals`, `POST /signals/{id}/dismiss`, `POST /signals/{id}/dispatch` | ours + external feeds (NMA weather, plant health, Grievance) |
 
 **Finding:** FSD gives broadcast to the Communications Officer. The prototype lets a DA dispatch to "My linked
 farmers" and kebele groups. Allow it only for the DA's own linked farmers, with the article's approved snippet;
-free-text broadcast stays with Comms/Admin.
+free-text broadcast stays with Comms/Admin. Category write (create/update) is Admin / Comms / System Manager per KB Category DocPerm.
 
 ### 2.15 Performance (`/performance`, `/performance/kpi-entry`)
 
