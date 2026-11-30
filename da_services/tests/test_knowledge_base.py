@@ -447,24 +447,32 @@ class TestKnowledgeBase(IntegrationTestCase):
 
 	# -- API: categories -----------------------------------------------------------
 
-	def test_categories_list_only_enabled_in_sort_order(self):
+	def test_categories_list_filters_enabled_and_sort_order(self):
 		frappe.set_user("Administrator")
 		cat_id = _category_id()
 		frappe.db.set_value("KB Category", cat_id, "sort_order", -1)  # sorts first
 		_commit()
 		for user in (READER_W01, COMMS, WRITER):
 			frappe.set_user(user)
-			res = category_api.list_categories()
-			self.assertEqual(_code(res), "ok", user)
-			ids = [r["category_id"] for r in res["data"]]
-			labels = [r["category_name"] for r in res["data"]]
+			enabled_only = category_api.list_categories(enabled=1)
+			self.assertEqual(_code(enabled_only), "ok", user)
+			ids = [r["category_id"] for r in enabled_only["data"]]
+			labels = [r["category_name"] for r in enabled_only["data"]]
 			self.assertEqual(ids[0], cat_id, user)
 			self.assertEqual(labels[0], CATEGORY, user)
-			self.assertNotIn(CATEGORY_OFF, labels, user)  # disabled is hidden, even for writers
-			self.assertEqual(res["meta"]["count"], len(ids))
+			self.assertNotIn(CATEGORY_OFF, labels, user)
+			self.assertEqual(enabled_only["meta"]["count"], len(ids))
+
+			disabled_only = category_api.list_categories(enabled=0)
+			self.assertIn(CATEGORY_OFF, [r["category_name"] for r in disabled_only["data"]], user)
+			self.assertNotIn(CATEGORY, [r["category_name"] for r in disabled_only["data"]], user)
+
+			all_rows = category_api.list_categories()
+			names = {r["category_name"] for r in all_rows["data"]}
+			self.assertTrue({CATEGORY, CATEGORY_OFF} <= names, user)
 		self.assertEqual(
-			set(res["data"][0]),
-			{"category_id", "category_name", "category_name_am", "color", "sort_order"},
+			set(enabled_only["data"][0]),
+			{"category_id", "category_name", "category_name_am", "color", "sort_order", "enabled"},
 		)
 
 	def test_categories_list_needs_a_kb_role(self):

@@ -25,7 +25,7 @@ Rules:
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/knowledge-base/categories` | Enabled only. Ordered by `sort_order`, then `category_name`. |
+| GET | `/knowledge-base/categories` | Optional query `enabled=0\|1`. Omit to return all. Ordered by `sort_order`, then `category_name`. |
 | POST | `/knowledge-base/categories` | 201. Body requires `category_name`. Optional: `category_name_am`, `color`, `sort_order`, `enabled`. |
 | PATCH | `/knowledge-base/categories/<category_id>` | Partial update. All body fields optional. |
 
@@ -49,7 +49,7 @@ Rules:
 }
 ```
 
-List omits `enabled` (only enabled rows are returned). Create / update include `enabled`.
+List / create / update include `enabled`. Filter list with query `enabled=0` or `enabled=1`.
 
 Existing rows created before autoname change keep their prior document names; GET still returns those as `category_id`. New creates use `KB-CAT-#####`.
 

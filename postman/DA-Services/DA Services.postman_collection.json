@@ -169,7 +169,7 @@
               }
             ],
             "url": {
-              "raw": "{{base_url}}api/v1/da-services/knowledge-base/categories",
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/categories?enabled=1",
               "host": [
                 "{{base_url}}api"
               ],
@@ -178,9 +178,16 @@
                 "da-services",
                 "knowledge-base",
                 "categories"
+              ],
+              "query": [
+                {
+                  "key": "enabled",
+                  "value": "1",
+                  "description": "Optional. 1 = enabled only, 0 = disabled only. Omit for all."
+                }
               ]
             },
-            "description": "Enabled categories only. Each row includes category_id (auto-generated document name)."
+            "description": "Optional query enabled=0|1 (omit for all). Each row includes category_id and enabled."
           },
           "response": []
         },

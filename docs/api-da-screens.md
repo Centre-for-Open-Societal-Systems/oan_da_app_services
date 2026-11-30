@@ -379,7 +379,7 @@ Broadcast (prototype / later): `Signal`, `Dispatch` — audiences include "My li
 
 | Element | API | Source |
 |---|---|---|
-| Categories (tabs) | `GET /knowledge-base/categories` → rows with `category_id`; `POST /knowledge-base/categories` (`category_name` required); `PATCH /knowledge-base/categories/{category_id}` | ours: KB Category |
+| Categories (tabs) | `GET /knowledge-base/categories?enabled=` → rows with `category_id` + `enabled` (optional filter); `POST /knowledge-base/categories` (`category_name` required; optional `enabled`); `PATCH /knowledge-base/categories/{category_id}` | ours: KB Category |
 | Articles | `GET/POST /knowledge-base/articles`, `GET/PATCH /knowledge-base/articles/{id}` (`category` = `category_id`) | ours: KB Article |
 | Videos | `GET/POST /knowledge-base/videos`, `GET/PATCH /knowledge-base/videos/{id}` | ours: KB Video |
 | Send to farmers (DA: own linked farmers only) | `POST /broadcasts {article_id | message, channels[], audience {type: my_farmers / kebele / segment, id}, evidence[]}` → dispatch id | ours: DA Broadcast Dispatch → SMS/Telegram gateway |
