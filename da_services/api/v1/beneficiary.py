@@ -6,9 +6,9 @@ PATCH /api/v1/da-services/beneficiary-segments/{id}   any of {"title", "short_de
 
 The list returns the active (``is_active = 1``) Beneficiary Segment rows, newest first. ``search`` matches title or
 short description. ``get_count=true`` adds each segment's Farmer Beneficiary count. ``include_inactive=true`` adds the
-switched-off segments and ``is_active`` to each row, for an administrator only.
+switched-off segments and ``is_active`` to each row, for a caller with write permission on the DocType.
 
-Creating and changing a segment is for an administrator (OAN Administrator / System Manager).
+Who may create and change a segment is the DocType's role permission; Frappe validates the fields.
 """
 
 from __future__ import annotations
@@ -20,15 +20,12 @@ from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields, truthy
-from da_services.services.da_service import ADMIN_ROLES
 from da_services.utils.permissions import require_permission
 
 DOCTYPE = "Beneficiary Segment"
 FIELDS = ["name", "title", "short_desc", "long_desc"]
 # What a create / update body may carry.
 SEGMENT_INPUT = ("title", "short_desc", "long_desc", "is_active")
-# Title and Short Description are Frappe "Data" fields.
-SEGMENT_TEXT_MAX = 140
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 
@@ -51,8 +48,8 @@ def list_beneficiary_segments(search=None, limit=None, start=None, get_count=Non
 	default 100), ``start`` (offset, default 0), ``get_count`` (true / 1 adds
 	``farmer_beneficiary_count`` to each row: the Farmer Beneficiaries the caller may read,
 	or null when the caller has no read permission on Farmer Beneficiary) and
-	``include_inactive`` (true / 1: an administrator also gets the inactive segments, and
-	``is_active`` on each row; ignored for everyone else).
+	``include_inactive`` (true / 1: a caller with write permission on the DocType also gets the
+	inactive segments, and ``is_active`` on each row; ignored for everyone else).
 
 	Returns:
 	    {
@@ -64,10 +61,10 @@ def list_beneficiary_segments(search=None, limit=None, start=None, get_count=Non
 
 	search = (search or frappe.form_dict.get("search") or "").strip()[:80]
 	get_count = truthy(get_count if get_count is not None else frappe.form_dict.get("get_count"))
-	# Inactive segments are shown to an administrator only: they manage them, nobody else can use them.
+	# Inactive segments are for the roles that manage them (write on the DocType); nobody else can use them.
 	if include_inactive is None:
 		include_inactive = frappe.form_dict.get("include_inactive")
-	include_inactive = truthy(include_inactive) and _is_segment_admin()
+	include_inactive = truthy(include_inactive) and frappe.has_permission(DOCTYPE, "write")
 	limit = _int_param("limit", limit if limit is not None else frappe.form_dict.get("limit"), DEFAULT_LIMIT)
 	start = _int_param("start", start if start is not None else frappe.form_dict.get("start"), 0)
 	if limit < 1 or limit > MAX_LIMIT:
@@ -117,56 +114,16 @@ def list_beneficiary_segments(search=None, limit=None, start=None, get_count=Non
 	)
 
 
-def _is_segment_admin(user: str | None = None) -> bool:
-	"""Whether the user manages Beneficiary Segments: Administrator, OAN Administrator or System Manager."""
-	user = user or frappe.session.user
-	return user == "Administrator" or bool(set(frappe.get_roles(user)) & ADMIN_ROLES)
-
-
-def _require_segment_admin(ptype: str) -> None:
-	"""DocType permission first (audited when denied), then the administrator role: the DocType also
-	lets a Supervisor write, and segments are managed centrally."""
-	require_permission(DOCTYPE, ptype)
-	if not _is_segment_admin():
-		frappe.throw(
-			_("Only an administrator can create or change Beneficiary Segments."), frappe.PermissionError
-		)
-
-
-def _segment_text(body: dict, key: str, max_len: int | None = None) -> str | None:
-	"""A text field of the body, stripped; None when it was not sent."""
-	value = body.get(key)
-	if value is None:
-		return None
-	if isinstance(value, bool) or not isinstance(value, str | int | float):
-		frappe.throw(_("{0} must be text.").format(key), frappe.ValidationError)
-	text = str(value).strip()
-	if max_len and len(text) > max_len:
-		frappe.throw(_("{0} can be at most {1} characters.").format(key, max_len), frappe.ValidationError)
-	return text
-
-
-def _segment_flag(value) -> int:
-	"""``is_active`` as 1 / 0 from a JSON boolean, a number or a form string."""
-	if isinstance(value, bool):
-		return int(value)
-	text = str(value).strip().lower()
-	if text in ("1", "true", "yes", "on"):
-		return 1
-	if text in ("0", "false", "no", "off"):
-		return 0
-	frappe.throw(_("is_active must be true or false."), frappe.ValidationError)
-
-
-def _require_unique_title(title: str, *, other_than: str | None = None) -> None:
-	"""Title is unique on the DocType; say so in words before the database refuses the row."""
-	filters = {"title": title}
-	if other_than:
-		filters["name"] = ["!=", other_than]
-	if frappe.db.exists(DOCTYPE, filters):
-		frappe.throw(
-			_("A Beneficiary Segment titled {0} already exists.").format(title), frappe.ValidationError
-		)
+def _segment_values(body: dict) -> dict:
+	"""The segment fields that were sent. Frappe validates them on insert / save."""
+	values = {
+		key: body[key].strip() if isinstance(body[key], str) else body[key]
+		for key in SEGMENT_INPUT
+		if body.get(key) is not None
+	}
+	if "is_active" in values:
+		values["is_active"] = cint(truthy(values["is_active"]))
+	return values
 
 
 def _segment_row(doc) -> dict:
@@ -177,28 +134,16 @@ def _segment_row(doc) -> dict:
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def create_beneficiary_segment(**kwargs):
-	"""Body: {"title" (required, unique, at most 140 characters), "short_desc" (at most 140),
-	"long_desc", "is_active" (default true)}. Administrator only. The id ("BS-00001") is set here.
+	"""Body: {"title" (required, unique), "short_desc", "long_desc", "is_active" (default true)}.
+	The id ("BS-00001") is set here. Who may create is the DocType's role permission.
 
 	Returns:
 	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "is_active"}}
 	"""
-	_require_segment_admin("create")
-	b = request_fields(kwargs, *SEGMENT_INPUT)
-	title = _segment_text(b, "title", SEGMENT_TEXT_MAX)
-	if not title:
-		frappe.throw(_("title is required."), frappe.ValidationError)
-	_require_unique_title(title)
-	doc = frappe.get_doc(
-		{
-			"doctype": DOCTYPE,
-			"title": title,
-			"short_desc": _segment_text(b, "short_desc", SEGMENT_TEXT_MAX) or "",
-			"long_desc": _segment_text(b, "long_desc") or "",
-			"is_active": 1 if b.get("is_active") is None else _segment_flag(b.get("is_active")),
-		}
-	)
-	doc.insert()  # DocType permissions apply
+	require_permission(DOCTYPE, "create")
+	doc = frappe.new_doc(DOCTYPE)
+	doc.update(_segment_values(request_fields(kwargs, *SEGMENT_INPUT)))
+	doc.insert()
 	return success_response(data=_segment_row(doc), message=_("Beneficiary Segment created"))
 
 
@@ -207,39 +152,17 @@ def create_beneficiary_segment(**kwargs):
 @handle_api_errors
 def update_beneficiary_segment(segment_id: str, **kwargs):
 	"""Body: any of {"title", "short_desc", "long_desc", "is_active"}; only what is sent changes, and
-	a description sent as "" is cleared. Administrator only. ``{"is_active": false}`` switches the
-	segment off: it leaves the active list, its Farmer Beneficiaries stay as they are.
+	a description sent as "" is cleared. ``{"is_active": false}`` switches the segment off: it
+	leaves the active list, its Farmer Beneficiaries stay as they are. Who may update is the
+	DocType's role permission.
 
 	Returns:
 	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "is_active"}}
 	"""
-	_require_segment_admin("write")
-	segment_id = (segment_id or "").strip()
-	if not segment_id or not frappe.db.exists(DOCTYPE, segment_id):
-		frappe.throw(
-			_("Beneficiary Segment {0} does not exist.").format(segment_id), frappe.DoesNotExistError
-		)
-	b = request_fields(kwargs, *SEGMENT_INPUT)
-	changes = {}
-	title = _segment_text(b, "title", SEGMENT_TEXT_MAX)
-	if title is not None:
-		if not title:
-			frappe.throw(_("title cannot be empty."), frappe.ValidationError)
-		_require_unique_title(title, other_than=segment_id)
-		changes["title"] = title
-	short_desc = _segment_text(b, "short_desc", SEGMENT_TEXT_MAX)
-	if short_desc is not None:
-		changes["short_desc"] = short_desc
-	long_desc = _segment_text(b, "long_desc")
-	if long_desc is not None:
-		changes["long_desc"] = long_desc
-	if b.get("is_active") is not None:
-		changes["is_active"] = _segment_flag(b.get("is_active"))
-	if not changes:
-		frappe.throw(_("Send at least one of: {0}.").format(", ".join(SEGMENT_INPUT)), frappe.ValidationError)
+	require_permission(DOCTYPE, "write")
 	doc = frappe.get_doc(DOCTYPE, segment_id)
-	doc.update(changes)
-	doc.save()  # DocType permissions apply
+	doc.update(_segment_values(request_fields(kwargs, *SEGMENT_INPUT)))
+	doc.save()
 	return success_response(data=_segment_row(doc), message=_("Beneficiary Segment updated"))
 
 

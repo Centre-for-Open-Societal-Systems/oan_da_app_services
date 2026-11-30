@@ -7,8 +7,7 @@ link to:
   DA_W01   Development Agent, User Permission DA Woreda ET04-W01
   DA_W02   Development Agent, User Permission DA Woreda ET03-W02
   EXEC     Executive: no read on Farmer Beneficiary at all
-  ADMIN    OAN Administrator: the only role that creates and changes Beneficiary Segments
-  SUP      Supervisor: may write the DocType in Desk, but not through this API
+  ADMIN    OAN Administrator: creates and changes Beneficiary Segments (DocType permission)
 """
 
 import frappe
@@ -23,8 +22,7 @@ DA_W01 = "bentest-da-w01@da.local"
 DA_W02 = "bentest-da-w02@da.local"
 EXEC = "bentest-exec@da.local"
 ADMIN = "bentest-admin@da.local"
-SUP = "bentest-sup@da.local"
-USERS = (DA_W01, DA_W02, EXEC, ADMIN, SUP)
+USERS = (DA_W01, DA_W02, EXEC, ADMIN)
 
 # Geo masters Farmer Beneficiary links to: (doctype, code, parent link, parent).
 GEO = (
@@ -125,7 +123,6 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		_user(DA_W02, C.ROLE_DA)
 		_user(EXEC, C.ROLE_EXECUTIVE)
 		_user(ADMIN, C.ROLE_ADMIN)
-		_user(SUP, C.ROLE_SUPERVISOR)
 		add_user_permission("DA Woreda", "ET04-W01", DA_W01, ignore_permissions=True)
 		add_user_permission("DA Woreda", "ET03-W02", DA_W02, ignore_permissions=True)
 
@@ -142,7 +139,7 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 	def tearDown(self):
 		_cleanup()
 
-	# -- Beneficiary Segment create / update (administrator only) -------------------------
+	# -- Beneficiary Segment create / update (DocType permission, Frappe validation) ------
 
 	def _row(self, name):
 		return frappe.db.get_value(
@@ -181,15 +178,14 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 			{"title": f"{TAG} " + "x" * 140},
 			{"title": f"{TAG} Alpha"},  # taken by setUp
 			{"title": f"{TAG} Ok", "short_desc": "y" * 141},
-			{"title": f"{TAG} Ok", "is_active": "maybe"},
 		):
 			with self.subTest(**kwargs):
 				self.assertEqual(_code(api.create_beneficiary_segment(**kwargs)), "VALIDATION_ERROR")
 		frappe.set_user("Administrator")
 		self.assertFalse(frappe.db.exists("Beneficiary Segment", {"title": f"{TAG} Ok"}))
 
-	def test_only_an_administrator_creates_or_changes_a_segment(self):
-		for user in (SUP, DA_W01, EXEC):
+	def test_create_and_update_need_the_doctype_permission(self):
+		for user in (DA_W01, EXEC):
 			with self.subTest(user=user):
 				frappe.set_user(user)
 				created = api.create_beneficiary_segment(title=f"{TAG} By {user}")
@@ -233,11 +229,9 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 	def test_update_validates_its_input(self):
 		frappe.set_user(ADMIN)
 		for kwargs in (
-			{},
 			{"title": "  "},
 			{"title": f"{TAG} Beta"},  # another segment's title
 			{"short_desc": "y" * 141},
-			{"is_active": "maybe"},
 		):
 			with self.subTest(**kwargs):
 				self.assertEqual(
@@ -256,8 +250,8 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		self.assertEqual(active, {self.seg_a: 1, self.seg_b: 1, self.seg_off: 0})
 		self.assertEqual(res["meta"]["total"], 3)
 
-	def test_include_inactive_is_ignored_for_other_roles(self):
-		for user in (SUP, DA_W01):
+	def test_include_inactive_is_ignored_without_write_permission(self):
+		for user in (DA_W01, EXEC):
 			with self.subTest(user=user):
 				frappe.set_user(user)
 				res = api.list_beneficiary_segments(search=TAG, include_inactive="true")
