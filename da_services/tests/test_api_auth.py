@@ -146,13 +146,22 @@ class TestMe(_Base):
 		self.assertNotIn("role_label", d)
 		self.assertNotIn("role_codes", d)
 		self.assertNotIn("scope_label", d)
-		self.assertEqual(d["user"]["email"], SUP)
+		self.assertEqual(d["user"]["email"], SUP)  # no oan_login_email: the user id
 		# frontend hrefs (lib/rbac.ts NAV_GROUPS), in nav order
 		self.assertEqual(d["menu"][0], "/dashboard")
 		self.assertIn("/assignments", d["menu"])
 		# level 1 of a profile change: the Woreda's Supervisor decides on the Approvals screen
 		self.assertIn("/approvals", d["menu"])
 		self.assertNotIn("/admin/users", d["menu"])
+
+	def test_email_is_the_login_email(self):
+		frappe.db.set_value("User", SUP, "oan_login_email", "sup.login@example.org", update_modified=False)
+		try:
+			frappe.set_user(SUP)
+			self.assertEqual(me_api.get_me()["data"]["user"]["email"], "sup.login@example.org")
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.set_value("User", SUP, "oan_login_email", None, update_modified=False)
 
 	def test_designation_and_location_come_from_the_da_hierarchy(self):
 		from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
