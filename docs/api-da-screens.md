@@ -338,6 +338,10 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Remove | `POST /beneficiaries/{id}/remove {removal_note}` (required; sets `previously_removed`) | ours |
 | Rule editing | `PATCH /beneficiaries/segments/{code}` (Supervisor/Admin) | ours |
 
+**Built so far** (Model Farmers > Packages): `GET` / `POST /beneficiary-segments` and
+`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType. Contract:
+[beneficiary-integration.md](beneficiary-integration.md).
+
 ### 2.12 My Teams (`/my-teams`, DA only)
 
 | Element | API | Source |
