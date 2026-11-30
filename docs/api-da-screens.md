@@ -96,7 +96,7 @@ Facets are computed over the user's scope, not the filtered page. CSV/XLSX expor
 | Tile Farm visits "4 of 6 planned" + bar; links to `/visits` | `GET /dashboard/summary?from&to` → `visits {completed, planned}` | ours: DA Visit |
 | Tile Tasks "4 open · 3 done", chips `1 URGENT`, `2 DUE TODAY` | same → `tasks {open, done, urgent, due_today}` | ours: DA Task |
 | Tile Sync status "All data synced · 5 min ago" | same → `sync {server_pending, failed, conflicts, last_received_at}`; the device merges its own queue count | ours + device |
-| Today's Plan rows `{time, title, desc, status UPCOMING/DUE TODAY, href}` | `GET /dashboard/today?date=` → `items[] {kind visit/task, id, time, title, subtitle, status, href}` | ours: DA Visit + DA Task |
+| Today's Plan rows `{time, title, desc, status UPCOMING/DUE TODAY/…, href}` | `GET /dashboard/today?date=` → `items[] {kind visit/task/gathering, id, time, title, subtitle, status, href}`; row set from scoped `get_list` (DocPerm + User Permissions); no query `da_id` | ours: DA Visit + DA Gathering + DA Task |
 | "View calendar" → `/visits/{id}` | link | – |
 | Quick actions: Register Farmer, Submit Crop Report, Start Farm Visit, Sync Queue | links | – |
 | Notifications bell | §2.19 | ours |
@@ -124,8 +124,10 @@ status (`On track` | `Watch` | `At risk`), search + advanced filters (Kebele / S
 | Filters | `kebele`, `status`, `agents` (exact count), `q`; apply to **kebeles only**; stats stay full-woreda | – |
 | Scope | `woreda=` is required for the woreda view; foreign kebele → 400 | – |
 
-`GET /dashboard/today` stays DA/agent day plan only. Executive / Admin / Comms roll-up dashboards
-(`WOREDA_ROLLUPS`, `REGION_SUMMARY`, `ADMIN_STATS`, …) remain out of scope here.
+`GET /dashboard/today` stays DA/agent day plan only: visits, gatherings (Planned / Completed /
+Cancelled), and tasks for `date` (default today) via scoped `get_list` (no query `da_id`).
+Executive / Admin / Comms roll-up dashboards (`WOREDA_ROLLUPS`, `REGION_SUMMARY`, `ADMIN_STATS`, …)
+remain out of scope here.
 
 ### 2.2 My Farmers (`/farmers`, tabs My Farmers · Visits · Assignments)
 

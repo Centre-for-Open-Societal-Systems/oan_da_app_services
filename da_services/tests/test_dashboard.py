@@ -8,12 +8,13 @@ from frappe.utils import add_days, get_datetime, today
 
 from da_services.da_services.doctype.da_visit.da_visit import COMPLETE, IN_PROGRESS, PLANNED
 from da_services.services import constants as C
-from da_services.services import dashboard, tasks, visits
+from da_services.services import dashboard, gatherings, tasks, visits
 from da_services.setup import seed_demo
 from da_services.tests.fixtures import (
 	as_user,
 	create_administrative_areas,
 	ensure_da_user,
+	ensure_kebele_assignment,
 	set_da_registry_id,
 )
 
@@ -21,6 +22,7 @@ DA1 = "dash-da1@da.local"  # DA-000001, ET04 / ET04-W01
 SUP = "dash-sup@da.local"  # Supervisor ET04-W01
 SUP2 = "dash-sup2@da.local"  # Supervisor with two Woredas
 EXEC = "dash-exec@da.local"  # Executive ET03
+DA_ID = "DA-000001"
 
 
 def _user(email, roles):
@@ -55,15 +57,22 @@ def _ctx(user):
 class TestDashboard(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		for dt in ("DA Notification", "DA Visit", "DA Task", "DA RBAC Assignment", "DA Integration Event"):
+		for dt in (
+			"DA Notification",
+			"DA Visit",
+			"DA Task",
+			"DA Gathering",
+			"DA RBAC Assignment",
+			"DA Integration Event",
+		):
 			frappe.db.delete(dt)
 		_user(DA1, [C.ROLE_DA])
 		_user(SUP, [C.ROLE_SUPERVISOR])
 		_user(EXEC, [C.ROLE_EXECUTIVE])
-		_grant(DA1, C.ROLE_DA, da_id="DA-000001", region_scope="ET04", woreda_scope="ET04-W01")
+		_grant(DA1, C.ROLE_DA, da_id=DA_ID, region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(EXEC, C.ROLE_EXECUTIVE, region_scope="ET03")
-		set_da_registry_id(DA1, "DA-000001")
+		set_da_registry_id(DA1, DA_ID)
 		admin = "Administrator"
 		t = today()
 		# 3 visits in range: 2 complete, 1 still open today; 1 outside range (40 days ago)
@@ -79,7 +88,7 @@ class TestDashboard(IntegrationTestCase):
 				farmer_id="FRM-1",
 				farmer_name="Test Farmer",
 				scheduled_at=when,
-				da_id="DA-000001",
+				da_id=DA_ID,
 				user=DA1,
 				client_op_id=op,
 			)
@@ -88,23 +97,28 @@ class TestDashboard(IntegrationTestCase):
 		# tasks: 2 open due today (1 urgent), 1 open later, 1 done in range
 		with as_user(admin):
 			tasks.create_task(
-				title="Report", user=DA1, da_id="DA-000001", due_at=f"{t} 13:00:00", priority="Urgent"
+				title="Report", user=DA1, da_id=DA_ID, due_at=f"{t} 13:00:00", priority="Urgent"
 			)
 		with as_user(admin):
-			tasks.create_task(title="Sample", user=DA1, da_id="DA-000001", due_at=f"{t} 08:30:00")
+			tasks.create_task(title="Sample", user=DA1, da_id=DA_ID, due_at=f"{t} 08:30:00")
 		with as_user(admin):
-			tasks.create_task(title="Later", user=DA1, da_id="DA-000001", due_at=f"{add_days(t, 4)} 09:00:00")
+			tasks.create_task(title="Later", user=DA1, da_id=DA_ID, due_at=f"{add_days(t, 4)} 09:00:00")
 		with as_user(admin):
-			done = tasks.create_task(
-				title="Old", user=DA1, da_id="DA-000001", due_at=f"{add_days(t, -5)} 09:00:00"
-			)
+			done = tasks.create_task(title="Old", user=DA1, da_id=DA_ID, due_at=f"{add_days(t, -5)} 09:00:00")
 		with as_user(admin):
 			tasks.complete_task(done["name"])
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
-		for dt in ("DA Notification", "DA Visit", "DA Task", "DA RBAC Assignment", "DA Integration Event"):
+		for dt in (
+			"DA Notification",
+			"DA Visit",
+			"DA Task",
+			"DA Gathering",
+			"DA RBAC Assignment",
+			"DA Integration Event",
+		):
 			frappe.db.delete(dt)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
@@ -152,35 +166,73 @@ class TestDashboard(IntegrationTestCase):
 		self.assertIn("kebeles", out)
 		self.assertIn("stats", out)
 
-	def test_today_merges_visits_and_tasks_in_clock_order(self):
+	def test_today_merges_visits_gatherings_and_tasks_in_clock_order(self):
 		# The open visit is at 23:30 today; pin "now" to the morning so the
 		# planner status is "Upcoming" no matter when the suite runs.
+		create_administrative_areas()
+		ensure_kebele_assignment(DA_ID, "ET04-W01-K03")
+		with as_user(DA1):
+			gatherings.plan_gathering(
+				title="Kebele meeting",
+				scheduled_at=f"{today()} 10:00:00",
+				farmers=[{"farmer_id": "FRM-G1", "farmer_name": "Gather Farmer", "phone": "911111111"}],
+				location={"name": "Hall", "landmark": "beside school", "lat": 9.0, "lng": 38.0},
+				user=DA1,
+				client_op_id="d-gath-1",
+			)
 		with patch(
 			"da_services.services.visits.now_datetime", return_value=get_datetime(f"{today()} 08:00:00")
 		):
-			with as_user(DA1):
-				out = dashboard.today(da_id="DA-000001")
+			with patch(
+				"da_services.services.gatherings.now_datetime",
+				return_value=get_datetime(f"{today()} 08:00:00"),
+			):
+				with as_user(DA1):
+					out = dashboard.today()
+		self.assertNotIn("da_id", out)
 		self.assertEqual(out["date"], today())
 		self.assertEqual(
 			[(i["kind"], i["time"]) for i in out["items"]],
-			[("task", "08:30"), ("task", "13:00"), ("visit", "23:30")],
+			[("task", "08:30"), ("gathering", "10:00"), ("task", "13:00"), ("visit", "23:30")],
 		)
-		visit = out["items"][2]
+		gathering = out["items"][1]
+		self.assertEqual(gathering["status"], "Upcoming")
+		self.assertTrue(gathering["href"].startswith("/gatherings/"))
+		visit = out["items"][3]
 		self.assertEqual((visit["status"], visit["href"]), ("Upcoming", f"/visits/{visit['id']}"))
-		task = out["items"][1]
+		task = out["items"][2]
 		self.assertEqual((task["status"], task["priority"]), ("Due today", "Urgent"))
 		self.assertTrue(task["href"].startswith("/tasks/"))
 
 	def test_today_past_date_marks_open_tasks_overdue(self):
 		d = add_days(today(), -5)
 		with as_user(DA1):
-			out = dashboard.today(date=d, da_id="DA-000001")
+			out = dashboard.today(date=d)
 		self.assertEqual([i["status"] for i in out["items"]], ["Done"])
 		with as_user("Administrator"):
-			tasks.create_task(title="Missed", user=DA1, da_id="DA-000001", due_at=f"{d} 10:00:00")
+			tasks.create_task(title="Missed", user=DA1, da_id=DA_ID, due_at=f"{d} 10:00:00")
 		with as_user(DA1):
-			out = dashboard.today(date=d, da_id="DA-000001")
+			out = dashboard.today(date=d)
 		self.assertEqual(sorted(i["status"] for i in out["items"]), ["Done", "Overdue"])
+
+	def test_today_includes_cancelled_gathering(self):
+		create_administrative_areas()
+		ensure_kebele_assignment(DA_ID, "ET04-W01-K03")
+		with as_user(DA1):
+			g = gatherings.plan_gathering(
+				title="Cancelled meetup",
+				scheduled_at=f"{today()} 11:00:00",
+				farmers=[{"farmer_id": "FRM-G2", "farmer_name": "Gather Two", "phone": "911111112"}],
+				location={"name": "Yard", "landmark": "gate", "lat": 9.0, "lng": 38.0},
+				user=DA1,
+				client_op_id="d-gath-cancel",
+			)
+			gatherings.cancel_gathering(g["name"], reason="Rain")
+		with as_user(DA1):
+			out = dashboard.today()
+		cancelled = [i for i in out["items"] if i["kind"] == "gathering"]
+		self.assertEqual(len(cancelled), 1)
+		self.assertEqual(cancelled[0]["status"], "Cancelled")
 
 	def test_seed_demo_is_idempotent_and_guarded(self):
 		# Start from an empty site so the counts below are the seed's alone.

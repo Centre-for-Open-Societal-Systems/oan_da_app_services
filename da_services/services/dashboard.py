@@ -5,7 +5,8 @@ Two DA-agent calls feed the Development Agent home:
 - ``summary(from, to)``: the three tiles. Farm visits and Tasks come from our DA Visit and
   DA Task rows; Sync status is what the server knows (queued integration events, visit
   attachments the device still owes or that clashed). The device merges its own queue count.
-- ``today(date)``: Today's Plan, visits and tasks for one day merged into one list.
+- ``today(date)``: Today's Plan — visits, gatherings, and tasks for one day via scoped
+  ``frappe.get_list`` (DocPerm + User Permissions). No client ``da_id``.
 
 ``summary`` is role-aware (DA-373):
 
@@ -25,7 +26,7 @@ from frappe import _
 from frappe.utils import add_days, cint, get_datetime, getdate, now_datetime
 
 from da_services.da_services.doctype.da_visit.da_visit import COMPLETE, PLANNED_STATES
-from da_services.services import assignments, da_service, tasks, visits
+from da_services.services import assignments, da_service, gatherings, tasks, visits
 from da_services.services import constants as C
 from da_services.services.da_lookup import get_da_reference
 
@@ -141,22 +142,24 @@ def summary(
 	return _agent_summary(from_date=from_date, to_date=to_date, da_id=da_id)
 
 
-def _task_items(da_id: str, date) -> list[dict]:
+def _task_items(date) -> list[dict]:
 	d = getdate(date)
-	rows = frappe.get_all(
+	rows = frappe.get_list(
 		"DA Task",
 		filters={
-			"da_id": da_id,
 			"due_at": ("between", [f"{d} 00:00:00", f"{d} 23:59:59"]),
-			"status": ("in", ["Open", "Done"]),
+			"status": ("in", ["Open", "Done", "Cancelled"]),
 		},
 		fields=["name", "title", "task_type", "due_at", "status", "priority", "farmer_id"],
 		order_by="due_at asc",
+		limit=500,
 	)
 	items = []
 	for r in rows:
 		if r.status == "Done":
 			status = "Done"
+		elif r.status == "Cancelled":
+			status = "Cancelled"
 		elif d < getdate():
 			status = "Overdue"
 		else:
@@ -176,13 +179,16 @@ def _task_items(da_id: str, date) -> list[dict]:
 	return items
 
 
-def today(*, date=None, da_id: str | None = None) -> dict:
-	da_id = resolve_da(da_id)
+def today(*, date=None) -> dict:
+	"""Today's Plan: visits + gatherings + tasks visible via ``get_list`` (session scope).
+
+	Row visibility is DocPerm + User Permissions. Client ``da_id`` is not accepted.
+	"""
 	d = getdate(date) if date else getdate()
-	items = visits.today_items(da_id, d) + _task_items(da_id, d)
+	items = visits.today_items(d) + gatherings.today_items(d) + _task_items(d)
 	# Timed entries first in clock order, undated tasks at the end.
 	items.sort(key=lambda i: (i["time"] is None, i["time"] or "", i["kind"]))
-	return {"da_id": da_id, "date": str(d), "items": items}
+	return {"date": str(d), "items": items}
 
 
 # -- Supervisor Programme Health (DA-373) -------------------------------------------
