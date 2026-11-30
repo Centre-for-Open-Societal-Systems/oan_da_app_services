@@ -512,6 +512,7 @@ services:
     - /v1/da-services/beneficiary-segments/:segment_id
     - /v1/da-services/farmers/:farmer_id
     - /v1/da-services/knowledge-base/articles/:article_id
+    - /v1/da-services/knowledge-base/categories/:category_id
     - /v1/da-services/knowledge-base/videos/:video_id
     - /v1/da-services/rbac-assignments/:assignment_id
     - /v1/da-services/surveys/templates/:survey_id
@@ -561,6 +562,7 @@ services:
     - /v1/da-services/grievances/:ticket_id/attachments
     - /v1/da-services/grievances/sync/retry
     - /v1/da-services/knowledge-base/articles
+    - /v1/da-services/knowledge-base/categories
     - /v1/da-services/knowledge-base/videos
     - /v1/da-services/notifications/:notification_id/read
     - /v1/da-services/notifications/broadcast
