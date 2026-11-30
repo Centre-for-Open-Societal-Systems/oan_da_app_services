@@ -280,25 +280,26 @@ def _ensure_hierarchy(user: str, record: dict) -> str:
 
 
 def _boss_node(user: str, reports_to: str | None) -> str | None:
-	"""The DA Hierarchy node of the User whose ``username`` is ``reports_to``, made a group
-	(created under the root when missing). None when there is no such User."""
+	"""The User id of the User whose ``username`` is ``reports_to``, for ``parent_da_hierarchy``.
+
+	A DA Hierarchy node is named by its user, so the boss's User id is also their node's
+	name. The node is made a group (created under the root when missing) so the DA can sit
+	under it. None when ``reports_to`` is empty, names no User, or names the DA themself.
+	"""
 	if not reports_to:
 		return None
-	boss = frappe.db.get_value("User", {"username": reports_to})
-	if not boss or boss == user:
+	boss_user_id = frappe.db.get_value("User", {"username": reports_to}, "name")
+	if not boss_user_id or boss_user_id == user:
 		return None
-	name = frappe.db.get_value(HIERARCHY, {"user": boss})
-	if not name:
-		node = frappe.get_doc(
-			{"doctype": HIERARCHY, "user": boss, "is_group": 1, "parent_da_hierarchy": ROOT}
-		)
-		node.insert(ignore_permissions=True)
-		return node.name
-	if not frappe.db.get_value(HIERARCHY, name, "is_group"):
-		node = frappe.get_doc(HIERARCHY, name)
+	if not frappe.db.exists(HIERARCHY, boss_user_id):
+		frappe.get_doc(
+			{"doctype": HIERARCHY, "user": boss_user_id, "is_group": 1, "parent_da_hierarchy": ROOT}
+		).insert(ignore_permissions=True)
+	elif not frappe.db.get_value(HIERARCHY, boss_user_id, "is_group"):
+		node = frappe.get_doc(HIERARCHY, boss_user_id)
 		node.is_group = 1
 		node.save(ignore_permissions=True)
-	return name
+	return boss_user_id
 
 
 def _has_reports(user: str) -> bool:
