@@ -238,6 +238,9 @@ class TestMe(_Base):
 		codes, menu = resolve({C.ROLE_DA, C.ROLE_SUPERVISOR})
 		self.assertEqual(codes, ["Supervisor", "DA"])
 		self.assertTrue({"/my-teams", "/assignments"} <= set(menu))
+		# Communications Officer ranks below Executive and Supervisor, above DA.
+		codes, _menu = resolve({C.ROLE_SUPERVISOR, C.ROLE_COMMS, C.ROLE_EXECUTIVE, C.ROLE_DA})
+		self.assertEqual(codes, ["Executive", "Supervisor", "CommsOfficer", "DA"])
 
 	def test_menu_hrefs_match_the_portal_nav(self):
 		from da_services.setup.install import PORTAL_MENU

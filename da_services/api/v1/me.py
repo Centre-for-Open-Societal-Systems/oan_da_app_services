@@ -31,8 +31,8 @@ ROLE_CODES: dict[str, str] = {
 	C.ROLE_ADMIN: "Admin",
 	C.ROLE_COMMS: "CommsOfficer",
 }
-# When a user holds more than one role, the portal shows the widest one.
-PRIMARY_ROLE_ORDER = ("Admin", "Supervisor", "Executive", "DA", "CommsOfficer")
+# When a user holds more than one role, `role` is the first of theirs in this order.
+PRIMARY_ROLE_ORDER = ("Admin", "Executive", "Supervisor", "CommsOfficer", "DA")
 
 
 def role_codes_for() -> list[str]:
