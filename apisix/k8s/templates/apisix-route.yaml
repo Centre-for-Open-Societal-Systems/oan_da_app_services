@@ -799,6 +799,11 @@ spec:
       - /v1/da-services/grievances/:ticket_id/timeline
       - /v1/da-services/grievances/options
       - /v1/da-services/grievances/summary
+      - /v1/da-services/knowledge-base/articles
+      - /v1/da-services/knowledge-base/articles/:article_id
+      - /v1/da-services/knowledge-base/categories
+      - /v1/da-services/knowledge-base/videos
+      - /v1/da-services/knowledge-base/videos/:video_id
       - /v1/da-services/livestock/intake-form
       - /v1/da-services/me
       - /v1/da-services/notifications
@@ -878,6 +883,8 @@ spec:
 {{- end }}
       paths:
       - /v1/da-services/farmers/:farmer_id
+      - /v1/da-services/knowledge-base/articles/:article_id
+      - /v1/da-services/knowledge-base/videos/:video_id
       - /v1/da-services/rbac-assignments/:assignment_id
       - /v1/da-services/surveys/templates/:survey_id
       methods:
@@ -949,9 +956,12 @@ spec:
       - /v1/da-services/farmers/updates/:event_id/retry
       - /v1/da-services/gatherings
       - /v1/da-services/gatherings/:gathering_id/cancel
+      - /v1/da-services/gatherings/:gathering_id/complete
       - /v1/da-services/grievances
       - /v1/da-services/grievances/:ticket_id/attachments
       - /v1/da-services/grievances/sync/retry
+      - /v1/da-services/knowledge-base/articles
+      - /v1/da-services/knowledge-base/videos
       - /v1/da-services/notifications/:notification_id/read
       - /v1/da-services/notifications/broadcast
       - /v1/da-services/notifications/read-all

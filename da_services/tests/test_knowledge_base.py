@@ -4,11 +4,11 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
+from da_services.api.v1 import knowledge_base_articles as article_api
+from da_services.api.v1 import knowledge_base_categories as category_api
+from da_services.api.v1 import knowledge_base_videos as video_api
 from da_services.da_services.doctype.kb_video.kb_video import parse_youtube_id
-from da_services.integrations.knowledge_base import articles as article_api
-from da_services.integrations.knowledge_base import categories as category_api
 from da_services.integrations.knowledge_base import common
-from da_services.integrations.knowledge_base import videos as video_api
 from da_services.services import constants as C
 from da_services.tests.fixtures import as_user
 

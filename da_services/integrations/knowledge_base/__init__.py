@@ -1,5 +1,5 @@
-"""Knowledge Base REST API: KB Article and KB Video (list, get, create, update), KB Category (list).
+"""Knowledge Base shared plumbing: access rules and generic read/write helpers (`common`).
 
-Routes hang off /api/v1/da-services/knowledge-base/. Each content type has its own
-module; `common` holds the access rules and the generic read/write plumbing both share.
+The REST endpoints live in api/v1 (knowledge_base_articles, knowledge_base_categories,
+knowledge_base_videos) and hang off /api/v1/da-services/knowledge-base/.
 """
