@@ -16,7 +16,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import format_datetime, get_datetime, getdate, now_datetime
 
-from da_services.da_services.doctype.da_gathering.da_gathering import COMPLETED, PLANNED
+from da_services.da_services.doctype.da_gathering.da_gathering import CANCELLED, COMPLETED, PLANNED
 
 FIELDS = [
 	"name",
@@ -278,6 +278,48 @@ def cancel_gathering(name: str, *, reason: str | None = None) -> dict:
 	gathering = frappe.get_doc("DA Gathering", name)
 	gathering.cancel_gathering(reason)
 	return serialize(gathering)
+
+
+def today_items(date=None) -> list[dict]:
+	"""Gathering rows for Today's Plan (merged with visits/tasks in the dashboard service).
+
+	Visibility is Role DocPerm + User Permissions via ``get_list``. Includes Planned,
+	Completed, and Cancelled.
+	"""
+	d = getdate(date) if date else getdate()
+	rows = frappe.get_list(
+		"DA Gathering",
+		filters={
+			"scheduled_at": ("between", [f"{d} 00:00:00", f"{d} 23:59:59"]),
+		},
+		fields=["name", "title", "purpose", "scheduled_at", "status", "location_name", "kebele"],
+		order_by="scheduled_at asc",
+		limit=500,
+	)
+	items = []
+	for r in rows:
+		planner = _planner_fields(r)
+		if r.status == COMPLETED:
+			status = "Done"
+		elif r.status == CANCELLED:
+			status = "Cancelled"
+		elif planner["planner_status"] == "overdue":
+			status = "Overdue"
+		else:
+			status = "Upcoming"
+		subtitle = r.purpose or r.location_name or r.kebele
+		items.append(
+			{
+				"kind": "gathering",
+				"id": r.name,
+				"time": get_datetime(r.scheduled_at).strftime("%H:%M") if r.scheduled_at else None,
+				"title": r.title or "Gathering",
+				"subtitle": subtitle,
+				"status": status,
+				"href": f"/gatherings/{r.name}",
+			}
+		)
+	return items
 
 
 def list_gatherings(

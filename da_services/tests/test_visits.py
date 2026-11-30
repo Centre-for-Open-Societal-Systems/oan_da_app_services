@@ -329,7 +329,7 @@ class TestDAVisit(IntegrationTestCase):
 			counts, {"planned": 4, "completed": 1, "missed": 0, "rescheduled": 0, "in_progress": 0}
 		)
 
-		items = visits.today_items("DA-000001")
+		items = visits.today_items()
 		self.assertEqual(len(items), 1)
 		self.assertEqual(items[0]["kind"], "visit")
 		self.assertEqual(items[0]["time"], "08:30")
