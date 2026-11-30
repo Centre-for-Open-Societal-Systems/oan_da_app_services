@@ -1,7 +1,7 @@
-"""GET /profile/my_profile: the signed-in DA's own profile, found by User.da_registry_id.
+"""GET /profile/my_profile: the signed-in DA's own profile, found by User.username.
 
-The caller is never asked which DA they are: the id comes from their User (IAM fills it
-from the ``da_id`` claim), so these tests give a user an id and check what they can reach.
+The caller is never asked which DA they are: the id comes from their User's username
+(IAM fills it at sign-in), so these tests give a user an id and check what they can reach.
 """
 
 from unittest.mock import patch
@@ -15,11 +15,11 @@ from da_services.integrations.da_registry.mapper import mock_record_id
 from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
 from da_services.services import profile as svc
-from da_services.tests.fixtures import as_user, ensure_doctype_schema, set_da_registry_id
+from da_services.tests.fixtures import as_user, ensure_doctype_schema, set_username
 
 DA = "myprofile-da@da.local"  # DA-000001, found by the registry's record id
 DA_BY_DA_ID = "myprofile-da4@da.local"  # DA-000004, found by DA-ID
-NOT_A_DA = "myprofile-admin@da.local"  # no da_registry_id
+NOT_A_DA = "myprofile-admin@da.local"  # no username
 UNKNOWN = "myprofile-unknown@da.local"  # an id the registry does not know
 USERS = (DA, DA_BY_DA_ID, NOT_A_DA, UNKNOWN)
 
@@ -43,15 +43,15 @@ class TestMyProfile(IntegrationTestCase):
 		for email in (DA, DA_BY_DA_ID, UNKNOWN):
 			_user(email, C.ROLE_DA)
 		_user(NOT_A_DA, C.ROLE_ADMIN)
-		set_da_registry_id(DA, mock_record_id("DA-000001"))
-		set_da_registry_id(DA_BY_DA_ID, "DA-000004")
-		set_da_registry_id(UNKNOWN, "00000000-0000-0000-0000-000000000000")
-		frappe.db.set_value("User", NOT_A_DA, "da_registry_id", None, update_modified=False)
+		set_username(DA, mock_record_id("DA-000001"))
+		set_username(DA_BY_DA_ID, "da-000004")  # as IAM sends it, lower-cased
+		set_username(UNKNOWN, "00000000-0000-0000-0000-000000000000")
+		set_username(NOT_A_DA, None)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		for email in USERS:
-			frappe.db.set_value("User", email, "da_registry_id", None, update_modified=False)
+			set_username(email, None)
 
 	def test_own_profile_by_record_id(self):
 		with as_user(DA):
@@ -144,7 +144,7 @@ class TestMyProfile(IntegrationTestCase):
 		"""An empty DA Services Settings field is said so, not "An unexpected error occurred"."""
 		for route, args in ((api.my_profile, ()), (api.document, ("doc-1",))):
 			# the refusal rolls the request back, as the shared handler does: set the id again
-			set_da_registry_id(DA, mock_record_id("DA-000001"))
+			set_username(DA, mock_record_id("DA-000001"))
 			frappe.local.response = frappe._dict({"docs": []})
 			with (
 				patch.object(svc, "get_client", side_effect=DARegistryNotConfigured(["DA Registry Tab ID"])),
