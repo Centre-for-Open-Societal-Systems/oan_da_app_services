@@ -132,6 +132,24 @@
         },
         {
           "name": "Get KB Category",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Get KB Category returns 2xx\", function () {",
+                  "    pm.expect(pm.response.code).to.be.within(200, 299);",
+                  "});",
+                  "const rows = ((pm.response.json() || {}).data) || [];",
+                  "if (rows[0] && rows[0].category_id) {",
+                  "    pm.collectionVariables.set(\"category_id\", rows[0].category_id);",
+                  "    if (pm.environment.name) pm.environment.set(\"category_id\", rows[0].category_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
           "request": {
             "auth": {
               "type": "bearer",
@@ -151,6 +169,80 @@
               }
             ],
             "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/categories?enabled=1",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "categories"
+              ],
+              "query": [
+                {
+                  "key": "enabled",
+                  "value": "1",
+                  "description": "Optional. 1 = enabled only, 0 = disabled only. Omit for all."
+                }
+              ]
+            },
+            "description": "Optional query enabled=0|1 (omit for all). Each row includes category_id and enabled."
+          },
+          "response": []
+        },
+        {
+          "name": "Create KB Category",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Create KB Category returns 2xx\", function () {",
+                  "    pm.expect(pm.response.code).to.be.within(200, 299);",
+                  "});",
+                  "const created = (pm.response.json() || {}).data || {};",
+                  "if (created.category_id) {",
+                  "    pm.collectionVariables.set(\"category_id\", created.category_id);",
+                  "    if (pm.environment.name) pm.environment.set(\"category_id\", created.category_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category_name\": \"{{category}}\",\n  \"category_name_am\": \"\",\n  \"color\": \"#4CAF50\",\n  \"sort_order\": 0,\n  \"enabled\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
               "raw": "{{base_url}}api/v1/da-services/knowledge-base/categories",
               "host": [
                 "{{base_url}}api"
@@ -161,7 +253,69 @@
                 "knowledge-base",
                 "categories"
               ]
+            },
+            "description": "Requires write on KB Category. category_name is required and unique. Server assigns category_id (KB-CAT-#####)."
+          },
+          "response": []
+        },
+        {
+          "name": "Update KB Category",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Update KB Category returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                ]
+              }
             }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category_name_am\": \"Updated Amharic\",\n  \"color\": \"#2196F3\",\n  \"sort_order\": 1,\n  \"enabled\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/categories/{{category_id}}",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "categories",
+                "{{category_id}}"
+              ]
+            },
+            "description": "Update by category_id from GET/create. All body fields optional. Changing category_name does not change category_id."
           },
           "response": []
         }
@@ -202,7 +356,7 @@
               }
             ],
             "url": {
-              "raw": "{{base_url}}api/v1/da-services/knowledge-base/articles?category={{category}}&language=EN&limit=20&start=0",
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/articles?category={{category_id}}&language=EN&limit=20&start=0",
               "host": [
                 "{{base_url}}api"
               ],
@@ -215,7 +369,7 @@
               "query": [
                 {
                   "key": "category",
-                  "value": "{{category}}"
+                  "value": "{{category_id}}"
                 },
                 {
                   "key": "source",
@@ -335,7 +489,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Teff row-planting: spacing and seed rate\",\n  \"summary\": \"Row planting at 20 cm spacing cuts seed rate to 5-8 kg/ha.\",\n  \"category\": \"{{category}}\",\n  \"source\": \"{{source}}\",\n  \"published_on\": \"2026-09-11\",\n  \"status\": \"Draft\",\n  \"languages\": [\n    {\n      \"language\": \"EN\",\n      \"title\": \"Teff row-planting: spacing and seed rate\",\n      \"summary\": \"Row planting at 20 cm spacing ...\",\n      \"body\": \"<p>Plant in rows 20 cm apart.</p>\"\n    },\n    {\n      \"language\": \"አማ\",\n      \"title\": \"የጤፍ በመስመር መዝራት\",\n      \"summary\": \"በ20 ሴ.ሜ ርቀት መዝራት ...\",\n      \"body\": \"<p>በመስመር ይዘሩ።</p>\"\n    }\n  ],\n  \"audience_scopes\": [\n    {\n      \"region\": \"{{region}}\"\n    }\n  ]\n}",
+              "raw": "{\n  \"title\": \"Teff row-planting: spacing and seed rate\",\n  \"summary\": \"Row planting at 20 cm spacing cuts seed rate to 5-8 kg/ha.\",\n  \"category\": \"{{category_id}}\",\n  \"source\": \"{{source}}\",\n  \"published_on\": \"2026-09-11\",\n  \"status\": \"Draft\",\n  \"languages\": [\n    {\n      \"language\": \"EN\",\n      \"title\": \"Teff row-planting: spacing and seed rate\",\n      \"summary\": \"Row planting at 20 cm spacing ...\",\n      \"body\": \"<p>Plant in rows 20 cm apart.</p>\"\n    },\n    {\n      \"language\": \"አማ\",\n      \"title\": \"የጤፍ በመስመር መዝራት\",\n      \"summary\": \"በ20 ሴ.ሜ ርቀት መዝራት ...\",\n      \"body\": \"<p>በመስመር ይዘሩ።</p>\"\n    }\n  ],\n  \"audience_scopes\": [\n    {\n      \"region\": \"{{region}}\"\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -517,7 +671,7 @@
               }
             ],
             "url": {
-              "raw": "{{base_url}}api/v1/da-services/knowledge-base/videos?category={{category}}&limit=20&start=0",
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/videos?category={{category_id}}&limit=20&start=0",
               "host": [
                 "{{base_url}}api"
               ],
@@ -530,7 +684,7 @@
               "query": [
                 {
                   "key": "category",
-                  "value": "{{category}}"
+                  "value": "{{category_id}}"
                 },
                 {
                   "key": "source",
@@ -646,7 +800,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Profitable poultry farming started by a returnee\",\n  \"description\": \"Profitable poultry farming started by a returnee after migration.\",\n  \"youtube_url\": \"https://youtu.be/dQw4w9WgXcQ\",\n  \"category\": \"{{category}}\",\n  \"source\": \"{{source}}\",\n  \"published_on\": \"2026-10-07\",\n  \"status\": \"Draft\",\n  \"audience_scopes\": []\n}",
+              "raw": "{\n  \"title\": \"Profitable poultry farming started by a returnee\",\n  \"description\": \"Profitable poultry farming started by a returnee after migration.\",\n  \"youtube_url\": \"https://youtu.be/dQw4w9WgXcQ\",\n  \"category\": \"{{category_id}}\",\n  \"source\": \"{{source}}\",\n  \"published_on\": \"2026-10-07\",\n  \"status\": \"Draft\",\n  \"audience_scopes\": []\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -934,6 +1088,10 @@
   "variable": [
     {
       "key": "article_id",
+      "value": ""
+    },
+    {
+      "key": "category_id",
       "value": ""
     }
   ]

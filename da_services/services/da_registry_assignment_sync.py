@@ -17,7 +17,8 @@ created with ``da_registry_id`` set or its ``da_registry_id`` changes:
      mode Automatic, effective today. Inserting it supersedes the DA's earlier live
      Kebele assignments (see DA Kebele Assignment);
    - the User's **DA Hierarchy** node: Region / Zone / Woreda / Kebele from the
-     ``*_code`` fields (designation and country are not set), and the parent from
+     ``*_code`` fields, Designation from ``position`` (a DA Position code; left empty
+     when DA Position has no such code), country not set, and the parent from
      ``reports_to`` (the User whose ``username`` it is). A boss with no node yet gets a
      group node under the root. Saving the node updates the hierarchy User Permissions on
      ``User`` (services/hierarchy_user_permissions.py).
@@ -51,6 +52,7 @@ KEBELE_ASSIGNMENT = "DA Kebele Assignment"
 HIERARCHY = "DA Hierarchy"
 # DA Hierarchy field -> DA Registry record key.
 HIERARCHY_FIELDS = {
+	"designation": "position",
 	"region": "region_code",
 	"zone": "zone_code",
 	"woreda": "woreda_code",
@@ -267,6 +269,9 @@ def _ensure_hierarchy(user: str, record: dict) -> str:
 	"""Create or update ``user``'s DA Hierarchy node from the record. Returns its name."""
 	ensure_root()
 	values = {field: _code(record, key) for field, key in HIERARCHY_FIELDS.items()}
+	# A position not in DA Position yet (before the Master Data sync) leaves designation empty.
+	if values["designation"] and not frappe.db.exists("DA Position", values["designation"]):
+		values["designation"] = None
 	values["parent_da_hierarchy"] = _boss_node(user, _code(record, "reports_to")) or ROOT
 	if frappe.db.exists(HIERARCHY, {"user": user}):
 		doc = frappe.get_doc(HIERARCHY, {"user": user})

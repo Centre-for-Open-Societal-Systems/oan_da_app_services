@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-dashboard",
     "name": "OAN DA Dashboard",
-    "description": "Role-aware dashboard summary (DA-373).\n\nBase path: /api/v1/da-services\n\nRoute: GET /dashboard/summary\n- Supervisor token (no da_id) → view=woreda + kebele filters\n- DA token → view=agent (visits/tasks/sync)\n- Officer + da_id → that DA's agent view\n\n## Run order\n1. Login as Supervisor\n2. GET summary (happy path)\n3. GET summary with kebele / status filters\n4. GET summary with foreign woreda (expect 403)\n5. Optional: Login as DA → summary / today\n\nTokens, usr, and pwd stay empty in the committed environment.",
+    "description": "Role-aware dashboard summary (DA-373) and Today's Plan.\n\nBase path: /api/v1/da-services\n\n## Routes\n- `GET /dashboard/summary` — Supervisor token (no da_id) → view=woreda; DA / officer+da_id → view=agent\n- `GET /dashboard/today?date=` — visits + gatherings + tasks for one day via scoped `get_list` (DocPerm + User Permissions). No query `da_id`. Response `data`: `{ date, items[] }` with `kind` visit | task | gathering.\n\n## Run order\n1. Login as Supervisor → summary happy path / filters / foreign woreda\n2. Login as DA → Today (optional date); optional summary with da_id for officer agent view\n\nTokens, usr, and pwd stay empty in the committed environment.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -26,7 +26,8 @@
     { "key": "woreda", "value": "ET04-W01" },
     { "key": "foreign_woreda", "value": "ET03-W02" },
     { "key": "kebele", "value": "ET04-W01-K03" },
-    { "key": "da_id", "value": "DA-000001" }
+    { "key": "da_id", "value": "DA-000001" },
+    { "key": "date", "value": "", "description": "Optional YYYY-MM-DD for Today; empty → server default today" }
   ],
   "item": [
     {
@@ -222,13 +223,19 @@
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
             "url": {
-              "raw": "{{base_url}}/api/v1/da-services/dashboard/today?da_id={{da_id}}",
+              "raw": "{{base_url}}/api/v1/da-services/dashboard/today?date={{date}}",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "da-services", "dashboard", "today"],
               "query": [
-                { "key": "da_id", "value": "{{da_id}}" }
+                {
+                  "key": "date",
+                  "value": "{{date}}",
+                  "description": "Optional YYYY-MM-DD; omit or leave empty for site today. No da_id query — row set from scoped get_list.",
+                  "disabled": false
+                }
               ]
-            }
+            },
+            "description": "GET /dashboard/today — Today's Plan for the Bearer user.\n\n- Query: optional `date` (YYYY-MM-DD). No `da_id`.\n- Visibility: Role DocPerm + User Permissions via `frappe.get_list` on DA Visit, DA Gathering, DA Task.\n- Response `data`: `{ date, items[] }` — each item `{ kind: visit|task|gathering, id, time, title, subtitle, status, href }` (tasks may include `priority`). Gatherings include Planned, Completed, and Cancelled."
           },
           "event": [
             {
@@ -236,7 +243,21 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "const payload = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Today payload shape\", function () {",
+                  "    pm.expect(payload).to.be.an(\"object\");",
+                  "    pm.expect(payload).to.not.have.property(\"da_id\");",
+                  "    pm.expect(payload.date).to.be.a(\"string\");",
+                  "    pm.expect(payload.items).to.be.an(\"array\");",
+                  "});",
+                  "pm.test(\"Item kinds are visit, task, or gathering\", function () {",
+                  "    const kinds = [\"visit\", \"task\", \"gathering\"];",
+                  "    (payload.items || []).forEach(function (row) {",
+                  "        pm.expect(row).to.include.keys(\"kind\", \"id\", \"title\", \"status\", \"href\");",
+                  "        pm.expect(kinds).to.include(row.kind);",
+                  "    });",
+                  "});"
                 ]
               }
             }

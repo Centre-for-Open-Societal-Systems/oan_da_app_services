@@ -882,8 +882,10 @@ spec:
 {{- end }}
 {{- end }}
       paths:
+      - /v1/da-services/beneficiary-segments/:segment_id
       - /v1/da-services/farmers/:farmer_id
       - /v1/da-services/knowledge-base/articles/:article_id
+      - /v1/da-services/knowledge-base/categories/:category_id
       - /v1/da-services/knowledge-base/videos/:video_id
       - /v1/da-services/rbac-assignments/:assignment_id
       - /v1/da-services/surveys/templates/:survey_id
@@ -945,6 +947,7 @@ spec:
       - /v1/da-services/agent-imports/validate
       - /v1/da-services/assignments
       - /v1/da-services/attendance-punches
+      - /v1/da-services/beneficiary-segments
       - /v1/da-services/farmer-beneficiaries
       - /v1/da-services/farmer-links
       - /v1/da-services/farmers
@@ -961,6 +964,7 @@ spec:
       - /v1/da-services/grievances/:ticket_id/attachments
       - /v1/da-services/grievances/sync/retry
       - /v1/da-services/knowledge-base/articles
+      - /v1/da-services/knowledge-base/categories
       - /v1/da-services/knowledge-base/videos
       - /v1/da-services/notifications/:notification_id/read
       - /v1/da-services/notifications/broadcast

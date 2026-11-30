@@ -10,8 +10,9 @@ assignments and adds or removes User Permissions to match. Recomputing (instead 
 adding and removing per assignment) keeps a value that another live assignment still
 grants when one assignment ends.
 
-A live assignment with role Development Agent also grants a User Permission on the
-``Not Assigned`` DA Kebele (seeded on migrate, setup/install.py), but only while the user
+Disabled (``GRANT_NOT_ASSIGNED``): no User Permission is created on the Not Assigned DA
+Kebele, and the sync removes any that exist. When enabled, a live assignment with role
+Development Agent also grants a User Permission on the ``Not Assigned`` DA Kebele (seeded on migrate, setup/install.py), but only while the user
 has no other DA Kebele User Permission. Once a Kebele assignment gives them one, the Not
 Assigned one is removed; when they lose their last Kebele, it comes back
 (``sync_not_assigned``, also run by services/kebele_user_permissions.py).
@@ -84,12 +85,19 @@ def has_kebele_permission(user: str) -> bool:
 	)
 
 
+# Disabled: no User Permission is created on the Not Assigned DA Kebele any more. The sync
+# still runs, so one a user already has is removed.
+GRANT_NOT_ASSIGNED = False
+
+
 def sync_not_assigned(user: str, today=None) -> dict:
-	"""Give a live Development Agent with no DA Kebele User Permission the Not Assigned one;
-	remove it from anyone else (a DA who now has a Kebele, or no longer a live DA)."""
+	"""Remove the Not Assigned DA Kebele User Permission (``GRANT_NOT_ASSIGNED`` is off).
+
+	When on, a live Development Agent with no DA Kebele User Permission gets the Not Assigned
+	one, and anyone else (a DA who now has a Kebele, or no longer a live DA) loses it."""
 	if not user or not frappe.db.exists("User", user):
 		return {"created": 0, "removed": 0}
-	want = is_live_development_agent(user, today) and not has_kebele_permission(user)
+	want = GRANT_NOT_ASSIGNED and is_live_development_agent(user, today) and not has_kebele_permission(user)
 	return reconcile(
 		user, [NOT_ASSIGNED[0]], {NOT_ASSIGNED} if want else set(), only_values=[NOT_ASSIGNED[1]]
 	)

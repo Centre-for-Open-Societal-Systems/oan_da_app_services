@@ -96,7 +96,7 @@ Facets are computed over the user's scope, not the filtered page. CSV/XLSX expor
 | Tile Farm visits "4 of 6 planned" + bar; links to `/visits` | `GET /dashboard/summary?from&to` → `visits {completed, planned}` | ours: DA Visit |
 | Tile Tasks "4 open · 3 done", chips `1 URGENT`, `2 DUE TODAY` | same → `tasks {open, done, urgent, due_today}` | ours: DA Task |
 | Tile Sync status "All data synced · 5 min ago" | same → `sync {server_pending, failed, conflicts, last_received_at}`; the device merges its own queue count | ours + device |
-| Today's Plan rows `{time, title, desc, status UPCOMING/DUE TODAY, href}` | `GET /dashboard/today?date=` → `items[] {kind visit/task, id, time, title, subtitle, status, href}` | ours: DA Visit + DA Task |
+| Today's Plan rows `{time, title, desc, status UPCOMING/DUE TODAY/…, href}` | `GET /dashboard/today?date=` → `items[] {kind visit/task/gathering, id, time, title, subtitle, status, href}`; row set from scoped `get_list` (DocPerm + User Permissions); no query `da_id` | ours: DA Visit + DA Gathering + DA Task |
 | "View calendar" → `/visits/{id}` | link | – |
 | Quick actions: Register Farmer, Submit Crop Report, Start Farm Visit, Sync Queue | links | – |
 | Notifications bell | §2.19 | ours |
@@ -124,8 +124,10 @@ status (`On track` | `Watch` | `At risk`), search + advanced filters (Kebele / S
 | Filters | `kebele`, `status`, `agents` (exact count), `q`; apply to **kebeles only**; stats stay full-woreda | – |
 | Scope | `woreda=` is required for the woreda view; foreign kebele → 400 | – |
 
-`GET /dashboard/today` stays DA/agent day plan only. Executive / Admin / Comms roll-up dashboards
-(`WOREDA_ROLLUPS`, `REGION_SUMMARY`, `ADMIN_STATS`, …) remain out of scope here.
+`GET /dashboard/today` stays DA/agent day plan only: visits, gatherings (Planned / Completed /
+Cancelled), and tasks for `date` (default today) via scoped `get_list` (no query `da_id`).
+Executive / Admin / Comms roll-up dashboards (`WOREDA_ROLLUPS`, `REGION_SUMMARY`, `ADMIN_STATS`, …)
+remain out of scope here.
 
 ### 2.2 My Farmers (`/farmers`, tabs My Farmers · Visits · Assignments)
 
@@ -336,6 +338,10 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Remove | `POST /beneficiaries/{id}/remove {removal_note}` (required; sets `previously_removed`) | ours |
 | Rule editing | `PATCH /beneficiaries/segments/{code}` (Supervisor/Admin) | ours |
 
+**Built so far** (Model Farmers > Packages): `GET` / `POST /beneficiary-segments` and
+`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType. Contract:
+[beneficiary-integration.md](beneficiary-integration.md).
+
 ### 2.12 My Teams (`/my-teams`, DA only)
 
 | Element | API | Source |
@@ -365,29 +371,28 @@ Unassigned / Breaching SLA / Resolved (30d).
 | Actions | `POST /issues/{id}/assign {assignee, note}`, `/request-info {note}`, `/resolve {note}`, `/reopen {note}` | ours; reporter notified (SMS/app) |
 | Assignee list | `GET /issues/assignees` (Supervisor, desks) | ours: DA Reference Value |
 
-### 2.14 Knowledge Base (`/knowledge`, `/knowledge/{id}`) and Broadcast (`/broadcast`)
+### 2.14 Knowledge Base (`/knowledge-base/...`) and Broadcast (`/broadcast`)
 
-`Article {id, title, category (Crop production | Livestock | Soil & water | Pest & disease | Markets & credit |
-Advisory), summary, body[], snippet (SMS ≤160), languages (en | am), updatedAt, author, sends}`;
-`KnowledgeVideo {id, title, category, summary, url, image, imageCredit}`; Create snippet (Supervisor, Admin,
-Comms): `{title, category, snippet}`. Send to farmers → `Dispatch`.
-Broadcast: `Signal {id, source (Knowledge | Emergency | Weather | Informational | Grievance), title, detail,
-receivedAt, severity (Info | Warning | Critical), status (New | Dismissed | Dispatched)}`, `Dispatch {id, message,
-source, channels (SMS | Telegram)[], audience, recipients, dispatchedBy, dispatchedAt, delivery {delivered,
-failed, pending}, evidence?}`; audiences include "My linked farmers" and kebele groups.
+Backend contract: [knowledge-base-integration.md](knowledge-base-integration.md). Postman: `postman/DA-Services/`.
+
+`Article {name, title, category (KB Category category_id), summary, languages[], status, send_count, audience_scopes[]}`;
+`KnowledgeVideo {name, title, category (category_id), youtube_url, status, audience_scopes[]}`;
+`KB Category {category_id (KB-CAT-#####), category_name (unique label), category_name_am, color, sort_order, enabled}`.
+
+Broadcast (prototype / later): `Signal`, `Dispatch` — audiences include "My linked farmers" and kebele groups.
 
 | Element | API | Source |
 |---|---|---|
-| Articles + categories + search | `GET /knowledge/articles?category&q&lang`, `GET /knowledge/articles/{id}` | ours: DA Knowledge Article (§7 of data-model) |
-| Videos | `GET /knowledge/videos` | ours (curated links) |
-| Create snippet | `POST /knowledge/articles` (Supervisor/Admin/Comms) | ours |
+| Categories (tabs) | `GET /knowledge-base/categories?enabled=` → rows with `category_id` + `enabled` (optional filter); `POST /knowledge-base/categories` (`category_name` required; optional `enabled`); `PATCH /knowledge-base/categories/{category_id}` | ours: KB Category |
+| Articles | `GET/POST /knowledge-base/articles`, `GET/PATCH /knowledge-base/articles/{id}` (`category` = `category_id`) | ours: KB Article |
+| Videos | `GET/POST /knowledge-base/videos`, `GET/PATCH /knowledge-base/videos/{id}` | ours: KB Video |
 | Send to farmers (DA: own linked farmers only) | `POST /broadcasts {article_id | message, channels[], audience {type: my_farmers / kebele / segment, id}, evidence[]}` → dispatch id | ours: DA Broadcast Dispatch → SMS/Telegram gateway |
 | Dispatch history + delivery | `GET /broadcasts?source&audience&channel`, `GET /broadcasts/{id}` | ours + gateway callbacks |
 | Signals inbox (Comms/Admin/Supervisor) | `GET /signals`, `POST /signals/{id}/dismiss`, `POST /signals/{id}/dispatch` | ours + external feeds (NMA weather, plant health, Grievance) |
 
 **Finding:** FSD gives broadcast to the Communications Officer. The prototype lets a DA dispatch to "My linked
 farmers" and kebele groups. Allow it only for the DA's own linked farmers, with the article's approved snippet;
-free-text broadcast stays with Comms/Admin.
+free-text broadcast stays with Comms/Admin. Category write (create/update) is Admin / Comms / System Manager per KB Category DocPerm.
 
 ### 2.15 Performance (`/performance`, `/performance/kpi-entry`)
 
