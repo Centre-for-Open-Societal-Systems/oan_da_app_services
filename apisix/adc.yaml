@@ -509,6 +509,7 @@ services:
       tier: da-write
       auth: bearer
     uris:
+    - /v1/da-services/beneficiary-segments/:segment_id
     - /v1/da-services/farmers/:farmer_id
     - /v1/da-services/knowledge-base/articles/:article_id
     - /v1/da-services/knowledge-base/videos/:video_id
@@ -543,6 +544,7 @@ services:
     - /v1/da-services/agent-imports/validate
     - /v1/da-services/assignments
     - /v1/da-services/attendance-punches
+    - /v1/da-services/beneficiary-segments
     - /v1/da-services/farmer-beneficiaries
     - /v1/da-services/farmer-links
     - /v1/da-services/farmers

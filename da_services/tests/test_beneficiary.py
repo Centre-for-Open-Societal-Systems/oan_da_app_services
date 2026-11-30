@@ -1,5 +1,5 @@
-"""Beneficiary API (api/v1/beneficiary.py): Beneficiary Segment list and Farmer Beneficiary
-list / create.
+"""Beneficiary API (api/v1/beneficiary.py): Beneficiary Segment list / create / update and
+Farmer Beneficiary list / create.
 
 Scope comes from Frappe User Permissions on DA Woreda (the doctype links Region / Zone /
 Woreda / Kebele), so frappe.get_list and doc.insert() decide what each user sees and may
@@ -7,6 +7,8 @@ link to:
   DA_W01   Development Agent, User Permission DA Woreda ET04-W01
   DA_W02   Development Agent, User Permission DA Woreda ET03-W02
   EXEC     Executive: no read on Farmer Beneficiary at all
+  ADMIN    OAN Administrator: the only role that creates and changes Beneficiary Segments
+  SUP      Supervisor: may write the DocType in Desk, but not through this API
 """
 
 import frappe
@@ -20,7 +22,9 @@ TAG = "BENTEST"
 DA_W01 = "bentest-da-w01@da.local"
 DA_W02 = "bentest-da-w02@da.local"
 EXEC = "bentest-exec@da.local"
-USERS = (DA_W01, DA_W02, EXEC)
+ADMIN = "bentest-admin@da.local"
+SUP = "bentest-sup@da.local"
+USERS = (DA_W01, DA_W02, EXEC, ADMIN, SUP)
 
 # Geo masters Farmer Beneficiary links to: (doctype, code, parent link, parent).
 GEO = (
@@ -120,6 +124,8 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		_user(DA_W01, C.ROLE_DA)
 		_user(DA_W02, C.ROLE_DA)
 		_user(EXEC, C.ROLE_EXECUTIVE)
+		_user(ADMIN, C.ROLE_ADMIN)
+		_user(SUP, C.ROLE_SUPERVISOR)
 		add_user_permission("DA Woreda", "ET04-W01", DA_W01, ignore_permissions=True)
 		add_user_permission("DA Woreda", "ET03-W02", DA_W02, ignore_permissions=True)
 
@@ -135,6 +141,129 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 
 	def tearDown(self):
 		_cleanup()
+
+	# -- Beneficiary Segment create / update (administrator only) -------------------------
+
+	def _row(self, name):
+		return frappe.db.get_value(
+			"Beneficiary Segment", name, ["title", "short_desc", "long_desc", "is_active"], as_dict=True
+		)
+
+	def test_admin_creates_an_active_segment_by_default(self):
+		frappe.set_user(ADMIN)
+		res = api.create_beneficiary_segment(title=f"  {TAG} New  ", short_desc=" teff ", long_desc=" rows ")
+		self.assertEqual(_code(res), "ok")
+		data = res["data"]
+		self.assertEqual(set(data), {"name", "title", "short_desc", "long_desc", "is_active"})
+		self.assertTrue(data["name"].startswith("BS-"))
+		self.assertEqual(
+			(data["title"], data["short_desc"], data["long_desc"], data["is_active"]),
+			(f"{TAG} New", "teff", "rows", 1),
+		)
+		frappe.set_user("Administrator")
+		self.assertEqual(self._row(data["name"]).is_active, 1)
+		self.assertIn(data["name"], [r["name"] for r in api.list_beneficiary_segments(search=TAG)["data"]])
+
+	def test_create_can_start_inactive(self):
+		frappe.set_user(ADMIN)
+		res = api.create_beneficiary_segment(title=f"{TAG} Later", is_active=False)
+		self.assertEqual(_code(res), "ok")
+		self.assertEqual(res["data"]["is_active"], 0)
+		self.assertNotIn(
+			res["data"]["name"], [r["name"] for r in api.list_beneficiary_segments(search=TAG)["data"]]
+		)
+
+	def test_create_validates_the_title(self):
+		frappe.set_user(ADMIN)
+		for kwargs in (
+			{},
+			{"title": "   "},
+			{"title": f"{TAG} " + "x" * 140},
+			{"title": f"{TAG} Alpha"},  # taken by setUp
+			{"title": f"{TAG} Ok", "short_desc": "y" * 141},
+			{"title": f"{TAG} Ok", "is_active": "maybe"},
+		):
+			with self.subTest(**kwargs):
+				self.assertEqual(_code(api.create_beneficiary_segment(**kwargs)), "VALIDATION_ERROR")
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Beneficiary Segment", {"title": f"{TAG} Ok"}))
+
+	def test_only_an_administrator_creates_or_changes_a_segment(self):
+		for user in (SUP, DA_W01, EXEC):
+			with self.subTest(user=user):
+				frappe.set_user(user)
+				created = api.create_beneficiary_segment(title=f"{TAG} By {user}")
+				self.assertEqual(_code(created), "PERMISSION_DENIED")
+				changed = api.update_beneficiary_segment(self.seg_a, is_active=False)
+				self.assertEqual(_code(changed), "PERMISSION_DENIED")
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Beneficiary Segment", {"title": ("like", f"{TAG} By %")}))
+		self.assertEqual(self._row(self.seg_a).is_active, 1)
+
+	def test_admin_switches_a_segment_off_and_on(self):
+		frappe.set_user(ADMIN)
+		off = api.update_beneficiary_segment(self.seg_a, is_active=False)
+		self.assertEqual(_code(off), "ok")
+		self.assertEqual(off["data"]["is_active"], 0)
+		self.assertNotIn(self.seg_a, [r["name"] for r in api.list_beneficiary_segments(search=TAG)["data"]])
+		# Its Farmer Beneficiaries stay, and the other fields are untouched.
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.count("Farmer Beneficiary", {"beneficiary_segment": self.seg_a}), 3)
+		self.assertEqual(self._row(self.seg_a).short_desc, "smallholder maize")
+		frappe.set_user(ADMIN)
+		on = api.update_beneficiary_segment(self.seg_a, is_active="true")
+		self.assertEqual(on["data"]["is_active"], 1)
+		self.assertIn(self.seg_a, [r["name"] for r in api.list_beneficiary_segments(search=TAG)["data"]])
+
+	def test_admin_updates_only_what_is_sent_and_clears_an_emptied_description(self):
+		frappe.set_user(ADMIN)
+		res = api.update_beneficiary_segment(
+			self.seg_a, title=f" {TAG} Alpha 2 ", short_desc="", long_desc="long"
+		)
+		self.assertEqual(_code(res), "ok")
+		frappe.set_user("Administrator")
+		row = self._row(self.seg_a)
+		self.assertEqual(
+			(row.title, row.short_desc or "", row.long_desc, row.is_active), (f"{TAG} Alpha 2", "", "long", 1)
+		)
+		# Saving a segment under its own title is not a duplicate.
+		frappe.set_user(ADMIN)
+		self.assertEqual(_code(api.update_beneficiary_segment(self.seg_a, title=f"{TAG} Alpha 2")), "ok")
+
+	def test_update_validates_its_input(self):
+		frappe.set_user(ADMIN)
+		for kwargs in (
+			{},
+			{"title": "  "},
+			{"title": f"{TAG} Beta"},  # another segment's title
+			{"short_desc": "y" * 141},
+			{"is_active": "maybe"},
+		):
+			with self.subTest(**kwargs):
+				self.assertEqual(
+					_code(api.update_beneficiary_segment(self.seg_a, **kwargs)), "VALIDATION_ERROR"
+				)
+		self.assertEqual(_code(api.update_beneficiary_segment("BS-NOPE", is_active=False)), "NOT_FOUND")
+		frappe.set_user("Administrator")
+		self.assertEqual(self._row(self.seg_a).title, f"{TAG} Alpha")
+
+	def test_admin_list_can_include_inactive_segments(self):
+		frappe.set_user(ADMIN)
+		res = api.list_beneficiary_segments(search=TAG, include_inactive="true")
+		self.assertEqual(_code(res), "ok")
+		self.assertTrue(res["meta"]["include_inactive"])
+		active = {r["name"]: r["is_active"] for r in res["data"]}
+		self.assertEqual(active, {self.seg_a: 1, self.seg_b: 1, self.seg_off: 0})
+		self.assertEqual(res["meta"]["total"], 3)
+
+	def test_include_inactive_is_ignored_for_other_roles(self):
+		for user in (SUP, DA_W01):
+			with self.subTest(user=user):
+				frappe.set_user(user)
+				res = api.list_beneficiary_segments(search=TAG, include_inactive="true")
+				self.assertFalse(res["meta"]["include_inactive"])
+				self.assertEqual({r["name"] for r in res["data"]}, {self.seg_a, self.seg_b})
+				self.assertNotIn("is_active", res["data"][0])
 
 	# -- Beneficiary Segment list -------------------------------------------------------
 
