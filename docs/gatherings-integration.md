@@ -30,7 +30,7 @@ Optional list filters (`date` / `from`+`to`, `status`, `da_id`, `region`, `zone`
 Geo Links (`region` / `zone` / `woreda` / `kebele`) point at Desk masters. They do
 **not** use `ignore_user_permissions`. No registry `get_da` geo fill.
 
-Status machine (v1): `Planned` → `Cancelled` only. New rows must start as `Planned`.
+Status machine: `Planned` → `Completed` or `Cancelled`. Both are final. New rows must start as `Planned`.
 
 ## `POST /gatherings` — plan
 
@@ -103,9 +103,31 @@ Query: `date` or `from`+`to`, `status`, `da_id`, `region`, `zone`, `woreda`,
 `kebele`, `limit`, `start`. Meta: `{ total, limit, start }` (`total` is the
 returned page length).
 
+### Visit Planner keys
+
+Every gathering row (list, detail, plan and cancel responses) also carries the
+keys the Visit Planner reads on a visit, so a gathering can be shown on the same
+calendar:
+
+| Key | Value |
+| --- | --- |
+| `visit_type` | `Gathering` |
+| `physical_status` | the gathering `status`: `Planned`, `Completed` or `Cancelled` |
+| `ui_status` | same as `status` |
+| `planner_status` | `completed` when the gathering is `Completed`; `overdue` when it is `Planned` and `scheduled_at` has passed; else `scheduled` |
+
+The overdue rule is the one visits use. `status` and the other keys are unchanged.
+
 ## `GET /gatherings/<id>`
 
 Plain `frappe.get_doc` → serialize (attendees + sms_logs + location).
+
+## `POST /gatherings/<id>/complete`
+
+No body. Transitions `Planned` → `Completed` and stamps `completed_at`. A
+gathering that is already `Completed` or `Cancelled` is rejected by the status
+machine (400). Access is the caller's write permission on the row, as for
+cancel. Attendance is not recorded.
 
 ## `POST /gatherings/<id>/cancel`
 
@@ -126,6 +148,6 @@ rejected by the status machine. v1 does not re-SMS on cancel.
 ## Out of scope (v1)
 
 - Live SMS provider / site_config SMS keys
-- Attendance, start/complete, GPS check-in
+- Attendance, start (in progress), missed, GPS check-in
 - Reschedule + re-notify
 - Frontend repository changes
