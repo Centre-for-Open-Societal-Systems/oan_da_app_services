@@ -13,7 +13,7 @@ from da_services.services import constants as C
 from da_services.tests.fixtures import as_user
 
 TAG = "KBTEST"
-CATEGORY = f"{TAG} Cat"
+CATEGORY = f"{TAG} Cat"  # unique category_name label (document name is auto KB-CAT-#####)
 CATEGORY_OFF = f"{TAG} Cat Off"  # disabled
 SOURCE = f"{TAG} Src"
 WRITER = "kbtest-admin@da.local"  # OAN Administrator
@@ -82,8 +82,17 @@ def _code(response: dict):
 	return response.get("code") if response.get("status") == "error" else "ok"
 
 
+def _category_id(category_name: str = CATEGORY) -> str:
+	return frappe.db.get_value("KB Category", {"category_name": category_name}, "name")
+
+
 def _article(**kw):
-	body = {"title": f"{TAG} article", "summary": "s", "category": CATEGORY, "languages": [EN]}
+	body = {
+		"title": f"{TAG} article",
+		"summary": "s",
+		"category": _category_id(),
+		"languages": [EN],
+	}
 	body.update(kw)
 	return article_api.create_article(**body)
 
@@ -92,7 +101,7 @@ def _video(**kw):
 	body = {
 		"title": f"{TAG} video",
 		"youtube_url": "https://youtu.be/dQw4w9WgXcQ",
-		"category": CATEGORY,
+		"category": _category_id(),
 	}
 	body.update(kw)
 	return video_api.create_video(**body)
@@ -113,9 +122,10 @@ def _cleanup():
 		for n in frappe.get_all(dt, filters={"title": ("like", f"{TAG}%")}, pluck="name"):
 			frappe.delete_doc(dt, n, force=True, ignore_permissions=True)
 	frappe.db.delete("DA RBAC Assignment", {"user": ("in", USERS)})
-	for dt, name in (("KB Category", CATEGORY), ("KB Category", CATEGORY_OFF), ("KB Source", SOURCE)):
-		if frappe.db.exists(dt, name):
-			frappe.delete_doc(dt, name, force=True, ignore_permissions=True)
+	for name in frappe.get_all("KB Category", filters={"category_name": ("like", f"{TAG}%")}, pluck="name"):
+		frappe.delete_doc("KB Category", name, force=True, ignore_permissions=True)
+	if frappe.db.exists("KB Source", SOURCE):
+		frappe.delete_doc("KB Source", SOURCE, force=True, ignore_permissions=True)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 
@@ -170,7 +180,7 @@ class TestKnowledgeBase(IntegrationTestCase):
 				"doctype": "KB Video",
 				"title": f"{TAG} v",
 				"youtube_url": "https://youtu.be/dQw4w9WgXcQ",
-				"category": CATEGORY,
+				"category": _category_id(),
 				"status": "Published",
 			}
 		).insert()
@@ -185,14 +195,19 @@ class TestKnowledgeBase(IntegrationTestCase):
 				"title": f"{TAG} v",
 				"youtube_url": "https://youtu.be/dQw4w9WgXcQ",
 				"thumbnail": "https://cdn.example/t.jpg",
-				"category": CATEGORY,
+				"category": _category_id(),
 			}
 		).insert()
 		self.assertEqual(doc.thumbnail, "https://cdn.example/t.jpg")
 
 	def test_video_with_bad_url_is_rejected(self):
 		doc = frappe.get_doc(
-			{"doctype": "KB Video", "title": f"{TAG} v", "youtube_url": "nope", "category": CATEGORY}
+			{
+				"doctype": "KB Video",
+				"title": f"{TAG} v",
+				"youtube_url": "nope",
+				"category": _category_id(),
+			}
 		)
 		self.assertRaises(frappe.ValidationError, doc.insert)
 
@@ -204,7 +219,7 @@ class TestKnowledgeBase(IntegrationTestCase):
 				"doctype": "KB Article",
 				"title": f"{TAG} a",
 				"summary": "s",
-				"category": CATEGORY,
+				"category": _category_id(),
 				"languages": [EN],
 				**kw,
 			}
@@ -281,7 +296,8 @@ class TestKnowledgeBase(IntegrationTestCase):
 	def test_article_create_validation_errors_use_the_error_envelope(self):
 		frappe.set_user(WRITER)
 		self.assertEqual(
-			_code(article_api.create_article(title="x", summary="s", category=CATEGORY)), "VALIDATION_ERROR"
+			_code(article_api.create_article(title="x", summary="s", category=_category_id())),
+			"VALIDATION_ERROR",
 		)
 		self.assertEqual(_code(_article(audience_scopes=[{"region": "ET04-W01"}])), "VALIDATION_ERROR")
 
@@ -405,11 +421,12 @@ class TestKnowledgeBase(IntegrationTestCase):
 			_article(title=f"{TAG} teff {i}", status="Published", languages=[EN])
 		_article(title=f"{TAG} maize", status="Published", languages=[EN, AM])
 
-		res = article_api.list_articles(category=CATEGORY, search=f"{TAG} teff")
+		cat = _category_id()
+		res = article_api.list_articles(category=cat, search=f"{TAG} teff")
 		self.assertEqual(res["meta"]["total"], 3)
-		res = article_api.list_articles(category=CATEGORY, language="አማ")
+		res = article_api.list_articles(category=cat, language="አማ")
 		self.assertEqual([r["title"] for r in res["data"]], ["am title"])  # language wording, not the default
-		res = article_api.list_articles(category=CATEGORY, limit=2, start=2)
+		res = article_api.list_articles(category=cat, limit=2, start=2)
 		self.assertEqual((res["meta"]["count"], res["meta"]["total"], res["meta"]["start"]), (2, 4, 2))
 		self.assertEqual(_code(article_api.list_articles(limit="abc")), "VALIDATION_ERROR")
 
@@ -422,7 +439,9 @@ class TestKnowledgeBase(IntegrationTestCase):
 		frappe.set_user(WRITER)
 		_article(title=f"{TAG} both", status="Published", languages=[EN, AM])
 		row = next(
-			r for r in article_api.list_articles(category=CATEGORY)["data"] if r["title"] == f"{TAG} both"
+			r
+			for r in article_api.list_articles(category=_category_id())["data"]
+			if r["title"] == f"{TAG} both"
 		)
 		self.assertEqual(row["languages"], ["EN", "አማ"])
 
@@ -430,20 +449,90 @@ class TestKnowledgeBase(IntegrationTestCase):
 
 	def test_categories_list_only_enabled_in_sort_order(self):
 		frappe.set_user("Administrator")
-		frappe.db.set_value("KB Category", CATEGORY, "sort_order", -1)  # sorts first
+		cat_id = _category_id()
+		frappe.db.set_value("KB Category", cat_id, "sort_order", -1)  # sorts first
 		_commit()
 		for user in (READER_W01, COMMS, WRITER):
 			frappe.set_user(user)
 			res = category_api.list_categories()
 			self.assertEqual(_code(res), "ok", user)
-			names = [r["name"] for r in res["data"]]
-			self.assertEqual(names[0], CATEGORY, user)
-			self.assertNotIn(CATEGORY_OFF, names, user)  # disabled is hidden, even for writers
-			self.assertEqual(res["meta"]["count"], len(names))
+			ids = [r["category_id"] for r in res["data"]]
+			labels = [r["category_name"] for r in res["data"]]
+			self.assertEqual(ids[0], cat_id, user)
+			self.assertEqual(labels[0], CATEGORY, user)
+			self.assertNotIn(CATEGORY_OFF, labels, user)  # disabled is hidden, even for writers
+			self.assertEqual(res["meta"]["count"], len(ids))
 		self.assertEqual(
-			set(res["data"][0]), {"name", "category_name", "category_name_am", "color", "sort_order"}
+			set(res["data"][0]),
+			{"category_id", "category_name", "category_name_am", "color", "sort_order"},
 		)
 
 	def test_categories_list_needs_a_kb_role(self):
 		frappe.set_user("Guest")
 		self.assertEqual(_code(category_api.list_categories()), "PERMISSION_DENIED")
+
+	def test_writer_creates_and_updates_a_category(self):
+		frappe.set_user(WRITER)
+		label = f"{TAG} New Cat"
+		res = category_api.create_category(
+			category_name=label,
+			category_name_am="አዲስ",
+			color="#112233",
+			sort_order=5,
+			enabled=1,
+		)
+		self.assertEqual(_code(res), "ok")
+		cat_id = res["data"]["category_id"]
+		self.assertTrue(cat_id.startswith("KB-CAT-"))
+		self.assertEqual(res["data"]["category_name"], label)
+		self.assertEqual(
+			set(res["data"]),
+			{"category_id", "category_name", "category_name_am", "color", "sort_order", "enabled"},
+		)
+
+		upd = category_api.update_category(
+			cat_id, category_name=f"{label} Renamed", color="#445566", sort_order=2
+		)
+		self.assertEqual(_code(upd), "ok")
+		self.assertEqual(upd["data"]["category_id"], cat_id)  # id stable when label changes
+		self.assertEqual(upd["data"]["category_name"], f"{label} Renamed")
+		self.assertEqual(upd["data"]["color"], "#445566")
+		self.assertEqual(upd["data"]["sort_order"], 2)
+
+	def test_category_create_requires_category_name(self):
+		frappe.set_user(WRITER)
+		self.assertEqual(_code(category_api.create_category(color="#000000")), "VALIDATION_ERROR")
+
+	def test_category_name_must_be_unique(self):
+		frappe.set_user(WRITER)
+		self.assertEqual(_code(category_api.create_category(category_name=CATEGORY)), "VALIDATION_ERROR")
+
+	def test_category_update_unknown_is_not_found(self):
+		frappe.set_user(WRITER)
+		self.assertEqual(_code(category_api.update_category("KB-CAT-NOPE", category_name="x")), "NOT_FOUND")
+
+	def test_only_category_writers_can_create_or_update(self):
+		frappe.set_user(WRITER)
+		cat_id = _category_id()
+		# DA / Supervisor / Executive: read-only on KB Category DocPerm
+		for user in (READER_W01, SUPERVISOR, EXECUTIVE):
+			frappe.set_user(user)
+			self.assertEqual(
+				_code(category_api.create_category(category_name=f"{TAG} denied {user}")),
+				"PERMISSION_DENIED",
+				user,
+			)
+			self.assertEqual(
+				_code(category_api.update_category(cat_id, sort_order=9)),
+				"PERMISSION_DENIED",
+				user,
+			)
+		# Communications Officer has write on KB Category
+		frappe.set_user(COMMS)
+		res = category_api.create_category(category_name=f"{TAG} Comms Cat")
+		self.assertEqual(_code(res), "ok")
+		self.assertEqual(_code(category_api.update_category(res["data"]["category_id"], sort_order=3)), "ok")
+		frappe.set_user("Guest")
+		self.assertEqual(
+			_code(category_api.create_category(category_name=f"{TAG} guest")), "PERMISSION_DENIED"
+		)
