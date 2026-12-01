@@ -35,6 +35,8 @@ Desk writes stay with System Manager / OAN Administrator. Runtime writes go thro
 
 Scope stamps `region` / `zone` / `woreda` from the Woreda's authoritative `DA Administrative Area` hierarchy. A non-Admin creator must have an active Supervisor assignment covering the derived Woreda. Admin must pass `woreda` (and may pass `region` / `zone` as consistency checks); those codes must exist and match the hierarchy. List/detail for DAs is Role DocPerm + User Permissions (Woreda). `Selected` mode opens assignment marker Tasks for the FE-supplied `assignedUsers` (dashboard tracking); it does not add a second list filter. Response `da_id` is the collector DA-ID.
 
+Collector values are normalized to the readable DA-ID: submit accepts `DA-…` or the registry record id (the UUID held in `User.da_registry_id`) and stores `DAReference.da_id`; the `da_id` list filter accepts both forms too. An unknown record id is rejected on submit and simply matches nothing on the list filter. `User.da_registry_id` itself is never changed.
+
 Dual-role precedence: a user with both DA and Supervisor/Executive roles is treated as the officer for response listing and export, but **only while the officer assignment is active**. When the officer grant is expired or missing, the DA rule applies (own collector rows) and export is denied. This matches `PRIMARY_ROLE_ORDER` in `GET /me` and the response query hook; it is never the union of both roles.
 
 Farmer rules on capture:

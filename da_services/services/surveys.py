@@ -21,6 +21,7 @@ from frappe.utils import get_datetime, getdate, today
 
 from da_services.da_services.doctype.da_administrative_area.da_administrative_area import ancestors_of
 from da_services.services import constants as C
+from da_services.services.da_lookup import normalize_da_id
 
 TEMPLATE_DOCTYPE = "DA Survey Template"
 RESPONSE_DOCTYPE = "DA Survey Response"
@@ -570,16 +571,21 @@ def create_response(
 	kebele=None,
 ) -> None:
 	"""Insert one response for the survey, collected by ``da_id``: when not sent, the caller's
-	own DA-ID (User.da_registry_id), so a DA does not have to name themselves."""
+	own DA-ID (User.da_registry_id), so a DA does not have to name themselves.
+
+	The collector is stored as the readable DA-ID, not the registry record UUID.
+	"""
 	survey = frappe.get_doc(TEMPLATE_DOCTYPE, survey_id)
 	_require_assigned_to_caller(survey_id)
-	da_id = (da_id or "").strip() or frappe.db.get_value("User", frappe.session.user, "da_registry_id")
+	if da_id is None or (isinstance(da_id, str) and not da_id.strip()):
+		da_id = frappe.db.get_value("User", frappe.session.user, "da_registry_id")
+	da_id = normalize_da_id(da_id)
 	frappe.get_doc(
 		{
 			"doctype": RESPONSE_DOCTYPE,
 			"survey": survey_id,
 			"template_version": survey.template_version,
-			"da_id": (da_id or "").strip() or None,
+			"da_id": da_id,
 			"farmer_id": (farmer_id or "").strip() or None,
 			"consent": (consent or "").strip() or None,
 			"sync_state": (sync_state or "").strip() or "Synced",
@@ -608,6 +614,7 @@ def list_responses(
 	start=0,
 ) -> tuple[list[dict], int]:
 	"""Responses the caller may read (a DA: the ones they collected), newest first."""
+	da_id = normalize_da_id(da_id, fallback_raw=True)
 	filters = {"survey": survey_id}
 	for field, value in (
 		("farmer_id", farmer_id),

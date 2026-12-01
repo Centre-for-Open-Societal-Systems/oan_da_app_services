@@ -4,8 +4,10 @@ The service only saves, reads, aggregates and exports. Who may do what comes fro
 DocPerm and User Permissions, so every call here runs as the session user.
 """
 
+import copy
 import io
 from contextlib import contextmanager
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -13,6 +15,7 @@ from frappe.utils import add_days, today
 from openpyxl import load_workbook
 
 from da_services.api.v1 import surveys as api
+from da_services.integrations.da_registry.mock import FIXTURE_DAS, MockDARegistryClient
 from da_services.services import constants as C
 from da_services.services import surveys as svc
 from da_services.tests.fixtures import create_administrative_areas, ensure_doctype_schema, set_da_registry_id
@@ -26,6 +29,8 @@ EXEC = "srv-exec@da.local"  # Executive ET04
 ALL_USERS = (DA1, DA2, DA3, SUP, SUP_OTHER, EXEC)
 # The DA-ID each DA user collects as (their grant's da_id).
 COLLECTOR = {DA1: "DA-000001", DA2: "DA-000002", DA3: "DA-000004"}
+# The DA Registry record id (what IAM puts in User.da_registry_id on QA).
+RECORD_ID = "80cb5c66-d6a9-47f3-aa03-647738357034"
 
 
 def _user(email, roles):
@@ -67,6 +72,7 @@ ANSWERS = {"p1": "4", "p2": "Yes, fully", "p3": ["Teff", "Maize"]}
 class TestSurveys(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
+		MockDARegistryClient.reset()
 		ensure_doctype_schema("DA Survey Parameter")
 		create_administrative_areas()
 		self._clean()
@@ -89,12 +95,39 @@ class TestSurveys(IntegrationTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		self._clean()
+		MockDARegistryClient.reset()
 
 	def _clean(self):
-		frappe.db.delete("DA Survey Response")
-		frappe.db.delete("DA Survey Template")
-		frappe.db.delete("DA Notification", {"event": "survey.published"})
-		frappe.db.delete("DA Task", {"generated_by_rule": ("like", f"{svc.ASSIGNMENT_RULE_PREFIX}%")})
+		templates = frappe.get_all("DA Survey Template", filters={"owner": ("in", ALL_USERS)}, pluck="name")
+		response_names = set(
+			frappe.get_all("DA Survey Response", filters={"owner": ("in", ALL_USERS)}, pluck="name")
+		)
+		if templates:
+			response_names.update(
+				frappe.get_all("DA Survey Response", filters={"survey": ("in", templates)}, pluck="name")
+			)
+		if response_names:
+			responses = sorted(response_names)
+			frappe.db.delete(
+				"DA Survey Answer",
+				{"parent": ("in", responses), "parenttype": "DA Survey Response"},
+			)
+			frappe.db.delete("DA Survey Response", {"name": ("in", responses)})
+		if templates:
+			frappe.db.delete(
+				"DA Notification",
+				{"event": "survey.published", "reference_name": ("in", templates)},
+			)
+			frappe.db.delete(
+				"DA Task",
+				{
+					"generated_by_rule": (
+						"in",
+						[f"{svc.ASSIGNMENT_RULE_PREFIX}{name}" for name in templates],
+					)
+				},
+			)
+			frappe.db.delete("DA Survey Template", {"name": ("in", templates)})
 		frappe.db.delete("DA RBAC Assignment", {"user": ("in", ALL_USERS)})
 
 	def _create(self, user=SUP, **over) -> str:
@@ -270,6 +303,55 @@ class TestSurveys(IntegrationTestCase):
 		survey_id = self._create()
 		row = self._respond(survey_id, user=DA1, da_id=None)
 		self.assertEqual(row.da_id, "DA-000001")
+
+	def test_uuid_collector_is_stored_listed_filtered_and_exported_as_readable_da_id(self):
+		survey_id = self._create()
+		set_da_registry_id(DA1, RECORD_ID)
+		records = copy.deepcopy(FIXTURE_DAS)
+		records["DA-000001"]["record_id"] = RECORD_ID
+		try:
+			with patch(
+				"da_services.services.da_lookup.get_client",
+				return_value=MockDARegistryClient(records),
+			):
+				explicit = self._respond(survey_id, user=DA1, farmer_id="FR-000101", da_id=RECORD_ID)
+				fallback = self._respond(survey_id, user=DA1, farmer_id="FR-000102", da_id=None)
+				self.assertEqual((explicit.da_id, fallback.da_id), ("DA-000001", "DA-000001"))
+
+				with _as(DA1):
+					rows, total = svc.list_responses(survey_id)
+					self.assertEqual(({r["collector_da_id"] for r in rows}, total), ({"DA-000001"}, 2))
+					for filter_value in (RECORD_ID, "DA-000001"):
+						rows, total = svc.list_responses(survey_id, da_id=filter_value)
+						self.assertEqual(
+							({r["collector_da_id"] for r in rows}, total),
+							({"DA-000001"}, 2),
+							filter_value,
+						)
+
+				with _as(SUP):
+					_filename, content = svc.export_responses(survey_id)
+			workbook = load_workbook(io.BytesIO(content))
+			sheet = workbook[svc.EXPORT_SHEET]
+			header = [cell.value for cell in sheet[1]]
+			column = header.index("Collector DA ID") + 1
+			self.assertEqual({sheet.cell(row=row, column=column).value for row in (2, 3)}, {"DA-000001"})
+			answers = workbook[svc.EXPORT_ANSWERS_SHEET]
+			self.assertEqual(
+				{answers.cell(row=row, column=3).value for row in range(2, answers.max_row + 1)},
+				{"DA-000001"},
+			)
+		finally:
+			set_da_registry_id(DA1, "DA-000001")
+
+	def test_unresolvable_uuid_collector_is_rejected_without_storing(self):
+		survey_id = self._create()
+		unknown = "00000000-0000-0000-0000-000000000000"
+		with self.assertRaises(frappe.ValidationError):
+			self._respond(survey_id, user=DA1, da_id=unknown)
+		with _as(DA1):
+			rows, total = svc.list_responses(survey_id, da_id=unknown)
+			self.assertEqual((rows, total), ([], 0))
 
 	def test_da_not_selected_cannot_open_or_answer_the_survey(self):
 		for_da2 = self._create(name="Only DA2", assignmentMode="Selected", assignedUsers=[DA2])

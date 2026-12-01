@@ -102,6 +102,17 @@ class TestSurveyExportWorkbook(unittest.TestCase):
 		row = rows[1]
 		self.assertEqual(row[header.index("Template Version")], "")
 
+	def test_collector_da_id_column_carries_the_stored_readable_da_id(self):
+		"""The export echoes the stored collector value, which submit normalizes to ``DA-…``."""
+		response = {**RESPONSE, "da_id": "DA-000004"}
+		rows = build_export_rows(PARAMETERS, [response])
+		self.assertEqual(rows[1][rows[0].index("Collector DA ID")], "DA-000004")
+
+		answers = build_export_answer_rows(PARAMETERS, [response])
+		column = answers[0].index("Collector DA ID")
+		self.assertTrue(answers[1:])
+		self.assertEqual({row[column] for row in answers[1:]}, {"DA-000004"})
+
 	def test_answers_sheet_lists_each_written_question_with_its_answer(self):
 		parameters = [
 			{"id": "p1", "prompt": "Consent", "type": "consent"},
