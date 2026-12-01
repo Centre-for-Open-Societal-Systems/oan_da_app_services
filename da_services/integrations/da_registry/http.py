@@ -178,8 +178,9 @@ class HttpDARegistryClient(DARegistryClient):
 
 	@classmethod
 	def from_conf(cls, auth_mode: str | None = None) -> HttpDARegistryClient:
-		"""The client for this site. ``auth_mode`` overrides ``da_registry_auth``: a
-		scheduled job or a bench command has no signed-in user and needs the service identity."""
+		"""The client for this site: the signed-in user's own token is sent on.
+		``auth_mode="service"`` builds one that signs in as the service account of
+		``da_registry_keycloak`` instead (no signed-in user); nothing in the app asks for it."""
 		conf = frappe.conf
 		# Where the registry is, which register holds the DAs and which of its tabs holds a
 		# DA's record: DA Services Settings only ("DA Registry Domain", "DA Registry Form
@@ -196,9 +197,9 @@ class HttpDARegistryClient(DARegistryClient):
 		]
 		if missing:
 			raise DARegistryNotConfigured(missing)
-		auth_mode = str(auth_mode or conf.get("da_registry_auth") or "service").lower()
+		auth_mode = str(auth_mode or "user").lower()
 		if auth_mode not in ("user", "service"):
-			raise DARegistryError(f"Unknown da_registry_auth: {auth_mode!r}")
+			raise DARegistryError(f"Unknown auth_mode: {auth_mode!r}")
 		keycloak = conf.get("da_registry_keycloak") or {}
 		if auth_mode == "service":
 			# The service account; a staff user's portal sign-in is accepted for dev testing.

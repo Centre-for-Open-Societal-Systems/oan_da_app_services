@@ -1,4 +1,6 @@
-"""In-memory DA Registry for development and tests.
+"""In-memory DA Registry for the tests: what ``get_client()`` answers with while the suite
+runs (``setup.install.before_tests``). The app itself has no such client: a site always
+calls the registry named in DA Services Settings.
 
 Fixture DAs cover the states Part 2 has to handle: an active published DA, one on
 leave, one separated, and one still awaiting Woreda review (not yet Active, so no
@@ -10,11 +12,17 @@ from __future__ import annotations
 import copy
 from datetime import UTC, datetime
 
+from da_services.integrations.da_registry.client import DANotFound, DARegistryClient
+from da_services.integrations.da_registry.mapper import mock_record_id, to_da_reference
+from da_services.integrations.da_registry.schemas import (
+	DAReference,
+	IntegrationResult,
+	LifecycleOutcome,
+	ProfileUpdate,
+	SectionChange,
+)
 from da_services.services import constants as C
-
-from .client import DANotFound, DARegistryClient
-from .mapper import mock_record_id, to_da_reference
-from .schemas import DAReference, IntegrationResult, LifecycleOutcome, ProfileUpdate, SectionChange
+from da_services.setup.seed_demo import FIXTURE_GEO
 
 FIXTURE_DAS: dict[str, dict] = {
 	"DA-000001": {
@@ -123,23 +131,7 @@ FIXTURE_DAS: dict[str, dict] = {
 }
 
 
-# Master Data geography of the demo site; setup/seed_demo.py seeds the same list: (code, level, parent, name)
 GEO_LEVELS = ("region", "zone", "woreda", "kebele")
-FIXTURE_GEO = (
-	("ET04", "region", None, "Oromia"),
-	("ET04-Z01", "zone", "ET04", "West Shewa"),
-	("ET04-W01", "woreda", "ET04-Z01", "Bako Tibe"),
-	("ET04-W01-K01", "kebele", "ET04-W01", "Bako 01"),
-	("ET04-W01-K02", "kebele", "ET04-W01", "Bako 02"),
-	("ET04-W01-K03", "kebele", "ET04-W01", "Dambi Gobu"),
-	("ET04-W01-K04", "kebele", "ET04-W01", "Koye Feche"),
-	("ET04-W01-K05", "kebele", "ET04-W01", "Amarti Gibe"),
-	("ET04-W01-K07", "kebele", "ET04-W01", "Gombo"),
-	("ET03", "region", None, "Amhara"),
-	("ET03-Z02", "zone", "ET03", "North Shewa"),
-	("ET03-W02", "woreda", "ET03-Z02", "Ankober"),
-	("ET03-W02-K01", "kebele", "ET03-W02", "Ankober 01"),
-)
 
 
 # Master Data code lists of the demo site, {attribute_id: {value_id: label}}

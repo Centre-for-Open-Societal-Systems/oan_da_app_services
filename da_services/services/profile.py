@@ -1367,32 +1367,6 @@ def close_change_request(name: str, *, note: str | None = None) -> dict:
 # -- registry read-back ----------------------------------------------------------------
 
 
-def sync_registry_approvals(limit: int = 200) -> int:
-	"""Read the registry's answer on changes DA Services has sent (scheduled, 15 minutes).
-
-	Returns the number of rows that got a final answer. In user mode a scheduled job has
-	no signed-in user and so no token: the read-back happens on the DA's, Supervisor's
-	or Administrator's own calls instead.
-	"""
-	if str(frappe.conf.get("da_registry_auth") or "service").lower() == "user":
-		return 0
-	names = frappe.get_all(
-		DOCTYPE,
-		filters={"status": states.SENT_TO_REGISTRY, "registry_sync_state": "Accepted"},
-		pluck="name",
-		order_by="last_push_at asc",
-		limit=limit,
-	)
-	if not names:
-		return 0
-	client = get_client()
-	decided = sum(
-		1 for name in names if _read_back(frappe.get_doc(DOCTYPE, name), client, notify_outcome=True)
-	)
-	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
-	return decided
-
-
 def _refresh_registry_results(da_id: str) -> bool:
 	"""Read the registry's answer on this DA's sent changes with the caller's own token.
 

@@ -475,7 +475,7 @@
           ]
         },
         {
-          "name": "0.6 Password sign-in (local mock site only)",
+          "name": "0.6 Password sign-in (DA Services token, not for registry calls)",
           "request": {
             "method": "POST",
             "header": [
@@ -500,7 +500,7 @@
                 "login"
               ]
             },
-            "description": "For a local site with da_registry_backend = mock (no Keycloak, no registry): signs in with a DA Services password and saves access_token for folders 1 to 3. Set test_user and test_password in the collection variables first; never save a real password in the collection. A site on the http backend refuses this token for registry calls: use 0.1 to 0.4 there.",
+            "description": "Signs in with a DA Services password and saves access_token. Set test_user and test_password in the collection variables first; never save a real password in the collection. The DA Registry calls of folders 1 to 4 refuse this token (they forward the caller's staff IAM token): use 0.1 to 0.4 for them.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"usr\": \"{{test_user}}\",\n  \"pwd\": \"{{test_password}}\"\n}",
