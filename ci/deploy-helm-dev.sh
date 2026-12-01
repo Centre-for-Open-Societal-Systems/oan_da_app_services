@@ -39,64 +39,83 @@ if ! helm upgrade --install "${RELEASE}" "${CHART_TGZ}" --namespace "${NS}" -f "
   exit 1
 fi
 
-# Asset-manifest cache bust (the k8s form of oan_a2c ci/deploy-ec2.sh).
-# Frappe keeps the asset manifest (assets.json) in the cache Redis under ONE key shared by all sites.
-# The redis-cache StatefulSet is not recreated on upgrade, so the previous image's manifest survives:
-# the new pods read that cached key instead of their own sites/assets/assets.json, every
-# /assets/.../*.bundle.<hash>.css they link carries the OLD hash, nginx returns 404, and the desk
-# renders unstyled. `bench clear-cache` is per site and does not evict that shared key.
-# helm --wait has already rolled every Frappe pod onto the new image, so: flush the cache Redis,
-# then restart the Frappe deployments so no process keeps a copy it read before the flush.
-# Anything written to the cache after this comes from the new image's manifest.
-# The flush also drops cached sessions: users sign in again after a deploy.
+# Asset-manifest cache bust.
+# Frappe (v16) keeps the asset manifest (sites/assets/assets.json) in the cache Redis under one key shared
+# by all sites, `assets_json`, and each process also holds an in-process copy (frappe.client_cache).
+# The migrate job does clear that key (frappe.clear_cache / clear_global_cache), but it runs while the
+# previous image's pods are still serving: the first request they answer writes the OLD manifest back,
+# and the new pods then read it from Redis. Every /assets/.../*.bundle.<hash>.css|js they link carries
+# the old hash, nginx returns 404, and the desk renders unstyled. Clearing the cache earlier, or in the
+# migrate job, does not help: it has to happen after the rollout, which is why it is here.
+# helm --wait has rolled every Frappe pod onto the new image by now, so: delete that one key (sessions
+# and other cache entries stay, nobody is signed out), then restart the Frappe deployments so no
+# process keeps an in-process copy read before the delete. Any later write comes from the new manifest.
+# redis-queue (background jobs) is a separate instance and is not touched.
+manual_fix() {
+  cat >&2 <<MSG
+The new release is live with a stale asset manifest. Fix it by hand:
+  kubectl -n ${NS} exec <${RELEASE}-redis-cache-master pod> -- redis-cli DEL assets_json
+  kubectl -n ${NS} rollout restart deploy -l app.kubernetes.io/instance=${RELEASE},app.kubernetes.io/name=frappe
+MSG
+}
+
 REDIS_POD="$(kubectl -n "${NS}" get pods \
-  -l "app.kubernetes.io/instance=${RELEASE},app.kubernetes.io/name=redis-cache" \
-  -o jsonpath='{.items[0].metadata.name}')"
-test -n "${REDIS_POD}" || { echo "no redis-cache pod for release ${RELEASE} in ${NS}" >&2; exit 1; }
-echo "=== Flushing the Frappe cache Redis (${REDIS_POD}) ==="
-kubectl -n "${NS}" exec "${REDIS_POD}" -- redis-cli FLUSHALL
+  -l "app.kubernetes.io/instance=${RELEASE},app.kubernetes.io/name=redis-cache,app.kubernetes.io/component=master" \
+  -o name | head -n1)"
+test -n "${REDIS_POD}" || { echo "no redis-cache master pod for release ${RELEASE} in ${NS}" >&2; manual_fix; exit 1; }
+echo "=== Deleting the cached asset manifest (assets_json) in ${REDIS_POD} ==="
+kubectl -n "${NS}" exec "${REDIS_POD}" -- redis-cli DEL assets_json
 
 FRAPPE_DEPLOYS="$(kubectl -n "${NS}" get deployments \
   -l "app.kubernetes.io/instance=${RELEASE},app.kubernetes.io/name=frappe" -o name)"
-test -n "${FRAPPE_DEPLOYS}" || { echo "no Frappe deployments for release ${RELEASE} in ${NS}" >&2; exit 1; }
+test -n "${FRAPPE_DEPLOYS}" || { echo "no Frappe deployments for release ${RELEASE} in ${NS}" >&2; manual_fix; exit 1; }
 echo "=== Restarting Frappe deployments ==="
 echo "${FRAPPE_DEPLOYS}"
+# shellcheck disable=SC2086 # one argument per deployment
 kubectl -n "${NS}" rollout restart ${FRAPPE_DEPLOYS}
 for d in ${FRAPPE_DEPLOYS}; do
   kubectl -n "${NS}" rollout status "${d}" --timeout=10m
 done
 
-# Verify: every stylesheet the login page links must be served (a stale manifest shows up as 404s).
-# Asked through the nginx Service from inside the gunicorn pod, so no ingress or DNS is involved; nginx
-# names the site itself (nginx.environment.frappeSiteNameHeader in the environment values).
+# Verify: every stylesheet and script the login page links must be served (a stale manifest shows up as
+# 404s). Asked through the nginx Service from inside the gunicorn pod, so no ingress or DNS is involved;
+# nginx names the site itself (nginx.environment.frappeSiteNameHeader in the environment values).
 # The nginx Service carries the chart fullname (<release>-frappe), the deployments add -gunicorn, -nginx, ...
-GUNICORN_DEPLOY="$(echo "${FRAPPE_DEPLOYS}" | grep -- '-gunicorn$' | head -n1)"
+# Any failure here fails the deploy: a skipped check would let a stale manifest go green.
+GUNICORN_DEPLOY="$(echo "${FRAPPE_DEPLOYS}" | grep -- '-gunicorn$' | head -n1 || true)"
+test -n "${GUNICORN_DEPLOY}" || { echo "no gunicorn deployment for release ${RELEASE} in ${NS}" >&2; manual_fix; exit 1; }
 NGINX_SVC="${GUNICORN_DEPLOY#deployment.apps/}"
 NGINX_SVC="${NGINX_SVC%-gunicorn}"
-NGINX_PORT="$(kubectl -n "${NS}" get svc "${NGINX_SVC}" -o jsonpath='{.spec.ports[0].port}' 2>/dev/null || true)"
-if [ -n "${GUNICORN_DEPLOY}" ] && [ -n "${NGINX_PORT}" ]; then
-  echo "=== Verifying /login stylesheets through service ${NGINX_SVC}:${NGINX_PORT} ==="
-  kubectl -n "${NS}" exec -i "${GUNICORN_DEPLOY}" -- python3 - "http://${NGINX_SVC}:${NGINX_PORT}" <<'PY'
+NGINX_PORT="$(kubectl -n "${NS}" get svc "${NGINX_SVC}" -o jsonpath='{.spec.ports[0].port}')"
+test -n "${NGINX_PORT}" || { echo "service ${NGINX_SVC} has no port" >&2; manual_fix; exit 1; }
+echo "=== Verifying /login assets through service ${NGINX_SVC}:${NGINX_PORT} ==="
+if ! kubectl -n "${NS}" exec -i "${GUNICORN_DEPLOY}" -- python3 - "http://${NGINX_SVC}:${NGINX_PORT}" <<'PY'
 import re, sys, urllib.error, urllib.request
 base = sys.argv[1]
-html = urllib.request.urlopen(base + "/login", timeout=30).read().decode()
-assets = sorted(set(re.findall(r'/assets/[^"\']+\.css', html)))
+try:
+    html = urllib.request.urlopen(base + "/login", timeout=30).read().decode()
+except (urllib.error.URLError, OSError) as e:
+    sys.exit(f"could not load {base}/login: {e}")
+assets = sorted(set(re.findall(r'/assets/[^"\'?]+\.(?:css|js)', html)))
 if not assets:
-    sys.exit("no stylesheets linked from /login")
+    sys.exit("no stylesheets or scripts linked from /login")
 bad = []
 for path in assets:
     try:
         urllib.request.urlopen(base + path, timeout=30)
     except urllib.error.HTTPError as e:
         bad.append(f"{e.code} {path}")
+    except (urllib.error.URLError, OSError) as e:
+        bad.append(f"error {path}: {e}")
 for line in bad:
     print(line)
 if bad:
-    sys.exit(f"{len(bad)} of {len(assets)} stylesheets not served: stale asset manifest")
-print(f"all {len(assets)} stylesheets served")
+    sys.exit(f"{len(bad)} of {len(assets)} assets not served: stale asset manifest")
+print(f"all {len(assets)} assets served")
 PY
-else
-  echo "WARN: nginx Service or gunicorn deployment not found; stylesheet check skipped" >&2
+then
+  manual_fix
+  exit 1
 fi
 
 helm -n "${NS}" status "${RELEASE}"
