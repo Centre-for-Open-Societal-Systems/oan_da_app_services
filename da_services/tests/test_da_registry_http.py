@@ -13,6 +13,7 @@ import frappe
 import requests
 from frappe.tests import IntegrationTestCase
 
+from da_services.integrations.da_registry import client as registry_client
 from da_services.integrations.da_registry import http as http_mod
 from da_services.integrations.da_registry.client import (
 	DANotFound,
@@ -826,7 +827,7 @@ def _jwt_with(claims):
 
 
 class TestUserTokenPassthrough(IntegrationTestCase):
-	"""da_registry_auth = user: the signed-in user's own token and CSRF value are forwarded."""
+	"""The signed-in user's own token and CSRF value are forwarded."""
 
 	USER_TOKEN = _jwt_with({"iss": "https://kc.example/realms/staff", "preferred_username": "sup"})
 
@@ -910,22 +911,17 @@ class TestUserTokenPassthrough(IntegrationTestCase):
 		self.assertEqual(self.registry.token_calls, 0)
 
 	def test_user_mode_needs_no_service_account_config(self):
-		keys = {
-			"da_registry_backend": "http",
-			"da_registry_auth": "user",
-			"da_registry_keycloak": {},
-		}
-		with patch.dict(frappe.conf, keys), da_registry_settings(BASE, DEFAULT_REGISTER_ID):
-			from da_services.integrations.da_registry.client import get_client
-
-			self.assertEqual(get_client().auth_mode, "user")
+		with (
+			patch.dict(frappe.conf, {"da_registry_keycloak": {}}),
+			patch.object(registry_client, "test_double", None),
+			da_registry_settings(BASE, DEFAULT_REGISTER_ID),
+		):
+			self.assertEqual(registry_client.get_client().auth_mode, "user")
 
 	def test_the_registry_is_named_in_da_services_settings_only(self):
 		"""Host, register id and tab id come from DA Services Settings. site_config.json is
 		not read for them, so a site that has not filled them in is told to."""
 		keys = {
-			"da_registry_backend": "http",
-			"da_registry_auth": "user",
 			"da_registry_base_url": "https://from-site-config.example",
 			"da_registry_register_id": "register-from-site-config",
 			"da_registry_keycloak": {},

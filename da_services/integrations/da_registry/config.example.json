@@ -1,12 +1,9 @@
 {
   "_comment": "DA Registry staff API. Copy the keys you need into sites/<your-site>/site_config.json. Never commit a real client_secret.",
 
-  "da_registry_backend": "http",
+  "_comment_settings": "The registry's host, the DA register id and the tab id are not set here. Fill them in the Desk: DA Services Settings > DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID (da_details_tab). All three are required. A site always calls that registry: there is no key that selects a mock.",
 
-  "_comment_settings": "The registry's host, the DA register id and the tab id are not set here. Fill them in the Desk: DA Services Settings > DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID (da_details_tab). All three are required.",
-
-  "_comment_auth": "Whose token reaches the registry. user: the signed-in user's own staff IAM access token (Authorization: Bearer) and CSRF value (X-CSRF-Token), forwarded by DA Services after its RBAC check; da_registry_keycloak is not needed. A profile change request is created only in an OAN Administrator's request (the second approval), so only the Administrator's token writes. service: the da-services-backend service account below, kept for a later security phase. The scheduled registry read-back only runs with service.",
-  "da_registry_auth": "user",
+  "_comment_auth": "The registry always gets the signed-in user's own staff IAM access token (Authorization: Bearer) and CSRF value (X-CSRF-Token), forwarded by DA Services after its RBAC check; there is no key that selects another identity. A profile change request is created only in an OAN Administrator's request (the second approval), so only the Administrator's token writes.",
   "da_registry_timeout_seconds": 10,
   "da_registry_sender_app": "da-services",
 
@@ -16,7 +13,7 @@
   "_comment_master_data": "Optional. Labels for the coded profile fields (Mr, Degree, Development agent) come from Master Data with the same token; without it codes are shown as words.",
   "da_registry_master_data_url": "https://master-data.development.oanstaging.com",
 
-  "_comment_keycloak": "Service account da-services-backend in realm staff (client credentials). Needs the client role Data Editor on da-registry-staff-portal to read DAs and open change requests. It cannot approve: approvals happen in the registry.",
+  "_comment_keycloak": "Not used by the app today (no call asks for the service account). Service account da-services-backend in realm staff (client credentials). Needs the client role Data Editor on da-registry-staff-portal to read DAs and open change requests. It cannot approve: approvals happen in the registry.",
   "da_registry_keycloak": {
     "token_url": "https://keycloak.development.oanstaging.com/realms/staff/protocol/openid-connect/token",
     "client_id": "da-services-backend",
@@ -25,6 +22,5 @@
 
   "_comment_staff_login": "Dev testing only, until the service account exists: replace da_registry_keycloak with a staff user that holds only Data Editor, e.g. {\"login_url\": \"https://da-registry.development.oanstaging.com/api/login\", \"username\": \"da-services-dev\", \"password\": \"replace-me\"}. Never use a person's account or this mode on staging or production.",
 
-  "_comment_local": "Against the da-registry local stack from inside the frappe_docker container, use http://host.docker.internal:8101 for the base URL and http://host.docker.internal:8090/realms/staff/protocol/openid-connect/token for the token URL.",
-  "_comment_mock": "Keep da_registry_backend as mock (the default) for tests and for sites without registry credentials."
+  "_comment_local": "Against the da-registry local stack from inside the frappe_docker container, use http://host.docker.internal:8101 for the base URL and http://host.docker.internal:8090/realms/staff/protocol/openid-connect/token for the token URL."
 }

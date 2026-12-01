@@ -169,10 +169,6 @@ scheduler_events = {
 			"da_services.integrations.grievance.queue.process_pending",
 			"da_services.services.farmer_updates.process_pending_farmer_updates",
 		],
-		# Read back the DA Registry's two-stage decision on pushed profile changes.
-		"*/15 * * * *": [
-			"da_services.services.profile.sync_registry_approvals",
-		],
 	},
 	"daily": [
 		# Grant DA RBAC Assignment scopes as User Permissions on effective_from; revoke after effective_to.

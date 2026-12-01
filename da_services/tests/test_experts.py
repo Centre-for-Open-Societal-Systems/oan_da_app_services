@@ -12,9 +12,9 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
 from da_services.api.v1 import experts as api
-from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
 from da_services.services import experts as svc
+from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import as_user
 
 DA_SELF = "ex-da-self@da.local"  # DA-000001, ET04-W01 -> only itself in the Woreda
