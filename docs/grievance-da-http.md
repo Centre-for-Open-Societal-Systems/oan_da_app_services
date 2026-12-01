@@ -33,19 +33,13 @@ Summary returns the upstream `data` object unchanged: `cards` of `status`, `labe
 
 ### Evidence
 
-Evidence is the documents attached to a grievance after it is filed. The files are sent on to the Grievance Service and are not stored in DA Services.
+Evidence files are forwarded to the Grievance Service and are not stored in DA Services. Allowed types (upstream-owned): JPG, PNG, PDF, MP3 (voice notes). Limits: 10 MB a file, 10 files a case. Magic-byte MIME checks and virus scan happen upstream.
 
-Upload is `multipart/form-data`: one or more files under `files` (the key `file` is accepted too) and an optional `document_type` label. DA Services requires at least one file and checks nothing else. The Grievance Service owns the rules: JPG, PNG, PDF or MP3 (read from the file's content, so a renamed file is refused), 10 MB a file, and 10 files a grievance in total. Its refusal comes back as `400` with its message. One request is all or nothing: if any file is refused, none is stored. The whole request must also fit the site's upload limit (Frappe's `max_file_size`, 25 MB unless raised), so the portal sends one file a request.
+**On create.** `POST /api/v1/da-services/grievances` accepts JSON (no files) or `multipart/form-data` with the same scalar field names plus one or more binaries under `files` (the key `file` is accepted too). DA Services does not re-check MIME/size/count. Upstream validates files **before** inserting the case, so a refused file means no ticket. A successful create returns `201` with `data.attachments` (mapped rows; empty when none were sent). Each row uses the same shape as post-create upload: `attachment_id`, `file_name`, `mime_type`, `size_bytes`, `document_type`, `scan_status`, `scanned_at`, `uploaded_at`, `timeline_entry`. New files start as `scan_status: "Pending"`.
 
-A successful upload returns `201` with `data` as the list of new rows: `attachment_id`, `file_name`, `mime_type`, `size_bytes`, `document_type`, `scan_status`, `scanned_at`, `uploaded_at`, and `timeline_entry`. The service names the row `attachment` on upload and `name` in the list; both are `attachment_id` here, and `creation` is `uploaded_at`. A new file is `scan_status: "Pending"` until the service's virus scan finishes, then `Clean` or `Infected`.
+**After filing.** Upload more evidence with `POST .../attachments` (`multipart/form-data`, optional `document_type`). List with `GET .../attachments` (Pending and Infected included, oldest first). Open or download with `GET .../attachments/{attachment_id}/view` (inline by default; `?download=1` for Save As). DA Services checks the attachment belongs to the ticket in the path (`404` otherwise). Upstream refuses a file that is not Clean (`400` with its message).
 
-The list returns every file, Pending and Infected ones too, oldest first.
-
-View returns the file itself, not JSON: inline by default, a download with `?download=1`. The service reads an attachment by its id alone, so DA Services first checks the attachment is on the ticket in the path (`404` otherwise). The service refuses a file that is not Clean; that comes back as `400` with its message.
-
-When the Grievance Service is down the caller gets `503 SERVICE_UNAVAILABLE` and sends the files again.
-
-Like the other grievance routes, evidence endpoints forward the FE bearer and pass upstream errors through; they do not apply DA Services role or scope checks.
+When the Grievance Service is down the caller gets `503 SERVICE_UNAVAILABLE` and sends the request again. Evidence routes forward the FE bearer and pass upstream errors through; they do not apply DA Services role or scope checks. The whole request must also fit the site's upload limit (Frappe's `max_file_size`, 25 MB unless raised).
 
 ### Submit body
 
@@ -64,8 +58,9 @@ Like the other grievance routes, evidence endpoints forward the FE bearer and pa
 | `desired_outcome` | `desired_outcome` |
 | `is_anonymous` | `0` unless the request sets it |
 | `consent_given` | `1` unless the request sets it to false |
+| multipart `files` / `file` | Optional create-time evidence binaries (not JSON fields) |
 
-`priority`, `raised_for`, `farmer_id`, `complainant_id`, and attachments are not sent. `subject` is required on the DA route. `farmer_id` is required locally when `raised_for` is `Farmer`.
+`priority`, `raised_for`, `farmer_id`, and `complainant_id` are not sent upstream. `subject` is required on the DA route. `farmer_id` is required locally when `raised_for` is `Farmer`.
 
 A repeated `client_submission_uuid` does not create a second case. The service answers `This submission has already been filed as {ticket_number}`, and the wrapper returns that ticket with `sync_state: synced`.
 

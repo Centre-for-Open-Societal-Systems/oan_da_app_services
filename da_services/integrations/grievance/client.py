@@ -226,8 +226,25 @@ class HttpGrievanceClient(GrievanceClient):
 		return data if data is not None else {}
 
 	def submit_grievance(self, submission: GrievanceSubmission) -> GrievanceResult:
+		"""POST /v1/grievances. JSON when there are no files; multipart when there are."""
+		body = to_upstream_submission(submission)
 		try:
-			data = self._request("POST", "/v1/grievances", json_body=to_upstream_submission(submission))
+			if submission.files:
+				parts = [
+					("files", (f.file_name, f.content, f.mime_type or "application/octet-stream"))
+					for f in submission.files
+				]
+				form = {key: value if isinstance(value, str) else str(value) for key, value in body.items()}
+				response = self._send(
+					"POST",
+					"/v1/grievances",
+					form=form,
+					files=parts,
+					timeout=max(self.timeout, _TRANSFER_TIMEOUT_SECONDS),
+				)
+				data = self._handle_response(response)
+			else:
+				data = self._request("POST", "/v1/grievances", json_body=body)
 		except GrievanceAlreadyFiled as exc:
 			return to_grievance_result(
 				{

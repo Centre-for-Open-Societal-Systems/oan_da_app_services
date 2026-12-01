@@ -1,17 +1,17 @@
-"""Grievance integration: in-memory client fixtures and API endpoints."""
+"""Grievance API: thin proxy over a stubbed Grievance client (HTTP-only in production)."""
 
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from da_services.integrations.grievance.client import GrievanceNotFound
-from da_services.integrations.grievance.mock import MockGrievanceClient
-from da_services.integrations.grievance.schemas import (
-	GrievanceAction,
-	GrievanceSubmission,
+from da_services.integrations.grievance.client import (
+	GrievanceNotFound,
+	GrievanceServiceError,
+	GrievanceServiceUnavailable,
 )
+from da_services.integrations.grievance.schemas import GrievanceDetail, GrievanceResult, GrievanceSummary
 from da_services.services import constants as C
 
 SUPERVISOR = "grv-test-supervisor@da.local"
@@ -33,111 +33,24 @@ def _user(email, roles=None):
 	return email
 
 
-def _patch_api_client(test):
-	"""API tests use the in-memory client; production get_client is HTTP-only."""
-	MockGrievanceClient.reset()
-	test._get_client_patch = patch(
-		"da_services.api.v1.grievance.get_client",
-		return_value=MockGrievanceClient.shared(),
-	)
-	test._get_client_patch.start()
-
-
-def _stop_api_client_patch(test):
-	patcher = getattr(test, "_get_client_patch", None)
-	if patcher is not None:
-		patcher.stop()
-	MockGrievanceClient.reset()
-
-
-# ---------------------------------------------------------------------------
-# 1. In-memory client (test fixture)
-# ---------------------------------------------------------------------------
-
-
-class TestMockGrievanceClient(IntegrationTestCase):
-	def setUp(self):
-		MockGrievanceClient.reset()
-		self.client = MockGrievanceClient()
-
-	def tearDown(self):
-		MockGrievanceClient.reset()
-
-	def test_list_returns_fixtures(self):
-		items, total = self.client.list_grievances()
-		self.assertEqual(total, 3)
-		self.assertEqual(len(items), 3)
-
-	def test_list_filters_by_region(self):
-		_items, total = self.client.list_grievances(region="ET04")
-		self.assertEqual(total, 3)
-
-	def test_list_filters_by_status(self):
-		items, total = self.client.list_grievances(status="Open")
-		self.assertEqual(total, 1)
-		self.assertEqual(items[0].ticket_id, "GRV-000001")
-
-	def test_get_grievance_detail(self):
-		detail = self.client.get_grievance("GRV-000001")
-		self.assertEqual(detail.subject, "Fertilizer delivery delayed")
-		self.assertEqual(detail.status, "Open")
-		self.assertEqual(detail.complainant_id, "DA-000001")
-
-	def test_get_unknown_grievance_raises(self):
-		with self.assertRaises(GrievanceNotFound):
-			self.client.get_grievance("GRV-999999")
-
-	def test_submit_creates_ticket(self):
-		sub = GrievanceSubmission(
-			complainant_id="DA-000001",
-			complainant_name="Test DA",
-			complainant_role="Development Agent",
-			subject="Test grievance",
-			description="Test description",
-			category="Supply Chain",
-		)
-		result = self.client.submit_grievance(sub)
-		self.assertTrue(result.accepted)
-		self.assertIsNotNone(result.ticket_id)
-
-		detail = self.client.get_grievance(result.ticket_id)
-		self.assertEqual(detail.subject, "Test grievance")
-		self.assertEqual(detail.status, "Open")
-
-	def test_take_action_resolves(self):
-		action = GrievanceAction(
-			ticket_id="GRV-000001",
-			action_type="resolve",
-			comment="Issue resolved",
-			resolution="Delivery rescheduled",
-		)
-		result = self.client.take_action(action)
-		self.assertTrue(result.accepted)
-
-		detail = self.client.get_grievance("GRV-000001")
-		self.assertEqual(detail.status, "Resolved")
-		self.assertIsNotNone(detail.resolved_at)
-
-	def test_take_action_on_unknown_raises(self):
-		action = GrievanceAction(ticket_id="GRV-999999", action_type="resolve")
-		with self.assertRaises(GrievanceNotFound):
-			self.client.take_action(action)
-
-	def test_timeline_returns_entries(self):
-		entries = self.client.get_timeline("GRV-000002")
-		self.assertGreaterEqual(len(entries), 2)
-		self.assertEqual(entries[0]["action"], "created")
-
-	def test_options_returns_categories(self):
-		opts = self.client.get_options()
-		self.assertIn("categories", opts)
-		self.assertNotIn("priorities", opts)
-		self.assertIn("statuses", opts)
-
-
-# ---------------------------------------------------------------------------
-# 2. API endpoints
-# ---------------------------------------------------------------------------
+def _detail(**overrides) -> GrievanceDetail:
+	fields = {
+		"ticket_id": "GRV-000001",
+		"subject": "Fertilizer delivery delayed",
+		"description": "Expected delivery has not arrived.",
+		"status": "Open",
+		"category": "Supply Chain",
+		"subcategory": "Input Delivery",
+		"complainant_id": DA_USER,
+		"complainant_name": "Test DA",
+		"complainant_role": "Development Agent",
+		"timeline": [
+			{"timestamp": "2026-09-20T10:00:00Z", "action": "created", "actor": DA_USER, "detail": ""}
+		],
+		"ticket_number": "GRV-000001",
+	}
+	fields.update(overrides)
+	return GrievanceDetail(**fields)
 
 
 class TestGrievanceAPI(IntegrationTestCase):
@@ -151,13 +64,14 @@ class TestGrievanceAPI(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
-		_patch_api_client(self)
-		# Only the users this module creates — do not wipe shared RBAC rows.
+		self.client = Mock()
+		self._get_client_patch = patch("da_services.api.v1.grievance.get_client", return_value=self.client)
+		self._get_client_patch.start()
 		_user(SUPERVISOR, [C.ROLE_SUPERVISOR])
 		_user(DA_USER, [C.ROLE_DA])
 
 	def tearDown(self):
-		_stop_api_client_patch(self)
+		self._get_client_patch.stop()
 		frappe.set_user("Administrator")
 		super().tearDown()
 
@@ -197,23 +111,45 @@ class TestGrievanceAPI(IntegrationTestCase):
 		return frappe.api.handle(req)
 
 	def test_list_grievances_as_supervisor(self):
+		self.client.list_grievances.return_value = (
+			[
+				GrievanceSummary(
+					ticket_id="GRV-000001",
+					subject="Fertilizer delivery delayed",
+					status="Open",
+					category="Supply Chain",
+					complainant_name="Abebe",
+				)
+			],
+			1,
+		)
 		res = self._request("/api/v1/da-services/grievances", user=SUPERVISOR)
 		self.assertEqual(res.status_code, 200)
 		body = json.loads(res.get_data(as_text=True))
 		self.assertEqual(body["status"], "success")
 		self.assertIsInstance(body["data"], list)
+		self.assertEqual(body["data"][0]["ticket_id"], "GRV-000001")
 
 	def test_get_grievance_detail(self):
+		self.client.get_grievance.return_value = _detail()
 		res = self._request("/api/v1/da-services/grievances/GRV-000001", user=SUPERVISOR)
 		self.assertEqual(res.status_code, 200)
 		body = json.loads(res.get_data(as_text=True))
 		self.assertEqual(body["data"]["ticket_id"], "GRV-000001")
 
 	def test_get_unknown_grievance_404(self):
+		self.client.get_grievance.side_effect = GrievanceNotFound("missing")
 		res = self._request("/api/v1/da-services/grievances/GRV-999999", user=SUPERVISOR)
 		self.assertIn(res.status_code, (404, 417))
 
 	def test_submit_grievance(self):
+		self.client.submit_grievance.return_value = GrievanceResult(
+			accepted=True,
+			ticket_id="GRV-100001",
+			ticket_number="GRV-100001",
+			message="Grievance submitted",
+			attachments=[],
+		)
 		res = self._request(
 			"/api/v1/da-services/grievances",
 			method="POST",
@@ -228,7 +164,9 @@ class TestGrievanceAPI(IntegrationTestCase):
 		self.assertIn(res.status_code, (200, 201))
 		body = json.loads(res.get_data(as_text=True))
 		self.assertEqual(body["data"]["sync_state"], "synced")
-		self.assertIsNotNone(body["data"]["ticket_id"])
+		self.assertEqual(body["data"]["ticket_id"], "GRV-100001")
+		self.assertEqual(body["data"]["attachments"], [])
+		self.client.submit_grievance.assert_called_once()
 
 	def test_submit_grievance_requires_subject(self):
 		res = self._request(
@@ -238,8 +176,12 @@ class TestGrievanceAPI(IntegrationTestCase):
 			user=SUPERVISOR,
 		)
 		self.assertNotEqual(res.status_code, 201)
+		self.client.submit_grievance.assert_not_called()
 
 	def test_timeline(self):
+		self.client.get_timeline.return_value = [
+			{"timestamp": "2026-09-20T10:00:00Z", "action": "created", "actor": DA_USER, "detail": ""}
+		]
 		res = self._request("/api/v1/da-services/grievances/GRV-000002/timeline", user=SUPERVISOR)
 		self.assertEqual(res.status_code, 200)
 		body = json.loads(res.get_data(as_text=True))
@@ -247,6 +189,7 @@ class TestGrievanceAPI(IntegrationTestCase):
 		self.assertGreaterEqual(len(body["data"]), 1)
 
 	def test_options(self):
+		self.client.get_options.return_value = {"categories": [], "statuses": ["Open"]}
 		res = self._request("/api/v1/da-services/grievances/options", user=SUPERVISOR)
 		self.assertEqual(res.status_code, 200)
 		body = json.loads(res.get_data(as_text=True))
@@ -264,6 +207,24 @@ class TestGrievanceAPI(IntegrationTestCase):
 		self.assertEqual(body["data"]["count"], 0)
 
 	def test_da_sees_own_ticket_after_submit(self):
+		self.client.submit_grievance.return_value = GrievanceResult(
+			accepted=True,
+			ticket_id="GRV-DA-1",
+			ticket_number="GRV-DA-1",
+			message="ok",
+		)
+		self.client.list_grievances.return_value = (
+			[
+				GrievanceSummary(
+					ticket_id="GRV-DA-1",
+					subject="DA own ticket test",
+					status="Open",
+					category="Supply Chain",
+					complainant_name="DA",
+				)
+			],
+			1,
+		)
 		res = self._request(
 			"/api/v1/da-services/grievances",
 			method="POST",
@@ -280,6 +241,19 @@ class TestGrievanceAPI(IntegrationTestCase):
 
 	def test_body_complainant_id_ignored(self):
 		"""Body complainant fields are not trusted; session user is the local fallback only."""
+		self.client.submit_grievance.return_value = GrievanceResult(
+			accepted=True,
+			ticket_id="GRV-SPOOF-1",
+			ticket_number="GRV-SPOOF-1",
+			message="ok",
+		)
+		self.client.get_grievance.return_value = _detail(
+			ticket_id="GRV-SPOOF-1",
+			ticket_number="GRV-SPOOF-1",
+			subject="Spoofed identity test",
+			complainant_id=DA_USER,
+			complainant_name="Test DA",
+		)
 		res = self._request(
 			"/api/v1/da-services/grievances",
 			method="POST",
@@ -291,41 +265,31 @@ class TestGrievanceAPI(IntegrationTestCase):
 			user=DA_USER,
 		)
 		self.assertIn(res.status_code, (200, 201))
-		body = json.loads(res.get_data(as_text=True))
-		ticket_id = body["data"]["ticket_id"]
-		if ticket_id:
-			res = self._request(f"/api/v1/da-services/grievances/{ticket_id}", user=DA_USER)
-			detail = json.loads(res.get_data(as_text=True))
-			self.assertEqual(detail["data"]["complainant_id"], DA_USER)
-			self.assertNotEqual(detail["data"]["complainant_name"], "Evil Actor")
+		submission = self.client.submit_grievance.call_args.args[0]
+		self.assertEqual(submission.complainant_id, DA_USER)
+		self.assertNotEqual(submission.complainant_name, "Evil Actor")
+
+		res = self._request("/api/v1/da-services/grievances/GRV-SPOOF-1", user=DA_USER)
+		detail = json.loads(res.get_data(as_text=True))
+		self.assertEqual(detail["data"]["complainant_id"], DA_USER)
+		self.assertNotEqual(detail["data"]["complainant_name"], "Evil Actor")
 
 	def test_upstream_unavailable_returns_503(self):
-		from da_services.integrations.grievance.client import GrievanceServiceUnavailable
-
-		with patch(
-			"da_services.integrations.grievance.mock.MockGrievanceClient.submit_grievance",
-			side_effect=GrievanceServiceUnavailable("test"),
-		):
-			res = self._request(
-				"/api/v1/da-services/grievances",
-				method="POST",
-				data={"subject": "Unavailable fallback test"},
-				user=DA_USER,
-			)
+		self.client.submit_grievance.side_effect = GrievanceServiceUnavailable("test")
+		res = self._request(
+			"/api/v1/da-services/grievances",
+			method="POST",
+			data={"subject": "Unavailable fallback test"},
+			user=DA_USER,
+		)
 		self.assertEqual(res.status_code, 503)
 		body = json.loads(res.get_data(as_text=True))
 		self.assertEqual(body["status"], "error")
 		self.assertEqual(body["code"], "SERVICE_UNAVAILABLE")
 
 	def test_list_upstream_fault_is_bad_gateway(self):
-		from unittest.mock import Mock
-
-		from da_services.integrations.grievance.client import GrievanceServiceError
-
-		client = Mock()
-		client.list_grievances.side_effect = GrievanceServiceError("upstream refused: HTTP 401")
-		with patch("da_services.api.v1.grievance.get_client", return_value=client):
-			res = self._request("/api/v1/da-services/grievances", user=DA_USER)
+		self.client.list_grievances.side_effect = GrievanceServiceError("upstream refused: HTTP 401")
+		res = self._request("/api/v1/da-services/grievances", user=DA_USER)
 
 		self.assertEqual(res.status_code, 502)
 		body = json.loads(res.get_data(as_text=True))

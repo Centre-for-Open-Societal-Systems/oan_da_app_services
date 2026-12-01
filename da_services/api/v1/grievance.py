@@ -7,7 +7,8 @@ in). This module does not hard-code roles or geography filters.
 If the upstream is down the caller gets a 503. Offline queue / retry is not
 finalized yet (see ``integrations.grievance.queue``).
 
-Evidence (documents attached to a filed grievance):
+Create may include evidence in the same request (multipart ``files`` / ``file``), matching
+the Grievance Service portal. After filing:
 
 POST /api/v1/da-services/grievances/<ticket_id>/attachments                       upload
 GET  /api/v1/da-services/grievances/<ticket_id>/attachments                       list
@@ -94,12 +95,21 @@ def list_grievances():
 @frappe.whitelist()
 @handle_api_errors
 def submit_grievance():
-	body = frappe.request.get_json(silent=True) or {}
-	subject = body.get("subject", "").strip()
-	description = body.get("description", "").strip()
-	category = body.get("category", "").strip()
-	subcategory = body.get("subcategory", "").strip()
-	raised_for = body.get("raised_for", "Self").strip()
+	"""File a grievance. JSON when there are no files; multipart when evidence is included.
+
+	multipart/form-data uses the same field names as the JSON body, plus one or more
+	files under ``files`` (``file`` is accepted too). Upstream owns MIME/size/count rules
+	(JPG, PNG, PDF, MP3). A refused file aborts the whole create.
+	"""
+	uploads = [u for key in ("files", "file") for u in frappe.request.files.getlist(key)]
+	files = [EvidenceFile(u.filename, u.read(), u.mimetype) for u in uploads]
+	body = dict(frappe.form_dict) if files else (frappe.request.get_json(silent=True) or {})
+
+	subject = (body.get("subject") or "").strip()
+	description = (body.get("description") or "").strip()
+	category = (body.get("category") or "").strip()
+	subcategory = (body.get("subcategory") or "").strip()
+	raised_for = (body.get("raised_for") or "Self").strip() or "Self"
 	farmer_id = (body.get("farmer_id") or "").strip() or None
 	client_op_id = (body.get("client_op_id") or "").strip() or None
 	submitter_name = (body.get("submitter_name") or "").strip() or None
@@ -134,7 +144,7 @@ def submit_grievance():
 		description=description,
 		raised_for=raised_for,
 		farmer_id=farmer_id,
-		attachments=body.get("attachments") or [],
+		files=files,
 		client_submission_uuid=client_op_id or str(uuid.uuid4()),
 		submitter_type=submitter_type,
 		submitter_name=submitter_name or session_name,
@@ -158,6 +168,7 @@ def submit_grievance():
 				"ticket_number": result.ticket_number or result.ticket_id,
 				"sync_state": "synced",
 				"message": result.message,
+				"attachments": result.attachments,
 			},
 		)
 	except GrievanceRejected as exc:

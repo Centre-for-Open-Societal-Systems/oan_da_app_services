@@ -22,7 +22,6 @@ from da_services.integrations.grievance.mapper import (
 	to_options,
 	to_upstream_submission,
 )
-from da_services.integrations.grievance.mock import MockGrievanceClient
 from da_services.integrations.grievance.schemas import GrievanceSubmission
 
 BASE = "https://grievance.example"
@@ -97,23 +96,6 @@ class TestUpstreamMapping(unittest.TestCase):
 	def test_duplicate_message_names_the_original_ticket(self):
 		text = "This submission has already been filed as B-001-0012-0."
 		self.assertEqual(ticket_from_duplicate(text), "B-001-0012-0")
-
-	def test_mock_summary_counts_fixtures(self):
-		summary = MockGrievanceClient().get_summary()
-		self.assertEqual(summary["cards"][0]["status"], "All")
-		self.assertEqual(summary["cards"][0]["count"], 3)
-		self.assertEqual(summary["cards"][0]["label"], "All")
-		statuses = {card["status"]: card["count"] for card in summary["cards"]}
-		self.assertNotIn("Open", statuses)
-		self.assertEqual(statuses["In Progress"], 2)
-		self.assertEqual(statuses["Resolved"], 1)
-
-	def test_mock_replay_returns_the_same_ticket(self):
-		client = MockGrievanceClient()
-		first = client.submit_grievance(_submission())
-		second = client.submit_grievance(_submission(subject="changed"))
-		self.assertEqual(second.ticket_id, first.ticket_id)
-		self.assertEqual(len([key for key in client._records if key.startswith("GRV-")]), 4)
 
 
 class TestHttpClient(unittest.TestCase):

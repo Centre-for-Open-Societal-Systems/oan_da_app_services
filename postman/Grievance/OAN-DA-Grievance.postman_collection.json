@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-grievances",
     "name": "OAN DA Grievances",
-    "description": "DA Services grievance routes. Autorunnable Collection Runner path.\n\n## Run order\n1. **SSO Login** — `POST /v1/da-services/sso/login` stores `access_token` (and `csrf_token`). All later requests inherit collection bearer auth.\n2. Options → Summary → List\n3. Create grievance → Get → Timeline\n4. Upload / List / View evidence (CLI uses `postman/Grievance/fixtures/evidence.png`)\n\n## Auth\nUse SSO only. Grievance upstream calls forward the same FE `Authorization` bearer. Set `usr`, `pwd`, and `sso_key` (IAM login key, e.g. `agent`) in the environment.\n\n## Settings\nLive calls need **Grievance Base URL** on DA Services Settings (gateway host, no `/api`).\n\n## CLI\n```\npostman collection run postman/Grievance/OAN-DA-Grievance.postman_collection.json -e postman/Grievance/OAN-DA-Grievance.postman_environment.json\n```\nSkip evidence with `-i \"0. Auth\" -i \"1. Read\" -i \"2. Submit\"` if no fixture path is available.",
+    "description": "DA Services grievance routes. Autorunnable Collection Runner path.\n\n## Run order\n1. **SSO Login** — `POST /v1/da-services/sso/login` stores `access_token` (and `csrf_token`). All later requests inherit collection bearer auth.\n2. Options → Summary → List\n3. Create grievance (JSON) → optional Create with evidence (multipart) → Get → Timeline\n4. Upload / List / View evidence (CLI uses `postman/Grievance/fixtures/evidence.png`)\n\n## Auth\nUse SSO only. Grievance upstream calls forward the same FE `Authorization` bearer. Set `usr`, `pwd`, and `sso_key` (IAM login key, e.g. `agent`) in the environment.\n\n## Settings\nLive calls need **Grievance Base URL** on DA Services Settings (gateway host, no `/api`).\n\n## CLI\n```\npostman collection run postman/Grievance/OAN-DA-Grievance.postman_collection.json -e postman/Grievance/OAN-DA-Grievance.postman_environment.json\n```\nSkip evidence with `-i \"0. Auth\" -i \"1. Read\" -i \"2. Submit\"` if no fixture path is available.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -163,12 +163,8 @@
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
-            "url": {
-              "raw": "{{base_url}}/v1/da-services/grievances",
-              "host": ["{{base_url}}"],
-              "path": ["api", "v1", "da-services", "grievances"]
-            },
-            "description": "Sends page, page_size, status, category, location, from_date, to_date, and search only when the variable is not empty."
+            "url": "{{base_url}}/v1/da-services/grievances",
+            "description": "Sends page, page_size, status, category, location, from_date, to_date, and search only when the variable is not empty. Query params are added in the prerequest script."
           },
           "event": [
             {
@@ -254,6 +250,7 @@
                   "pm.test('Create grievance is synced with a ticket', function () {",
                   "    pm.expect(data.sync_state).to.eql('synced');",
                   "    pm.expect(data.ticket_id || data.ticket_number).to.be.ok;",
+                  "    pm.expect(data.attachments).to.be.an('array');",
                   "});",
                   "function save(key, value) {",
                   "    if (!value) return;",
@@ -262,6 +259,85 @@
                   "}",
                   "save('ticket_id', data.ticket_id || data.ticket_number);",
                   "save('ticket_number', data.ticket_number || data.ticket_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create grievance with evidence",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "subject", "type": "text", "value": "{{subject}}" },
+                { "key": "description", "type": "text", "value": "{{description}}" },
+                { "key": "raised_for", "type": "text", "value": "{{raised_for}}" },
+                { "key": "client_op_id", "type": "text", "value": "{{client_op_id}}" },
+                { "key": "submitter_type", "type": "text", "value": "{{submitter_type}}" },
+                { "key": "submitter_name", "type": "text", "value": "{{submitter_name}}" },
+                { "key": "contact_mobile", "type": "text", "value": "{{contact_mobile}}" },
+                { "key": "administrative_area", "type": "text", "value": "{{administrative_area}}" },
+                { "key": "administrative_unit", "type": "text", "value": "{{administrative_unit}}" },
+                { "key": "service_category", "type": "text", "value": "{{service_category}}" },
+                { "key": "grievance_type", "type": "text", "value": "{{grievance_type}}" },
+                { "key": "desired_outcome", "type": "text", "value": "{{desired_outcome}}" },
+                { "key": "consent_given", "type": "text", "value": "{{consent_given}}" },
+                { "key": "is_anonymous", "type": "text", "value": "{{is_anonymous}}" },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/evidence.png",
+                  "description": "Create-time evidence (JPG/PNG/PDF/MP3). Same key may be repeated."
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances",
+            "description": "Same create fields as JSON, plus multipart files. Upstream validates evidence before inserting the case. Stores ticket_id and optional attachment_id."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Brief pause after JSON create; rapid multipart create can 503 upstream.",
+                  "const waitUntil = Date.now() + 2000;",
+                  "while (Date.now() < waitUntil) { /* spin */ }",
+                  "const stamp = Date.now();",
+                  "const clientOpId = 'grv-postman-evidence-' + stamp;",
+                  "pm.collectionVariables.set('client_op_id', clientOpId);",
+                  "if (pm.environment.name) pm.environment.set('client_op_id', clientOpId);",
+                  "const baseSubject = pm.variables.get('subject') || 'Canal not cleaned';",
+                  "pm.variables.set('subject', baseSubject + ' evidence ' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Create with evidence returns 201', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test('Create with evidence returns ticket and attachments', function () {",
+                  "    pm.expect(data.sync_state).to.eql('synced');",
+                  "    pm.expect(data.ticket_id || data.ticket_number).to.be.ok;",
+                  "    pm.expect(data.attachments).to.be.an('array').that.is.not.empty;",
+                  "    pm.expect(data.attachments[0].attachment_id).to.be.ok;",
+                  "    pm.expect(data.attachments[0].scan_status).to.be.a('string');",
+                  "});",
+                  "// Keep ticket_id from JSON create so Upload evidence is not a duplicate of this file.",
+                  "function save(key, value) {",
+                  "    if (!value) return;",
+                  "    pm.collectionVariables.set(key, value);",
+                  "    if (pm.environment.name) pm.environment.set(key, value);",
+                  "}",
+                  "save('ticket_id_with_evidence', data.ticket_id || data.ticket_number);"
                 ]
               }
             }

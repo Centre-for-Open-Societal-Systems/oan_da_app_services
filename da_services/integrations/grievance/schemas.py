@@ -12,6 +12,15 @@ from datetime import datetime
 
 
 @dataclass(frozen=True)
+class EvidenceFile:
+	"""One document to attach to a grievance."""
+
+	file_name: str
+	content: bytes
+	mime_type: str | None = None
+
+
+@dataclass(frozen=True)
 class GrievanceSubmission:
 	"""Payload DA Services sends to create a grievance on behalf of a DA or supervisor."""
 
@@ -26,7 +35,7 @@ class GrievanceSubmission:
 	description: str = ""
 	raised_for: str = "Self"
 	farmer_id: str | None = None
-	attachments: list[str] = field(default_factory=list)
+	files: list[EvidenceFile] = field(default_factory=list)
 	client_submission_uuid: str | None = None
 	submitter_type: str = "Individual Farmer"
 	submitter_name: str | None = None
@@ -40,7 +49,10 @@ class GrievanceSubmission:
 	consent_given: bool = True
 
 	def to_dict(self) -> dict:
-		return asdict(self)
+		data = asdict(self)
+		# Bytes are not part of the display projection; keep file names only.
+		data["files"] = [f.file_name for f in self.files]
+		return data
 
 
 @dataclass(frozen=True)
@@ -126,13 +138,5 @@ class GrievanceResult:
 	ticket_number: str | None = None
 	message: str | None = None
 	retryable: bool = False
+	attachments: list[dict] = field(default_factory=list)
 	raw: dict = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class EvidenceFile:
-	"""One document to attach to a grievance."""
-
-	file_name: str
-	content: bytes
-	mime_type: str | None = None

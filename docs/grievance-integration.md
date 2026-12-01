@@ -19,7 +19,7 @@ sequenceDiagram
   Note over DA: No DA role/scope gate; Frappe login only
   Note over Client,GS: Forward FE Authorization bearer to gateway /v1/...
   alt Submit
-    Client->>GS: POST /v1/grievances
+    Client->>GS: POST /v1/grievances (JSON or multipart with files)
   else Read one ticket
     Client->>GS: GET /v1/grievances/{ticket}/timeline
   else List or summary
