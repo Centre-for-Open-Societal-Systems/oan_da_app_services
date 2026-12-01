@@ -175,7 +175,7 @@ def _issue(
 	if last and time_diff_in_seconds(now_datetime(), get_datetime(last.created_at)) < cfg.resend_seconds:
 		if new_password is not None:
 			# Same OTP, but the password set on verify is the one checked just now.
-			set_encrypted_password(DOCTYPE, last.name, new_password, "new_password")
+			set_encrypted_password(DOCTYPE, str(last.name), new_password, "new_password")
 		return destination
 
 	otp = _new_otp(cfg)
@@ -246,7 +246,7 @@ def _consume(user: frappe._dict | None, purpose: str, otp: str, new_password: st
 		raise PasswordResetError(INVALID)
 
 	if new_password is None:
-		new_password = get_decrypted_password(DOCTYPE, row.name, "new_password", raise_exception=False)
+		new_password = get_decrypted_password(DOCTYPE, str(row.name), "new_password", raise_exception=False)
 		if not new_password:
 			raise PasswordResetError(INVALID)
 

@@ -81,7 +81,7 @@ class TestPasswordReset(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		rows = frappe.get_all(DOCTYPE, filters={"user": ("in", self.users)}, pluck="name")
 		if rows:
-			frappe.db.delete("__Auth", {"doctype": DOCTYPE, "name": ("in", rows)})
+			frappe.db.delete("__Auth", {"doctype": DOCTYPE, "name": ("in", [str(r) for r in rows])})
 			frappe.db.delete(DOCTYPE, {"name": ("in", rows)})
 		for user in self.users:
 			frappe.delete_doc("User", user, ignore_permissions=True, force=True)
@@ -225,12 +225,14 @@ class TestPasswordReset(IntegrationTestCase):
 		self.end_session.assert_called_once_with("kc-session-1")
 		(row,) = self._rows()
 		self.assertEqual(row.purpose, "Change")
-		self.assertEqual(get_decrypted_password(DOCTYPE, row.name, "new_password"), NEW)
+		self.assertEqual(get_decrypted_password(DOCTYPE, str(row.name), "new_password"), NEW)
 
 		out, _status = self._call(api.change_verify, otp=OTP)
 		self.assertEqual(out["status"], "success", out)
 		self.set_password.assert_called_once_with(self.user.username, NEW)
-		self.assertIsNone(get_decrypted_password(DOCTYPE, row.name, "new_password", raise_exception=False))
+		self.assertIsNone(
+			get_decrypted_password(DOCTYPE, str(row.name), "new_password", raise_exception=False)
+		)
 		self.clear_sessions.assert_called_once_with(self.user.name, force=True)
 
 	def test_change_verify_takes_no_new_password(self):

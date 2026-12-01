@@ -14,10 +14,12 @@ class DAPasswordResetOTP(Document):
 		self.created_at = self.created_at or now_datetime()
 
 
-def drop_new_passwords(names: list[str]) -> None:
+def drop_new_passwords(names: list) -> None:
 	"""Remove the encrypted pending passwords of these rows (kept only while an OTP is Pending)."""
 	if names:
-		frappe.db.delete("__Auth", {"doctype": DOCTYPE, "name": ("in", names)})
+		# __Auth.name is varchar, but this doctype's names are integers (autoincrement).
+		# Postgres has no varchar = integer operator, so compare as text.
+		frappe.db.delete("__Auth", {"doctype": DOCTYPE, "name": ("in", [str(n) for n in names])})
 
 
 def cleanup_expired():
