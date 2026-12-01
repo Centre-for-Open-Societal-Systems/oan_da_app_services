@@ -13,6 +13,8 @@ POST /api/v1/da-services/visits/<visit_id>/submit      {purpose, farmer_response
                                                         inputs_actions, next_action {type, note, date},
                                                         advisory_qa[], client_op_id}
 POST /api/v1/da-services/visits/<visit_id>/attachments multipart: file + kind, lat, lng, captured_at, content_hash
+GET  /api/v1/da-services/visits/<visit_id>/attachments
+GET  /api/v1/da-services/visits/<visit_id>/attachments/<attachment_id>/view  open inline (no download query)
 GET  /api/v1/da-services/reports/activity?week=2026-W42[&da_id=]
 
 The plan body accepts either a single visit object, or a list under `visits`
@@ -44,6 +46,7 @@ import frappe
 from frappe import _
 from frappe.utils import get_datetime
 from oan_auth_service.api.utils import handle_api_errors, success_response
+from werkzeug.wrappers import Response
 
 from da_services.api.router import route
 from da_services.services import visits as svc
@@ -332,6 +335,33 @@ def add_attachment(visit_id: str, **kwargs):
 		content_hash=f.get("content_hash"),
 	)
 	return success_response(data=out, message="Evidence stored")
+
+
+@route("/visits/<visit_id>/attachments", methods=("GET",), summary="List visit evidence documents")
+@frappe.whitelist()
+@handle_api_errors
+def list_attachments(visit_id: str):
+	"""Evidence on a visit, each with id (view path) and name (file name for display)."""
+	return success_response(data=svc.list_attachments(visit_id))
+
+
+@route(
+	"/visits/<visit_id>/attachments/<attachment_id>/view",
+	methods=("GET",),
+	summary="Open one visit evidence document inline",
+)
+@frappe.whitelist()
+@handle_api_errors
+def view_attachment(visit_id: str, attachment_id: str):
+	"""The file itself, not JSON. Always inline for in-app viewing (no download query)."""
+	row, content, mime_type = svc.read_attachment(visit_id, attachment_id)
+	response = Response(content, mimetype=mime_type)
+	response.headers.add("Content-Disposition", "inline", filename=row["name"])
+	response.headers["Cache-Control"] = "private, no-store"
+	response.headers["X-Content-Type-Options"] = "nosniff"
+	# Tells handle_api_errors to hand the Response back as it is, not inside the JSON envelope.
+	frappe.response["type"] = "download"
+	return response
 
 
 @route("/reports/activity", methods=("GET",), summary="Weekly activity report")

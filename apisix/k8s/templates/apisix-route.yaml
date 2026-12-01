@@ -829,6 +829,8 @@ spec:
       - /v1/da-services/surveys/templates/:survey_id
       - /v1/da-services/visits
       - /v1/da-services/visits/:visit_id
+      - /v1/da-services/visits/:visit_id/attachments
+      - /v1/da-services/visits/:visit_id/attachments/:attachment_id/view
       methods:
       - GET
     plugins:

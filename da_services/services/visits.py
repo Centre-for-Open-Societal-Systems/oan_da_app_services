@@ -108,14 +108,7 @@ def serialize(doc) -> dict:
 		out["advisory_qa"] = [
 			{"question": r.question, "answer": r.answer} for r in (doc.get("advisory_qa") or [])
 		]
-		out["attachments"] = [
-			{
-				"file": r.file,
-				"kind": r.kind,
-				"captured_at": r.captured_at.isoformat() if r.captured_at else None,
-			}
-			for r in (doc.get("attachments") or [])
-		]
+		out["attachments"] = [_attachment_dict(r) for r in (doc.get("attachments") or [])]
 		out["specializations"] = [r.specialization for r in (doc.get("specializations") or [])]
 	return out
 
@@ -436,16 +429,66 @@ def validate_evidence(content: bytes, filename: str) -> str:
 	return kind
 
 
+EVIDENCE_MIME = {
+	"jpg": "image/jpeg",
+	"jpeg": "image/jpeg",
+	"png": "image/png",
+	"webp": "image/webp",
+	"pdf": "application/pdf",
+}
+
+
 def _attachment_dict(row) -> dict:
+	"""FE shape: id for view URL, name = original file name for display."""
+	file_url = row.file or ""
+	file_name = frappe.db.get_value("File", {"file_url": file_url}, "file_name") if file_url else None
+	if not file_name:
+		file_name = file_url.rsplit("/", 1)[-1] if file_url else ""
 	return {
-		"name": row.name,
-		"file": row.file,
+		"id": row.name,
+		"name": file_name,
+		"file": file_url,
 		"kind": row.kind,
 		"content_hash": row.content_hash,
 		"captured_at": row.captured_at.isoformat() if row.captured_at else None,
 		"gps": {"lat": row.gps_lat, "lng": row.gps_lng},
 		"sync_state": row.sync_state,
 	}
+
+
+def list_attachments(visit_id: str) -> list[dict]:
+	"""Evidence rows on a visit, table order (DocPerm via get_doc)."""
+	doc = frappe.get_doc("DA Visit", visit_id)
+	return [_attachment_dict(r) for r in (doc.get("attachments") or [])]
+
+
+def read_attachment(visit_id: str, attachment_id: str) -> tuple[dict, bytes, str]:
+	"""Attachment meta, bytes, and mime_type when the id is on this visit.
+
+	Visit access is enforced by get_doc. File DocPerm is not Visit DocPerm; the File
+	is loaded after that check (same privilege boundary as attach insert).
+	"""
+	doc = frappe.get_doc("DA Visit", visit_id)
+	row = next((r for r in (doc.get("attachments") or []) if r.name == attachment_id), None)
+	if row is None:
+		frappe.throw(
+			_("Document {0} not found on visit {1}.").format(attachment_id, visit_id),
+			frappe.DoesNotExistError,
+		)
+	meta = _attachment_dict(row)
+	file_id = frappe.db.get_value("File", {"file_url": row.file}, "name") if row.file else None
+	if not file_id:
+		frappe.throw(
+			_("Document {0} not found on visit {1}.").format(attachment_id, visit_id),
+			frappe.DoesNotExistError,
+		)
+	# File insert used ignore_permissions; read the bytes the same way after Visit auth.
+	file_doc = frappe.get_doc("File", file_id)
+	content = file_doc.get_content(encodings=[])
+	if isinstance(content, str):
+		content = content.encode()
+	ext = meta["name"].rsplit(".", 1)[-1].lower() if "." in meta["name"] else ""
+	return meta, content, EVIDENCE_MIME.get(ext, "application/octet-stream")
 
 
 def add_attachment(
