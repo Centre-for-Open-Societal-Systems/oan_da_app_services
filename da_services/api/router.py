@@ -89,6 +89,7 @@ def _register() -> None:
 		master,
 		me,
 		notifications,
+		password_reset,
 		profile_self,
 		rbac,
 		registries,

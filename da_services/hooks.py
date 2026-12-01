@@ -174,6 +174,10 @@ scheduler_events = {
 			"da_services.services.profile.sync_registry_approvals",
 		],
 	},
+	"hourly": [
+		# Forgot-password OTPs: mark lapsed ones Expired, delete rows older than a day.
+		"da_services.da_services.doctype.da_password_reset_otp.da_password_reset_otp.cleanup_expired",
+	],
 	"daily": [
 		# Grant DA RBAC Assignment scopes as User Permissions on effective_from; revoke after effective_to.
 		"da_services.services.rbac_user_permissions.sync_all_user_permissions",

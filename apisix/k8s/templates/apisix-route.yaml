@@ -701,6 +701,8 @@ spec:
 {{- end }}
 {{- end }}
       paths:
+      - /v1/da-services/password/forgot
+      - /v1/da-services/password/verify
       - /v1/da-services/sso/login
       methods:
       - POST
@@ -969,6 +971,8 @@ spec:
       - /v1/da-services/notifications/:notification_id/read
       - /v1/da-services/notifications/broadcast
       - /v1/da-services/notifications/read-all
+      - /v1/da-services/password/change
+      - /v1/da-services/password/change/verify
       - /v1/da-services/profile/certificates
       - /v1/da-services/profile/certificates/remove
       - /v1/da-services/profile/change-requests
