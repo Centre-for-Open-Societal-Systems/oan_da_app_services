@@ -5,12 +5,12 @@ Tests agent listing with RBAC scope enforcement, filters, search, and pagination
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import today
+from frappe.utils import add_days, today
 
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
 from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
-from da_services.tests.fixtures import set_da_registry_id
+from da_services.tests.fixtures import set_da_registry_id, set_username
 
 # Test users
 DA1 = "agents-api-da1@da.local"  # DA-000001, ET04 / ET04-W01
@@ -515,7 +515,9 @@ class TestMyTeamAPI(IntegrationTestCase):
 			(self.DA4, "DA-000004"),
 		):
 			set_da_registry_id(u, da_id)
+			set_username(u, da_id.lower())
 
+		frappe.db.delete("DA Attendance Punch", {"user": ("in", self.NODES)})
 		ensure_root()
 		self._node(EXEC_ET04, ROOT, group=True)
 		self._node(SUP_W01, EXEC_ET04, group=True)
@@ -534,10 +536,13 @@ class TestMyTeamAPI(IntegrationTestCase):
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
+		frappe.db.delete("DA Attendance Punch", {"user": ("in", self.NODES)})
 		self._delete_nodes()
 		# Free the DA-IDs again: they are unique, and the local demo users hold them
 		for u in (DA1, DA2, self.DA3, self.DA4, self.LONE, SUP_W01):
 			frappe.db.set_value("User", u, "da_registry_id", None)
+		for u in (DA1, DA2, self.DA3, self.DA4):
+			set_username(u, None)
 		frappe.db.commit()
 		MockDARegistryClient.reset()
 
@@ -577,6 +582,17 @@ class TestMyTeamAPI(IntegrationTestCase):
 		response = frappe.call(self.TREE)
 		self.assertEqual(response["status"], "success", response.get("message"))
 		return response["data"]
+
+	def _punch(self, user, action, punched_time, punched_date=None):
+		frappe.get_doc(
+			{
+				"doctype": "DA Attendance Punch",
+				"user": user,
+				"action": action,
+				"punched_date": punched_date or today(),
+				"punched_time": punched_time,
+			}
+		).insert(ignore_permissions=True)
 
 	# ========== Team by the DA Hierarchy ==========
 
@@ -711,6 +727,42 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual(self._team(SUP_W01, search="000002")["ids"], {"DA-000002"})
 		data = self._team(SUP_W01, limit=1, start=1)
 		self.assertEqual((data["total"], [a["da_id"] for a in data["agents"]]), (2, ["DA-000002"]))
+
+	def test_agents_carry_todays_check_in_and_out(self):
+		"""First Punch In / last Punch Out of today, joined on the agent's User; else null."""
+		frappe.set_user("Administrator")
+		self._punch(DA1, "Punch In", "09:30:00")
+		self._punch(DA1, "Punch In", "08:45:00")
+		self._punch(DA1, "Punch Out", "13:00:00")
+		self._punch(DA1, "Punch Out", "17:15:00")
+		self._punch(DA1, "Punch In", "07:00:00", punched_date=add_days(today(), -1))
+		self._punch(DA2, "Punch In", "09:05:00")
+		self._punch(self.DA3, "Punch Out", "18:00:00")
+		frappe.db.commit()
+
+		by_id = {a["da_id"]: a for a in self._team(ADMIN)["agents"]}
+		self.assertEqual(
+			(by_id["DA-000001"]["check_in"], by_id["DA-000001"]["check_out"]),
+			("08:45:00", "17:15:00"),
+		)
+		self.assertEqual(
+			(by_id["DA-000002"]["check_in"], by_id["DA-000002"]["check_out"]), ("09:05:00", None)
+		)
+		self.assertEqual(
+			(by_id["DA-000003"]["check_in"], by_id["DA-000003"]["check_out"]), (None, "18:00:00")
+		)
+		self.assertEqual((by_id["DA-000004"]["check_in"], by_id["DA-000004"]["check_out"]), (None, None))
+
+	def test_check_in_out_only_for_the_returned_page(self):
+		frappe.set_user("Administrator")
+		self._punch(DA1, "Punch In", "08:00:00")
+		self._punch(DA2, "Punch In", "10:00:00")
+		self._punch(self.DA3, "Punch In", "07:00:00")  # not in SUP_W01's team
+		frappe.db.commit()
+
+		data = self._team(SUP_W01, limit=1, start=1)
+		self.assertEqual([a["da_id"] for a in data["agents"]], ["DA-000002"])
+		self.assertEqual((data["agents"][0]["check_in"], data["agents"][0]["check_out"]), ("10:00:00", None))
 
 	def test_invalid_filter_value(self):
 		frappe.set_user(SUP_W01)

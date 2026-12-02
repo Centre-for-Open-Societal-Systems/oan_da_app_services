@@ -18,7 +18,7 @@ Frontend guide: [attendance-punches-frontend.md](attendance-punches-frontend.md)
 | Field | Source | Required |
 | --- | --- | --- |
 | `user` | Session user | Yes (API stamps) |
-| `da_id` | `User.da_registry_id` / `fetch_from` | Yes |
+| `da_id` | `User.username` / `fetch_from` | Yes |
 | `action` | FE: `Punch In` \| `Punch Out` | Yes |
 | `punched_date` | FE date (`YYYY-MM-DD`) | Yes |
 | `punched_time` | FE time (`HH:MM:SS`) | Yes |
@@ -63,7 +63,7 @@ Query (map to `frappe.get_list` filters only):
 | --- | --- |
 | `user` | **Required.** Frappe User Link whose attendance to list. Missing/blank → 400 `user is required.` |
 | `from_date`, `to_date` | Inclusive range on `punched_date`. **Both required** together (use the same day for a single day); one alone → 400. Omit both → **site today**. |
-| `da_id` | Optional narrower on `da_id` |
+| `da_id` | Optional narrower on `da_id` (the `User.username` stamped on the punch; rows created before the `fetch_from` change still carry the old registry id) |
 | `region`, `zone`, `woreda`, `kebele` | Geo Link filters; out-of-grant → empty page |
 | `limit`, `start` | Page of **daily rows** (default 50 / 0; limit clamped 1..500) |
 
@@ -117,12 +117,21 @@ Body:
 - All geo Links and `lat` / `lng` are optional.
 - Multiple punches the same day are allowed. Alternation is hinted via GET `next_action` only.
 
+## My Team check-in / check-out (`GET /api/v1/da-services/agents/my-team`)
+
+Each agent on the returned page also carries `check_in` / `check_out` for the **site day**
+(no date parameter): `check_in` is the earliest `Punch In` today and `check_out` the latest
+`Punch Out` today, formatted `HH:MM:SS`, joined on the punch's `user` Link (the agent's
+`user`); both are `null` when the DA has not punched today or has no bound User. Punches are
+read with one `frappe.get_list` for the page, so `DA Attendance Punch` Role DocPerm + User
+Permissions decide which punches a caller sees; an unseen punch reads as no punch (`null`).
+
 ## Errors
 
 | Case | Behaviour |
 | --- | --- |
 | Role without DocPerm | Frappe PermissionError on `get_list` / `insert` |
-| No `User.da_registry_id` | Frappe mandatory / fetch_from failure on `da_id` |
+| No `User.username` | Frappe mandatory / fetch_from failure on `da_id` |
 | Missing `action` / `punched_date` / `punched_time` or bad Link | Frappe DocType meta validation |
 | Out-of-grant list filter | Empty `data` page (not a service-layer 403) |
 

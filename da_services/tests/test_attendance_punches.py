@@ -9,7 +9,7 @@ from frappe.utils import add_days, now_datetime, today
 
 from da_services.services import attendance_punches as svc
 from da_services.services import constants as C
-from da_services.tests.fixtures import live_geo, set_da_registry_id
+from da_services.tests.fixtures import live_geo, set_username
 
 DA_USER = "atp-da@da.local"
 DA2_USER = "atp-da2@da.local"
@@ -72,9 +72,9 @@ class TestAttendancePunches(IntegrationTestCase):
 		_user(DA_USER, [C.ROLE_DA], first_name="Tadesse", last_name="Alemu")
 		_user(DA2_USER, [C.ROLE_DA], first_name="Oluma", last_name="Fikadu")
 		_user(SUP_USER, [C.ROLE_SUPERVISOR])
-		set_da_registry_id(DA_USER, DA_ID)
-		set_da_registry_id(DA2_USER, DA2_ID)
-		set_da_registry_id(SUP_USER, SUP_DA_ID)
+		set_username(DA_USER, DA_ID)
+		set_username(DA2_USER, DA2_ID)
+		set_username(SUP_USER, SUP_DA_ID)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -86,6 +86,7 @@ class TestAttendancePunches(IntegrationTestCase):
 		for email in ALL_USERS:
 			if frappe.db.exists("User", email):
 				frappe.db.set_value("User", email, "da_registry_id", None, update_modified=False)
+				frappe.db.set_value("User", email, "username", None, update_modified=False)
 				frappe.cache.hdel("user_permissions", email)
 
 	def _punch(self, *, action: str = "Punch In", woreda=True, kebele=True, when=None, **over):
@@ -196,9 +197,9 @@ class TestAttendancePunches(IntegrationTestCase):
 		latest = svc.get_today_latest()
 		self.assertEqual(latest["id"], today_row.name)
 
-	def test_missing_da_registry_id_rejected(self):
+	def test_missing_username_rejected(self):
 		frappe.set_user(DA_USER)
-		frappe.db.set_value("User", DA_USER, "da_registry_id", None, update_modified=False)
+		frappe.db.set_value("User", DA_USER, "username", None, update_modified=False)
 		with self.assertRaises(frappe.MandatoryError):
 			self._punch()
 

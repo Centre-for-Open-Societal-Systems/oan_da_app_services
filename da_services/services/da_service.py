@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
+from frappe.utils import get_time, getdate
 
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
 from da_services.integrations.da_registry.client import get_client
@@ -294,7 +295,9 @@ def list_my_team(
 	    **filters: Any of TEAM_FILTER_FIELDS; one value or several (comma-separated)
 
 	Each agent has the _da_reference_to_team_dict fields: no active status, education tier or
-	approval status.
+	approval status. Each also has check_in / check_out for the site day: the first Punch In and
+	last Punch Out of today on DA Attendance Punch, joined on the agent's User (``user``);
+	null when the DA has not punched today (or has no bound User).
 
 	Two roles get an area instead of a subtree:
 	- a Supervisor: every Development Agent posted to their Woreda (team "woreda"); the Woreda is
@@ -346,20 +349,45 @@ def list_my_team(
 		team_das = []
 
 	# Steps 3-9: filter, search, sort, page, facets
+	result = _query(
+		team_das,
+		filters,
+		search=search,
+		limit=limit,
+		start=start,
+		fields=TEAM_FILTER_FIELDS,
+		to_dict=_da_reference_to_team_dict,
+	)
+
+	# Today's check-in / check-out for this page only, joined on the agent's User (``user``).
+	# Asc order: the first Punch In wins; every Punch Out overwrites, so the last one wins.
+	by_user = {a["user"]: a for a in result["agents"] if a.get("user")}
+	for agent in result["agents"]:
+		agent["check_in"] = None
+		agent["check_out"] = None
+	if by_user:
+		punches = frappe.get_list(
+			"DA Attendance Punch",
+			filters={"user": ("in", list(by_user)), "punched_date": getdate()},
+			fields=["user", "action", "punched_time"],
+			order_by="punched_time asc, creation asc",
+			limit_page_length=0,
+		)
+		for punch in punches:
+			agent = by_user.get(punch.user)
+			if agent is None or punch.punched_time in (None, ""):
+				continue
+			if punch.action == "Punch In" and agent["check_in"] is None:
+				agent["check_in"] = get_time(punch.punched_time).strftime("%H:%M:%S")
+			elif punch.action == "Punch Out":
+				agent["check_out"] = get_time(punch.punched_time).strftime("%H:%M:%S")
+
 	return {
 		"team": team,
 		"root": _node_summary(root),
 		"areas": areas,
 		"reports_to": _node_summary(_boss_of(user)),
-		**_query(
-			team_das,
-			filters,
-			search=search,
-			limit=limit,
-			start=start,
-			fields=TEAM_FILTER_FIELDS,
-			to_dict=_da_reference_to_team_dict,
-		),
+		**result,
 	}
 
 

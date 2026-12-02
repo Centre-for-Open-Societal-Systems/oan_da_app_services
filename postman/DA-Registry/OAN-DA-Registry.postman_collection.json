@@ -1020,6 +1020,71 @@
           ]
         },
         {
+          "name": "2.1b My Team (with today's check-in / check-out)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; DA Services forwards it to the registry"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/agents/my-team?limit={{limit}}&start={{start}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "agents",
+                "my-team"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "{{limit}}",
+                  "description": "Page size"
+                },
+                {
+                  "key": "start",
+                  "value": "{{start}}",
+                  "description": "Offset"
+                }
+              ]
+            },
+            "description": "The signed-in user's team from the DA Hierarchy. Each agent also carries check_in / check_out for the site day (no date parameter): the first Punch In and last Punch Out of today from DA Attendance Punch, joined on the agent's user; HH:MM:SS or null when the DA has not punched today (or has no bound User)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "const agents = (((pm.response.json() || {}).data || {}).agents) || [];",
+                  "pm.test('every agent carries check_in / check_out', function () {",
+                  "    agents.forEach(function (a) { pm.expect(a).to.include.keys(['check_in', 'check_out']); });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "2.2 One DA (scope-checked)",
           "request": {
             "method": "GET",
