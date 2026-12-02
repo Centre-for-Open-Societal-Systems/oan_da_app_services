@@ -76,8 +76,10 @@ class TestPasswordReset(IntegrationTestCase):
 			self.enterContext(patch(target, mock))
 		# The API commits; keep everything in the test transaction instead.
 		self.enterContext(patch.object(frappe.local.db, "commit"))
+		self._form_dict = frappe.local.form_dict
 
 	def tearDown(self):
+		frappe.local.form_dict = self._form_dict
 		frappe.set_user("Administrator")
 		rows = frappe.get_all(DOCTYPE, filters={"user": ("in", self.users)}, pluck="name")
 		if rows:
@@ -92,7 +94,9 @@ class TestPasswordReset(IntegrationTestCase):
 	# helpers -----------------------------------------------------------------------------
 
 	def _call(self, fn, **body):
-		frappe.form_dict = frappe._dict(body)
+		# Set the request-local dict: assigning frappe.form_dict would replace the proxy for
+		# every later test in the run.
+		frappe.local.form_dict = frappe._dict(body)
 		frappe.response.pop("http_status_code", None)
 		out = fn()
 		return out, frappe.response.get("http_status_code")
