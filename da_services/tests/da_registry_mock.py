@@ -2,7 +2,8 @@
 runs (``setup.install.before_tests``). The app itself has no such client: a site always
 calls the registry named in DA Services Settings.
 
-Fixture DAs cover the states Part 2 has to handle: an active published DA, one on
+Coded fields hold Master Data codes, as the real client answers them. Fixture DAs cover
+the states Part 2 has to handle: an active published DA, one on
 leave, one separated, and one still awaiting Woreda review (not yet Active, so no
 lifecycle action should be allowed on it).
 """
@@ -13,7 +14,12 @@ import copy
 from datetime import UTC, datetime
 
 from da_services.integrations.da_registry.client import DANotFound, DARegistryClient
-from da_services.integrations.da_registry.mapper import mock_record_id, to_da_reference
+from da_services.integrations.da_registry.mapper import (
+	DEPENDENT_REGISTER,
+	QUALIFICATION_REGISTER,
+	dependent_rows,
+	qualification_rows,
+)
 from da_services.integrations.da_registry.schemas import (
 	DAReference,
 	IntegrationResult,
@@ -34,11 +40,11 @@ FIXTURE_DAS: dict[str, dict] = {
 		"zone": "ET04-Z01",
 		"woreda": "ET04-W01",
 		"assigned_kebele": "ET04-W01-K03",
-		"education_tier": "Diploma",
+		"education_tier": "DIPLOMA",
 		"fayda_status": "Verified",
 		"phone": "+251911000001",
-		"specialisation": "Crop production",
-		"position": "Development agent",
+		"specialisation": "CROP_PRODUCTION",
+		"position": "DEVELOPMENT_AGENT",
 		"position_code": "DEVELOPMENT_AGENT",
 		"passout_year": 2011,
 		"joined_at": "2019-09-01",
@@ -51,7 +57,6 @@ FIXTURE_DAS: dict[str, dict] = {
 			{
 				"id": "qual-000001-2",
 				"education_level": "DIPLOMA",
-				"education_level_label": "Diploma",
 				"passout_year": 2011,
 				"certificates": [{"document_id": "doc-cert-000001-a", "name": "diploma.pdf"}],
 				"is_main": True,
@@ -59,7 +64,6 @@ FIXTURE_DAS: dict[str, dict] = {
 			{
 				"id": "qual-000001-1",
 				"education_level": "CERTIFICATE",
-				"education_level_label": "Certificate",
 				"passout_year": 2008,
 				"certificates": [],
 				"is_main": False,
@@ -70,7 +74,6 @@ FIXTURE_DAS: dict[str, dict] = {
 				"id": "dep-000001-1",
 				"name": "Almaz Abebe",
 				"relationship": "REL_DAUGHTER",
-				"relationship_label": "Daughter",
 				"date_of_birth": "2015-03-02",
 			}
 		],
@@ -84,11 +87,11 @@ FIXTURE_DAS: dict[str, dict] = {
 		"zone": "ET04-Z01",
 		"woreda": "ET04-W01",
 		"assigned_kebele": "ET04-W01-K07",
-		"education_tier": "Degree",
+		"education_tier": "DEGREE",
 		"fayda_status": "Verified",
 		"phone": "+251911000002",
-		"specialisation": "Livestock",
-		"position": "Senior DA",
+		"specialisation": "LIVESTOCK",
+		"position": "SENIOR_DA",
 		"position_code": "SENIOR_DA",
 		"joined_at": "2017-03-15",
 		"farmer_count": 96,
@@ -103,10 +106,10 @@ FIXTURE_DAS: dict[str, dict] = {
 		"zone": "ET03-Z02",
 		"woreda": "ET03-W02",
 		"assigned_kebele": None,
-		"education_tier": "Diploma",
+		"education_tier": "DIPLOMA",
 		"fayda_status": "Verified",
 		"phone": "+251911000003",
-		"specialisation": "Natural resources",
+		"specialisation": "NATURAL_RESOURCES",
 		"joined_at": "2012-01-10",
 		"farmer_count": 0,
 		"version": 9,
@@ -120,10 +123,10 @@ FIXTURE_DAS: dict[str, dict] = {
 		"zone": "ET03-Z02",
 		"woreda": "ET03-W02",
 		"assigned_kebele": "ET03-W02-K01",
-		"education_tier": "Degree",
+		"education_tier": "DEGREE",
 		"fayda_status": "Pending",
 		"phone": "+251911000004",
-		"specialisation": "Crop production",
+		"specialisation": "CROP_PRODUCTION",
 		"joined_at": "2026-07-01",
 		"farmer_count": 0,
 		"version": 1,
@@ -134,7 +137,7 @@ FIXTURE_DAS: dict[str, dict] = {
 GEO_LEVELS = ("region", "zone", "woreda", "kebele")
 
 
-# Master Data code lists of the demo site, {attribute_id: {value_id: label}}
+# Master Data code lists, {attribute_id: {value_id: label}}: what a change request is checked against
 FIXTURE_ATTRIBUTES: dict[str, dict[str, str]] = {
 	"DA_EDUCATION_LEVEL": {
 		"CERTIFICATE": "Certificate",
@@ -172,29 +175,88 @@ FIXTURE_ATTRIBUTES: dict[str, dict[str, str]] = {
 }
 COUNTRY = ("ET", "Ethiopia")
 
-# ProfileUpdate.changes key -> (fixture key, Master Data list whose label the fixture holds)
+# ProfileUpdate.changes key -> fixture key
 _PROFILE_KEYS = {
-	"phone": ("phone", None),
-	"telegram_number": ("telegram_number", None),
-	"alternate_number": ("alternate_number", None),
-	"email": ("email", None),
-	"home_address": ("home_address", None),
-	"specialisation": ("specialisation", "DA_SPECIALISATION"),
-	"position": ("position", "DA_POSITION"),
-	"joined_date": ("joined_at", None),
-	"reports_to": ("reports_to", None),
-	"prefix": ("salutation", "PREFIX"),
-	"first_name": ("first_name", None),
-	"father_name": ("father_name", None),
-	"grandfather_name": ("grandfather_name", None),
-	"fayda_id": ("fayda_id", None),
-	"gender": ("gender", "GENDER"),
-	"marital_status": ("marital_status", "MARITAL_STATUS"),
-	"birth_month_ec": ("birth_month_ec", None),
-	"birth_year_ec": ("birth_year_ec", None),
-	"language": ("language", None),
-	"photo_url": ("photo_url", None),
+	"phone": "phone",
+	"telegram_number": "telegram_number",
+	"alternate_number": "alternate_number",
+	"email": "email",
+	"home_address": "home_address",
+	"specialisation": "specialisation",
+	"position": "position",
+	"joined_date": "joined_at",
+	"reports_to": "reports_to",
+	"prefix": "salutation",
+	"first_name": "first_name",
+	"father_name": "father_name",
+	"grandfather_name": "grandfather_name",
+	"fayda_id": "fayda_id",
+	"gender": "gender",
+	"marital_status": "marital_status",
+	"birth_month_ec": "birth_month_ec",
+	"birth_year_ec": "birth_year_ec",
+	"language": "language",
+	"photo_url": "photo_url",
 }
+
+
+def _int(value) -> int | None:
+	return int(value) if value not in (None, "") else None
+
+
+def mock_record_id(da_id: str) -> str:
+	"""The record id the mock registry gives a fixture DA that names none."""
+	return f"rec-{da_id}"
+
+
+def to_da_reference(payload: dict) -> DAReference:
+	"""A fixture DA (FSD Part 1 data model names) as the DAReference a client answers with."""
+	return DAReference(
+		da_id=str(payload["da_id"]),
+		full_name=payload.get("full_name") or "",
+		active_status=payload.get("active_status") or "",
+		approval_status=payload.get("approval_status") or "",
+		region=payload.get("region"),
+		zone=payload.get("zone"),
+		woreda=payload.get("woreda"),
+		kebele=payload.get("assigned_kebele") or payload.get("kebele"),
+		education_tier=payload.get("education_tier"),
+		fayda_status=payload.get("fayda_status"),
+		phone=payload.get("phone"),
+		specialisation=payload.get("specialisation"),
+		joined_at=payload.get("joined_at") or payload.get("joined_on"),
+		farmer_count=int(payload["farmer_count"]) if payload.get("farmer_count") is not None else None,
+		email=payload.get("email"),
+		telegram_number=payload.get("telegram_number"),
+		alternate_number=payload.get("alternate_number"),
+		home_address=payload.get("home_address"),
+		language=payload.get("language"),
+		photo_url=payload.get("photo_url"),
+		photo_document_id=payload.get("photo_document_id"),
+		qualifications=[dict(q) for q in payload.get("qualifications") or []],
+		dependents=[dict(d) for d in payload.get("dependents") or []],
+		salutation=payload.get("salutation"),
+		first_name=payload.get("first_name"),
+		father_name=payload.get("father_name"),
+		grandfather_name=payload.get("grandfather_name"),
+		fayda_id=payload.get("fayda_id"),
+		gender=payload.get("gender"),
+		marital_status=payload.get("marital_status"),
+		birth_month_ec=_int(payload.get("birth_month_ec")),
+		birth_year_ec=_int(payload.get("birth_year_ec")),
+		position=payload.get("position"),
+		position_code=payload.get("position_code"),
+		reports_to=payload.get("reports_to"),
+		passout_year=_int(payload.get("passout_year")),
+		record_id=payload.get("record_id") or mock_record_id(str(payload["da_id"])),
+		record_status=payload.get("record_status")
+		or ("ACTIVE" if payload.get("active_status") == C.ACTIVE_STATUS_ACTIVE else "INACTIVE"),
+		last_approved_at=payload.get("last_approved_at"),
+		last_approved_by=payload.get("last_approved_by"),
+		source=payload.get("source"),
+		source_version=str(payload["version"]) if payload.get("version") is not None else None,
+		fetched_at=datetime.now(UTC),
+	)
 
 
 class MockDARegistryClient(DARegistryClient):
@@ -285,9 +347,7 @@ class MockDARegistryClient(DARegistryClient):
 					payload["position_code"] = value
 					if value == "ADMIN":
 						payload["reports_to"] = None  # hidden and emptied for ADMIN
-				field, attribute = _PROFILE_KEYS[key]
-				labels = FIXTURE_ATTRIBUTES.get(attribute) or {}
-				payload[field] = labels.get(value, value)
+				payload[_PROFILE_KEYS[key]] = value
 			else:
 				payload[key] = value
 		names = [payload.get(k) for k in ("first_name", "father_name", "grandfather_name")]
@@ -352,8 +412,6 @@ class MockDARegistryClient(DARegistryClient):
 	@staticmethod
 	def _apply_section_change(payload: dict, change: SectionChange) -> str | None:
 		"""Apply list rows / the photo as the registry would; a refusal message or None."""
-		from .mapper import DEPENDENT_REGISTER, QUALIFICATION_REGISTER, dependent_rows, qualification_rows
-
 		if change.section_register_id is None:  # the photo on the identity section
 			for row in change.rows:
 				if "record_image_document_id" in row:
@@ -411,12 +469,7 @@ class MockDARegistryClient(DARegistryClient):
 			)
 		):
 			return "Education & Professional: add at least one row"
-		shaped = (
-			qualification_rows(current, FIXTURE_ATTRIBUTES)
-			if key == "qualifications"
-			else dependent_rows(current, FIXTURE_ATTRIBUTES)
-		)
-		payload[key] = shaped
+		payload[key] = qualification_rows(current) if key == "qualifications" else dependent_rows(current)
 		return None
 
 	def change_request_status(self, reference: str) -> str:

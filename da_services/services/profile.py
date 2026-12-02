@@ -10,7 +10,10 @@ is a `DA Profile Change Request`.
 4. On the level-2 approval, in the Administrator's own request, the change is sent to the
    registry as one change request, with the Administrator's token (user mode). The
    registry applies it without an approval of its own (or, until that is switched off,
-   holds it at its own stages); DA Services reads the answer back.
+   holds it at its own stages). The approval answers at once with the request Sent to the
+   registry; the registry's answer is read when the request is opened again (GET
+   /profile/change-requests/<name>) and, at most once a minute per request, when the DA's
+   profile is viewed.
 
 No registry write is ever made in a DA's or a Supervisor's request: with the planned
 registry roles their tokens can read only. Nobody decides a request they sent.
@@ -25,11 +28,10 @@ Who may do what:
 from __future__ import annotations
 
 import functools
-import time
 
 import frappe
 from frappe import _
-from frappe.utils import get_datetime, now_datetime, today
+from frappe.utils import get_datetime, now_datetime, time_diff_in_seconds, today
 
 from da_services.da_services.doctype.da_profile_change_request import (
 	da_profile_change_request as states,
@@ -53,7 +55,8 @@ DOCTYPE = "DA Profile Change Request"
 DECISIONS = {"Approve": "Approved", "Reject": "Rejected", "Request changes": "Changes requested"}
 LEVEL2_DECISIONS = ("Approve", "Reject")
 NOTE_MIN_LENGTH = 5
-READ_BACK_STEP_SECONDS = 2
+# A profile view asks the registry about a sent change at most this often (per request).
+REGISTRY_CHECK_INTERVAL_SECONDS = 60
 
 
 class AlreadyDecided(frappe.ValidationError):
@@ -117,6 +120,7 @@ FIELDS = [
 	"registry_error",
 	"push_attempts",
 	"last_push_at",
+	"last_checked_at",
 	"applied_at",
 	"local_sync_state",
 	"local_sync_error",
@@ -132,6 +136,7 @@ _DATETIMES = (
 	"l2_at",
 	"decided_at",
 	"last_push_at",
+	"last_checked_at",
 	"applied_at",
 	"closed_at",
 	"creation",
@@ -239,6 +244,8 @@ def _profile(ref: DAReference) -> dict:
 		"dependents": ref.dependents,
 		# The main education record's level and passout year, as the registry copies them
 		# onto the DA record: read only, changed through the education records.
+		# Coded fields (education_tier, specialisation, salutation, gender, marital_status,
+		# position; education_level and relationship in the lists) are Master Data codes.
 		"education_tier": ref.education_tier,
 		"passout_year": ref.passout_year,
 		"specialisation": ref.specialisation,
@@ -281,17 +288,24 @@ def _profile(ref: DAReference) -> dict:
 
 
 def _reports_to_person(da_id: str | None) -> tuple[str | None, str | None]:
-	"""(name, position) of the person a DA reports to, read from the registry by DA-ID.
+	"""(name, position) of the person a DA reports to, from the local DA Hierarchy.
 
-	None, None when there is none or the registry cannot say now: the DA-ID is still shown.
+	The DA-ID is the one on the DA's registry record; the person is the User who holds it
+	(User.username) and their DA Hierarchy node gives the name and the designation
+	(a DA Position). No registry call is made. None, None when there is no such user or
+	node: the DA-ID is still shown.
 	"""
 	if not da_id:
 		return None, None
-	try:
-		boss = get_client().get_da(da_id)
-	except DARegistryError:
+	user = frappe.db.get_value("User", {"username": da_id}, "name")
+	node = (
+		frappe.db.get_value("DA Hierarchy", {"user": user}, ["full_name", "designation"], as_dict=True)
+		if user
+		else None
+	)
+	if not node:
 		return None, None
-	return boss.full_name or None, boss.position
+	return node.full_name or None, node.designation or None
 
 
 def _open_requests(da_id: str) -> list[dict]:
@@ -310,15 +324,14 @@ def _profile_view(ref: DAReference) -> dict:
 	if not profile["photo"] and ref.photo_document_id:
 		profile["photo"] = _document_url(ref.photo_document_id)
 	profile["reports_to_name"], profile["reports_to_position"] = _reports_to_person(ref.reports_to)
-	fields = profile_fields.catalog(ref, get_client())
-	if "reports_to" in fields:
-		fields["reports_to"]["current_label"] = profile["reports_to_name"]
+	fields = profile_fields.catalog(ref)
+	fields["reports_to"]["current_label"] = profile["reports_to_name"]
 	return {
 		"profile": profile,
 		"editable_fields": sorted(profile_fields.FIELDS),
 		"fields": fields,
 		"note_min_length": profile_fields.NOTE_MIN_LENGTH,
-		"list_options": profile_lists.form_options(get_client()),
+		"list_options": profile_lists.form_options(),
 		"locked_fields": [],
 		"pending_requests": _open_requests(ref.da_id),
 	}
@@ -1022,13 +1035,12 @@ def decide(
 	*,
 	decision: str,
 	note: str | None = None,
-	wait_for_registry: bool = True,
 ) -> dict:
 	"""Level 1 (Woreda Supervisor) or level 2 (OAN Administrator), by the request's state.
 
-	``wait_for_registry=False`` (bulk decisions) reads the registry's answer once right
-	after the create instead of waiting a few seconds for it; a change still PENDING is
-	picked up on a later call.
+	A level-2 approval creates the registry change request and answers at once with the
+	request Sent to the registry. The registry applies it a few seconds later: the screen
+	reads the outcome with GET /profile/change-requests/<name>.
 	"""
 	if decision not in DECISIONS:
 		frappe.throw(_("decision must be one of {0}.").format(", ".join(DECISIONS)), frappe.ValidationError)
@@ -1064,7 +1076,7 @@ def decide(
 	)
 
 	if level == 2 and decision == "Approve":
-		_send_to_registry(doc, wait=wait_for_registry)
+		_send_to_registry(doc)
 		doc.reload()
 	elif level == 1 and decision == "Approve":
 		_tell_administrators(doc)
@@ -1081,8 +1093,8 @@ def decide_many(names: list[str], *, decision: str, note: str | None = None) -> 
 	"""The same decision on several requests (the Approvals screen's bulk Approve / Reject).
 
 	Each request is decided on its own, with every rule of ``decide``; one that cannot
-	be decided is reported and the others go on. The registry's answer is not waited
-	for: a change still PENDING shows as Sent to registry and is read back later.
+	be decided is reported and the others go on. An approved request shows as Sent to
+	registry; its outcome is read back later, as for ``decide``.
 	"""
 	names = list(dict.fromkeys(_many(names)))
 	if not names:
@@ -1094,7 +1106,7 @@ def decide_many(names: list[str], *, decision: str, note: str | None = None) -> 
 	results = []
 	for name in names:
 		try:
-			row = decide(name, decision=decision, note=note, wait_for_registry=False)
+			row = decide(name, decision=decision, note=note)
 		except (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as exc:
 			frappe.db.rollback()  # only this request: the ones before it are committed
 			frappe.clear_messages()  # frappe.throw queued the message for the response; it goes in results
@@ -1155,8 +1167,10 @@ def decision_message(row: dict) -> str:
 # -- the registry push (level-2 approval, retry) -------------------------------------
 
 
-def _send_to_registry(doc, *, wait: bool = True) -> None:
+def _send_to_registry(doc) -> None:
 	"""Create the registry change request with the Administrator's token; record the answer.
+
+	The registry's decision is not waited for: the row is left at Sent to registry.
 
 	Only an OAN Administrator's request reaches this. Nothing is retried in the
 	background: a refusal or an outage leaves the row at Registry failed for the
@@ -1219,15 +1233,13 @@ def _send_to_registry(doc, *, wait: bool = True) -> None:
 		},
 	)
 	_persist()
-	_settle(doc, client, wait=wait)
 
 
 def _persist() -> None:
 	"""Commit the approval and the registry's answer as soon as the push has been tried.
 
 	The registry write cannot be rolled back, so its record (the change request id, or
-	the refusal) must survive whatever happens later in the request. It also releases
-	the row lock before the few seconds spent waiting for the registry's answer.
+	the refusal) must survive whatever happens later in the request.
 	"""
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
@@ -1251,23 +1263,6 @@ def _push_failed(doc, state: str, code: str | None, message: str) -> None:
 	frappe.logger("da_services").warning(
 		"%s %s: DA Registry %s (%s): %s", DOCTYPE, doc.name, state.lower(), code or "no code", message
 	)
-
-
-def _settle(doc, client, *, wait: bool = True) -> None:
-	"""Read the registry's answer a few times right after the create (once without ``wait``).
-
-	The registry applies a change a few seconds after it is created; until its own
-	approval stage is switched off it stays PENDING and is read again later.
-	"""
-	budget = float(getattr(client, "change_request_settle_seconds", 0) or 0) if wait else 0
-	deadline = time.monotonic() + budget
-	while True:
-		if _read_back(doc, client, notify_outcome=False):
-			return
-		remaining = deadline - time.monotonic()
-		if remaining <= 0:
-			return
-		time.sleep(min(READ_BACK_STEP_SECONDS, remaining))
 
 
 @_in_own_transaction
@@ -1309,7 +1304,7 @@ def _registry_already_has(doc) -> bool:
 		return False
 	if doc.section in profile_lists.SECTIONS:
 		return profile_lists.already_applied(doc, ref)
-	return profile_fields.already_applied(doc.section, _changes(doc), ref, get_client())
+	return profile_fields.already_applied(doc.section, _changes(doc), ref)
 
 
 @_in_own_transaction
@@ -1370,17 +1365,27 @@ def close_change_request(name: str, *, note: str | None = None) -> dict:
 def _refresh_registry_results(da_id: str) -> bool:
 	"""Read the registry's answer on this DA's sent changes with the caller's own token.
 
-	Returns True when a change was applied, so the caller can read the profile again.
+	A change stays Sent until the registry decides, so each request is asked about at most
+	once in ``REGISTRY_CHECK_INTERVAL_SECONDS`` here (``last_checked_at``); opening the
+	request itself always asks. Returns True when a change was applied, so the caller can
+	read the profile again.
 	"""
-	names = frappe.get_all(
+	rows = frappe.get_all(
 		DOCTYPE,
 		filters={"da_id": da_id, "status": states.SENT_TO_REGISTRY, "registry_sync_state": "Accepted"},
-		pluck="name",
+		fields=["name", "last_checked_at"],
 	)
-	if not names:
+	now = now_datetime()
+	due = [
+		row.name
+		for row in rows
+		if not row.last_checked_at
+		or time_diff_in_seconds(now, row.last_checked_at) >= REGISTRY_CHECK_INTERVAL_SECONDS
+	]
+	if not due:
 		return False
 	client = get_client()
-	outcomes = [_read_back(frappe.get_doc(DOCTYPE, name), client, notify_outcome=True) for name in names]
+	outcomes = [_read_back(frappe.get_doc(DOCTYPE, name), client, notify_outcome=True) for name in due]
 	return "Approved" in outcomes
 
 
@@ -1398,6 +1403,7 @@ def _read_back(doc, client, *, notify_outcome: bool) -> str | None:
 	doc.reload()
 	if doc.status != states.SENT_TO_REGISTRY:
 		return "Approved" if doc.status == states.APPLIED else None  # recorded a moment ago
+	doc.db_set("last_checked_at", now_datetime(), update_modified=False)
 	outcome = _record_registry_answer(doc, client, notify_outcome=notify_outcome)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	return outcome

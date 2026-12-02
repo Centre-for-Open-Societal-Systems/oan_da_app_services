@@ -26,14 +26,14 @@ from da_services.services import da_service
 VALID_ACTIVE_STATUSES = frozenset(C.ACTIVE_STATUSES)
 VALID_APPROVAL_STATUSES = frozenset(C.APPROVAL_STATUSES)
 VALID_FAYDA_STATUSES = frozenset({"Verified", "Pending", "Mismatch"})
-VALID_EDUCATION_TIERS = frozenset({"Diploma", "Degree", "Certificate", "MSc", "PhD"})
 
 # Filters with a fixed set of values, checked before the service runs. Approval status is matched as given:
 # the registry may use values beyond C.APPROVAL_STATUSES, and the facets only offer values it returned.
+# Education tier and specialisation are Master Data codes (DA_EDUCATION_LEVEL, DA_SPECIALISATION), matched
+# as given too: the facets offer the codes the registry returned.
 ENUM_FILTERS = {
 	"active_status": VALID_ACTIVE_STATUSES,
 	"fayda_status": VALID_FAYDA_STATUSES,
-	"education_tier": VALID_EDUCATION_TIERS,
 }
 
 
@@ -107,9 +107,9 @@ def list_agents(
 	- region: Filter by region code (e.g., "ET04")
 	- fayda_status: Filter by Fayda verification status (Verified, Pending, Mismatch)
 	- active_status: Filter by active status (Active, On-leave, Separated)
-	- education_tier: Filter by education tier (Diploma, Degree, Certificate, MSc, PhD)
+	- education_tier: Filter by education tier (a DA_EDUCATION_LEVEL code, e.g. DIPLOMA)
 	- approval_status: Filter by registry approval status (e.g. Published)
-	- specialisation: Filter by specialisation (e.g. Crop production)
+	- specialisation: Filter by specialisation (a DA_SPECIALISATION code, e.g. CROP_PRODUCTION)
 	- search: Search by DA-ID or full name (case-insensitive partial match)
 	- limit: Page size (default 50, max 500)
 	- start: Offset for pagination (default 0)
@@ -134,10 +134,10 @@ def list_agents(
 	                    "zone": "ET04-Z01",
 	                    "woreda": "ET04-W01",
 	                    "kebele": "ET04-W01-K03",
-	                    "education_tier": "Diploma",
+	                    "education_tier": "DIPLOMA",
 	                    "fayda_status": "Verified",
 	                    "phone": "+251911000001",
-	                    "specialisation": "Crop production",
+	                    "specialisation": "CROP_PRODUCTION",
 	                    "joined_at": "2019-09-01",
 	                    "farmer_count": 128,
 	                    "user": "da@example.com"
@@ -219,7 +219,7 @@ def list_my_team(
 	Query parameters (each filter: one value or several, comma-separated; a DA matches any of them):
 	- region / woreda / kebele: Narrow within the team (codes; "unassigned" = no area at that level)
 	- fayda_status: Filter by Fayda status (Verified, Pending, Mismatch)
-	- specialisation: Filter by specialisation (e.g. Crop production)
+	- specialisation: Filter by specialisation (a DA_SPECIALISATION code, e.g. CROP_PRODUCTION)
 	- search: Search by DA-ID or full name (case-insensitive partial match)
 	- limit: Page size (default 50, max 500)
 	- start: Offset for pagination (default 0)

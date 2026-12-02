@@ -85,28 +85,17 @@ class TestClientFactory(IntegrationTestCase):
 		self.assertIsInstance(get_client(), MockDARegistryClient)
 		self.assertIs(get_client(), get_client())  # shared instance
 
-	def test_a_site_calls_the_registry_of_its_settings_with_the_users_token(self):
-		# site_config.json no longer chooses a backend or whose token is sent
-		conf = {"da_registry_backend": "mock", "da_registry_auth": "service", "da_registry_keycloak": {}}
+	def test_a_site_calls_the_registry_of_its_settings(self):
+		# site_config.json chooses neither a backend nor whose token is sent
+		conf = {"da_registry_backend": "mock", "da_registry_auth": "service"}
 		with patch.object(registry_client, "test_double", None), patch.dict(frappe.conf, conf):
 			with da_registry_settings(None, None, None), self.assertRaises(DARegistryNotConfigured):
 				get_client()  # no fixtures to fall back on: the site is told what to fill in
 			with da_registry_settings("https://registry.example", "register-1"):
-				client = get_client()
-				self.assertIsInstance(client, HttpDARegistryClient)
-				self.assertEqual(client.auth_mode, "user")
-
-	def test_the_service_account_is_only_built_when_asked_for(self):
-		keycloak = {"token_url": "https://kc/t", "client_id": "c", "client_secret": "s"}
-		with da_registry_settings("https://registry.example", "register-1"):
-			with patch.dict(frappe.conf, {"da_registry_keycloak": keycloak}):
-				self.assertEqual(HttpDARegistryClient.from_conf().auth_mode, "user")
-				self.assertEqual(HttpDARegistryClient.from_conf(auth_mode="service").auth_mode, "service")
-			with patch.dict(frappe.conf, {"da_registry_keycloak": {}}), self.assertRaises(DARegistryError):
-				HttpDARegistryClient.from_conf(auth_mode="service")
+				self.assertIsInstance(get_client(), HttpDARegistryClient)
 
 	def test_http_backend_has_no_lifecycle_api_yet(self):
-		client = HttpDARegistryClient("https://registry.example", keycloak={})
+		client = HttpDARegistryClient("https://registry.example")
 		outcome = LifecycleOutcome("DA-000001", "Leave", "On-leave", today(), "r", "sup", "ref-1")
 		with self.assertRaises(DARegistryContractPending):
 			client.push_lifecycle_outcome(outcome)

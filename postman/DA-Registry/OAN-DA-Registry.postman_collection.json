@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-registry",
     "name": "OAN DA Services - DA Registry",
-    "description": "Every DA Services API that reads or writes the DA Registry. DA Services is a wrapper: it checks the caller's DA Services RBAC (DA: own record, Supervisor: Woreda, Executive: Region/Zone, Admin: all), then calls the DA Registry staff API with the caller's own staff IAM access token and CSRF value.\n\nEvery request sends `Authorization: Bearer {{access_token}}` and `X-CSRF-Token: {{csrf_token}}`.\n\nHow to run: set username and password in the environment, run folder 0 (sign in), then the folder for the user's role. The token lives 5 minutes on dev: run folder 0 again on a 401. Add keycloak.development.oanstaging.com and staff-iam.development.oanstaging.com to Cookies > Domains allowlist so 0.1 can clear old sessions.\n\nDA Services roles come from the staff IAM token: the Keycloak user's client roles on `oan-client` (Supervisor, OAN Administrator, ...) plus the login option's default role (Development Agent); roles added by hand in DA Services are reset at the next sign-in. The user also needs a DA Services DA RBAC Assignment (a DA's assignment carries their DA-ID) and the DA Registry roles for the calls (Data Editor to read DAs and open change requests, Intake Officer to import, Integration Manager for the exceptions list).\n\nRequests 2.6 (Approve) and 3.3 write to the DA Registry.",
+    "description": "Every DA Services API that reads or writes the DA Registry. DA Services is a wrapper: it checks the caller's DA Services RBAC (DA: own record, Supervisor: Woreda, Executive: Region/Zone, Admin: all), then calls the DA Registry staff API with the caller's own staff IAM access token and CSRF value.\n\nEvery request sends `Authorization: Bearer {{access_token}}` and `X-CSRF-Token: {{csrf_token}}`.\n\nHow to run: set username and password in the environment, run folder 0 (sign in), then the folder for the user's role. The token lives 5 minutes on dev: run folder 0 again on a 401. Add keycloak.development.oanstaging.com and staff-iam.development.oanstaging.com to Cookies > Domains allowlist so 0.1 can clear old sessions.\n\nDA Services roles come from the staff IAM token: the Keycloak user's client roles on `oan-client` (Supervisor, OAN Administrator, ...) plus the login option's default role (Development Agent); roles added by hand in DA Services are reset at the next sign-in. The user also needs a DA Services DA RBAC Assignment (a DA's assignment carries their DA-ID) and the DA Registry roles for the calls (Data Editor to read DAs and open change requests, Intake Officer to import, Integration Manager for the exceptions list).\n\nRequests 2.6 (Approve) and 3.3 write to the DA Registry.\n\nCoded fields are Master Data codes. Every DA record these APIs return (1.1, 1.2, 2.1 to 2.4, 2.7, 4.1) carries the code of prefix (`salutation`), gender, marital status, education level (`education_tier`, `qualifications[].education_level`), specialisation, position and relationship (`family_members[].relationship`), never a label. The screen reads each list on its own with 2.7b (`GET /get_master_data?data_type=attribute&field_name=<LIST>`: PREFIX, GENDER, MARITAL_STATUS, DA_EDUCATION_LEVEL, DA_SPECIALISATION, DA_POSITION, DA_RELATIONSHIP), keeps it for a day, and shows the code when a list cannot be read. Filters on education_tier and specialisation take codes too.\n\nSite setup (Desk, DA Services Settings): DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID (required), Master Data Domain (code lists, location changes), DA Registry Timeout, DA Registry Intake Form ID and DA Registry Import Data Model ID (the bulk import, 3.3). Nothing is read from site_config.json.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -103,7 +103,7 @@
     },
     {
       "key": "education_tier",
-      "value": "Diploma"
+      "value": "DIPLOMA"
     },
     {
       "key": "fayda_status",
@@ -824,7 +824,7 @@
                 "{{my_change_request_id}}"
               ]
             },
-            "description": "Uses my_change_request_id saved by 1.3. Shows registry_sync_state, registry_reference and registry_approval once a supervisor approves."
+            "description": "Uses my_change_request_id saved by 1.3. Shows registry_sync_state, registry_reference and registry_approval once a supervisor approves. For a request at Sent to registry this call asks the DA Registry for its answer (as an officer or the Administrator) and records it: the status becomes Applied or Registry failed, and last_checked_at says when the registry was last asked."
           },
           "event": [
             {
@@ -968,7 +968,7 @@
                 {
                   "key": "education_tier",
                   "value": "{{education_tier}}",
-                  "description": "Certificate, Diploma, Degree or Masters",
+                  "description": "A DA_EDUCATION_LEVEL code, e.g. DIPLOMA (as the facets offer it)",
                   "disabled": true
                 },
                 {
@@ -1254,7 +1254,7 @@
                 {
                   "key": "specialisation",
                   "value": "{{specialisation}}",
-                  "description": "e.g. Agronomy",
+                  "description": "A DA_SPECIALISATION code, e.g. CROP_PRODUCTION (as the facets offer it)",
                   "disabled": true
                 },
                 {
@@ -1422,7 +1422,7 @@
                 "decide"
               ]
             },
-            "description": "Level 1, status Pending Supervisor: a Supervisor of the DA's Woreda; Approve, Reject or Request changes. Level 2, status Pending Administrator: an OAN Administrator, never the level-1 approver; Approve or Reject. A note of 5+ characters is needed to reject or request changes. Only the level-2 Approve sends the change to the DA Registry, with the Administrator's own token; the answer says Applied, Sent to registry (the registry still decides) or Registry failed (reason in registry_error). Nobody decides their own request.",
+            "description": "Level 1, status Pending Supervisor: a Supervisor of the DA's Woreda; Approve, Reject or Request changes. Level 2, status Pending Administrator: an OAN Administrator, never the level-1 approver; Approve or Reject. A note of 5+ characters is needed to reject or request changes. Only the level-2 Approve sends the change to the DA Registry, with the Administrator's own token. It answers at once, without waiting for the registry's decision: Sent to registry, or Registry failed (reason in registry_error). The registry applies a change a few seconds later; read the outcome with 1.5 (GET /profile/change-requests/{id}), which asks the registry and answers Applied once it is. Nobody decides their own request.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"decision\": \"{{decision}}\",\n  \"note\": \"{{decision_note}}\"\n}",
@@ -1443,7 +1443,7 @@
                   "    pm.expect(pm.response.code).to.be.oneOf([200]);",
                   "});",
                   "const d = (pm.response.json() || {}).data || {};",
-                  "pm.test('Known status', function () { pm.expect(d.status).to.be.oneOf(['Pending Administrator', 'Sent to registry', 'Applied', 'Registry failed', 'Rejected', 'Changes requested']); });"
+                  "pm.test('Known status', function () { pm.expect(d.status).to.be.oneOf(['Pending Administrator', 'Sent to registry', 'Registry failed', 'Rejected', 'Changes requested']); });"
                 ]
               }
             }
@@ -1487,7 +1487,7 @@
                 "bulk-decide"
               ]
             },
-            "description": "The same decision on up to 20 requests, each with every rule of 2.6. A request that cannot be decided (outside the Woreda, already decided, own request) is reported in results and the others go on. An Administrator's Approve sends each change to the registry without waiting for its answer: still PENDING shows as Sent to registry.",
+            "description": "The same decision on up to 20 requests, each with every rule of 2.6. A request that cannot be decided (outside the Woreda, already decided, own request) is reported in results and the others go on. An Administrator's Approve sends each change to the registry and answers at once with Sent to registry, as 2.6; the outcome is read with 1.5.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"ids\": [\"{{change_request_id}}\"],\n  \"decision\": \"{{decision}}\",\n  \"note\": \"{{decision_note}}\"\n}",
@@ -1546,7 +1546,7 @@
                 "{{da_id}}"
               ]
             },
-            "description": "The DA's registry record, the editable fields per section and the DA's open requests. can_request is true for a Supervisor of the DA's Woreda."
+            "description": "The DA's registry record, the editable fields per section and the DA's open requests. can_request is true for a Supervisor of the DA's Woreda. Coded values are Master Data codes (profile.position: SENIOR_DA). fields.<name> gives section, kind, master_data_list (the list of a coded field), note_required, profile_key and current (the code); it carries no options: read the list with 2.7b. list_options holds the fixed form limits only (passout_year, certificate, photo). reports_to_name and reports_to_position come from the DA Hierarchy node of the user bound to that DA-ID (null when there is none). A change sent to the registry is asked about at most once a minute from this call; 1.5 always asks."
           },
           "event": [
             {
@@ -1556,6 +1556,76 @@
                 "exec": [
                   "pm.test('200 OK', function () {",
                   "    pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "var d = (pm.response.json() || {}).data || {};",
+                  "pm.test('Coded fields are codes; their options are not served here', function () {",
+                  "    var spec = (d.fields || {}).specialisation || {};",
+                  "    pm.expect(spec.master_data_list).to.eql('DA_SPECIALISATION');",
+                  "    pm.expect(spec).to.not.have.property('options');",
+                  "    pm.expect(d.list_options).to.not.have.property('education_level');",
+                  "    pm.expect(d.list_options).to.not.have.property('relationship');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.7b Code list of a coded field (Master Data, one list per call)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; DA Services forwards it to the registry"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/get_master_data?data_type=attribute&field_name=DA_POSITION",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "get_master_data"
+              ],
+              "query": [
+                {
+                  "key": "data_type",
+                  "value": "attribute"
+                },
+                {
+                  "key": "field_name",
+                  "value": "DA_POSITION",
+                  "description": "PREFIX, GENDER, MARITAL_STATUS, DA_EDUCATION_LEVEL, DA_SPECIALISATION, DA_POSITION or DA_RELATIONSHIP"
+                }
+              ]
+            },
+            "description": "The labels of one code list, for the coded fields of a DA record. The screen calls it once per list, keeps each list for a day, and shows the code when a list cannot be read (one missing list does not affect the others). Both headers are forwarded to Master Data (Master Data Domain of DA Services Settings)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "pm.test('A list of rows', function () {",
+                  "    pm.expect((pm.response.json() || {}).data).to.be.an('array');",
                   "});"
                 ]
               }
@@ -1890,7 +1960,7 @@
                 "agent-imports"
               ]
             },
-            "description": "Validates, then uploads the file to the DA Registry and queues it with the admin's own token (needs Intake Officer on the registry). Each row becomes a submission on the registry's two-stage approval. WRITES TO THE REGISTRY: change the Fayda ID and phone in the CSV before each real run, and ask the approvers to reject test rows.",
+            "description": "Validates, then uploads the file to the DA Registry and queues it with the admin's own token (needs Intake Officer on the registry). Each row becomes a submission on the registry's two-stage approval. WRITES TO THE REGISTRY: change the Fayda ID and phone in the CSV before each real run, and ask the approvers to reject test rows. Needs DA Registry Intake Form ID and DA Registry Import Data Model ID in DA Services Settings.",
             "body": {
               "mode": "formdata",
               "formdata": [
@@ -2084,7 +2154,7 @@
                 "{{da_id}}"
               ]
             },
-            "description": "The DA's education records (qualifications), family members (dependents), certificates and photo, plus list_options: the code lists and file rules the forms need. A DA uses 1.2 GET /profile/me instead."
+            "description": "The DA's education records (qualifications), family members (dependents), certificates and photo. education_level and relationship are codes (DA_EDUCATION_LEVEL, DA_RELATIONSHIP): read their labels with 2.7b. list_options holds the file rules and the passout year range the forms need. A DA uses 1.2 GET /profile/my_profile instead."
           },
           "event": [
             {

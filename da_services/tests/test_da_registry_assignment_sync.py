@@ -408,7 +408,7 @@ class TestRegistryRequest(IntegrationTestCase):
 			kwargs["json"]["request_body"]["request_payload"],
 			{"subject_register_id": SETTINGS["da_registry_form_register_id"], "subject_record_id": DA_ID},
 		)
-		self.assertEqual(kwargs["json"]["request_header"]["sender_app_mnemonic"], utils.sender_app())
+		self.assertEqual(kwargs["json"]["request_header"]["sender_app_mnemonic"], C.SENDER_APP)
 
 	def test_missing_settings_are_named_before_any_login(self):
 		frappe.db.set_single_value("DA Services Settings", "da_registry_form_register_id", "")

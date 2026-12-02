@@ -43,7 +43,7 @@ def list_experts(specialisation=None, q=None, limit=None, start=None):
 	Admin -> all. The caller's own DA record is never returned.
 
 	Query parameters:
-	- specialisation: exact match, case-insensitive (e.g. "Crop production")
+	- specialisation: a DA_SPECIALISATION code, exact match, case-insensitive (e.g. "CROP_PRODUCTION")
 	- q: search in name, specialisation or DA-ID
 	- limit: page size (1-500, default 50)
 	- start: offset (default 0)
@@ -53,7 +53,7 @@ def list_experts(specialisation=None, q=None, limit=None, start=None):
 	        "success": true,
 	        "data": [{"da_id", "full_name", "specialisation", "phone", "email", "language",
 	                  "kebele", "woreda", "zone", "region", "active_status"}],
-	        "meta": {"total", "limit", "start", "by_specialisation": {"Crop production": 3, ...}}
+	        "meta": {"total", "limit", "start", "by_specialisation": {"CROP_PRODUCTION": 3, ...}}
 	    }
 	"""
 

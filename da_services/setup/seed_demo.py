@@ -4,9 +4,16 @@
 
 Refuses to run unless the site has ``developer_mode`` on (or ``force=1`` is passed), and is
 idempotent: every row carries a ``seed-*`` client_op_id or a fixed title, so running it
-again changes nothing. The DA-IDs (DA-000001 in Woreda ET04-W01) are the ones the tests'
-DA Registry holds; a site's own registry has to hold them for the registry-backed screens.
-Task/Visit create pass ``user=``; ``da_id`` comes from ``User.username``.
+again changes nothing. Task/Visit create pass ``user=``; ``da_id`` comes from
+``User.username``.
+
+Known gap: the demo DA is DA-000001 (Woreda ET04-W01), a DA-ID that only the tests'
+in-memory DA Registry (``tests/da_registry_mock.py``) holds. No real DA Registry has it, so
+on a seeded site every screen that reads the DA from the registry (My Profile, the
+Supervisor's DA profile, My Teams, Assignments, Experts) answers 404 or an empty list for
+the demo users. The screens fed by DA Services' own rows (dashboard, tasks, visits,
+notifications) work. To try the registry screens, sign in as a user whose DA-ID the
+site's registry holds.
 """
 
 from __future__ import annotations

@@ -6,11 +6,10 @@ of it: ``HttpDARegistryClient`` (http.py), the DA Registry staff API (OpenG2P), 
 the signed-in user's own staff IAM token (a wrapper around the registry). There is no
 switch to another backend and none for whose token is sent.
 
-Where the registry is comes from DA Services Settings ("DA Registry Domain", "DA Registry
-Form Register ID", "DA Registry Tab ID", e.g. ``da_details_tab``; all three are required).
-``site_config.json`` holds only what is not for the Desk (``config.example.json``), e.g.::
-
-    "da_registry_timeout_seconds": 10
+Everything the client needs comes from DA Services Settings: "DA Registry Domain", "DA
+Registry Form Register ID" and "DA Registry Tab ID" (e.g. ``da_details_tab``) are required;
+"Master Data Domain", the timeout and the two import ids are there too. Nothing is read
+from ``site_config.json``.
 
 The test suite does not call a registry: it puts its own in-memory one in place
 (``tests/da_registry_mock.py``, through ``setup.install.before_tests``).
@@ -49,7 +48,8 @@ class DARegistryNotConfigured(DARegistryError):
 	"""DA Services Settings does not name the registry yet.
 
 	``missing`` holds the labels of the settings that are empty ("DA Registry Domain",
-	"DA Registry Form Register ID", "DA Registry Tab ID").
+	"DA Registry Form Register ID", "DA Registry Tab ID", or the one a single call needs,
+	such as "Master Data Domain").
 	"""
 
 	def __init__(self, missing: list[str]):
@@ -80,10 +80,6 @@ class DARegistryClient(ABC):
 	# ProfileUpdate.changes keys this backend can apply (the registry names in
 	# services/profile.py EDITABLE). None: every portal field.
 	editable_profile_fields: frozenset[str] | None = None
-	# How long a profile change request may wait, right after it is created, for the
-	# registry's own decision (seconds). The registry applies a change in a few seconds
-	# once its approval stage is off; until then the answer stays PENDING.
-	change_request_settle_seconds: float = 0
 
 	@abstractmethod
 	def get_da(self, da_id: str) -> DAReference:
@@ -148,7 +144,8 @@ class DARegistryClient(ABC):
 		"""
 
 	def attribute_values(self, attribute_id: str) -> dict[str, str]:
-		"""One Master Data code list, {value_id: label} (DA_POSITION, GENDER, ...).
+		"""One Master Data code list, {value_id: label} (DA_POSITION, GENDER, ...): one call
+		for that list. Used to check the codes of a change request when it is sent.
 
 		Raises DARegistryUnavailable when the list cannot be read right now.
 		"""
@@ -189,14 +186,11 @@ class DARegistryClient(ABC):
 test_double = None
 
 
-def get_client(auth_mode: str | None = None) -> DARegistryClient:
+def get_client() -> DARegistryClient:
 	"""The client of the DA Registry named in DA Services Settings, sending the signed-in
-	user's own token.
-
-	``auth_mode="service"`` asks for the service account instead; nothing in the app does.
-	"""
+	user's own token."""
 	if test_double is not None:
 		return test_double()
 	from .http import HttpDARegistryClient
 
-	return HttpDARegistryClient.from_conf(auth_mode=auth_mode)
+	return HttpDARegistryClient.from_conf()

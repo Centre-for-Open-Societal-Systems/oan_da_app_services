@@ -38,6 +38,7 @@ from frappe.utils import now_datetime
 from da_services.integrations.master import MasterDataClient, MasterDataError
 from da_services.integrations.master.client import base_url_from_domain
 from da_services.integrations.sso import SSOLoginError, sso_login
+from da_services.services import constants as C
 from da_services.services import utils
 
 # Master Data level mnemonic, top first. Each level's parent is the one before it.
@@ -118,7 +119,7 @@ class MasterDataSource:
 			base_url=base_url_from_domain(settings.master_data_domain),
 			token=result.access_token,
 			csrf_token=result.csrf_token,
-			sender_app=utils.sender_app(),
+			sender_app=C.SENDER_APP,
 			timeout=int(frappe.conf.get("master_data_timeout_seconds") or 20),
 		)
 

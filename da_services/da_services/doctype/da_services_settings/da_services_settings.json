@@ -14,6 +14,9 @@
   "da_registry_domain",
   "da_registry_form_register_id",
   "da_registry_tab_id",
+  "da_registry_timeout_seconds",
+  "da_registry_intake_form_id",
+  "da_registry_import_data_model_id",
   "grievance_base_url",
   "grievance_max_files",
   "grievance_max_file_size_mb",
@@ -45,7 +48,8 @@
   {
    "fieldname": "master_data_domain",
    "fieldtype": "Data",
-   "label": "Master Data Domain"
+   "label": "Master Data Domain",
+   "description": "Master Data host (e.g. master-data.development.oanstaging.com). Used for the geography and code lists, and by the DA Registry profile changes."
   },
   {
    "description": "Account the daily syncs log in with through SSO. The geo master sync (DA Country / Region / Zone / Woreda / Kebele) sends its access token and CSRF token to Master Data; the DA Hierarchy farmer count sync sends them to the Farmer Registry.",
@@ -260,13 +264,32 @@
    "fieldtype": "Int",
    "label": "SSO Timeout Seconds",
    "non_negative": 1
+  },
+  {
+   "description": "Seconds a call to the DA Registry or Master Data may take before it is given up. Empty: 10.",
+   "fieldname": "da_registry_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "DA Registry Timeout (seconds)",
+   "non_negative": 1
+  },
+  {
+   "description": "Intake form of the DA register that the bulk agent import files are queued for (the intake_form_id of input-mechanism-data/enqueue_import_file). Required for the import.",
+   "fieldname": "da_registry_intake_form_id",
+   "fieldtype": "Data",
+   "label": "DA Registry Intake Form ID"
+  },
+  {
+   "description": "Data model of the bulk agent import file (the data_model_id of input-mechanism-data/enqueue_import_file). Required for the import.",
+   "fieldname": "da_registry_import_data_model_id",
+   "fieldtype": "Data",
+   "label": "DA Registry Import Data Model ID"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-03 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Services Settings",

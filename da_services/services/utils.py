@@ -94,10 +94,6 @@ def sync_account_login(*, also_required: dict[str, str | None] | None = None, lo
 	)
 
 
-def sender_app() -> str:
-	return frappe.conf.get("da_registry_sender_app") or "da-services"
-
-
 def post_staff_api(
 	url: str,
 	request_payload: dict,
@@ -117,7 +113,7 @@ def post_staff_api(
 		"request_header": {
 			"request_id": str(uuid.uuid4()),
 			"request_timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-			"sender_app_mnemonic": sender_app(),
+			"sender_app_mnemonic": C.SENDER_APP,
 			"sender_app_url": "",
 		},
 		"request_body": {

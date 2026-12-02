@@ -11,10 +11,9 @@ from frappe.tests import IntegrationTestCase
 
 from da_services.api.v1 import profile_self as api
 from da_services.integrations.da_registry.client import DARegistryNotConfigured
-from da_services.integrations.da_registry.mapper import mock_record_id
 from da_services.services import constants as C
 from da_services.services import profile as svc
-from da_services.tests.da_registry_mock import MockDARegistryClient
+from da_services.tests.da_registry_mock import MockDARegistryClient, mock_record_id
 from da_services.tests.fixtures import as_user, ensure_doctype_schema, set_username
 
 DA = "myprofile-da@da.local"  # DA-000001, found by the registry's record id
@@ -74,9 +73,7 @@ class TestMyProfile(IntegrationTestCase):
 		with as_user(DA):
 			p = api.my_profile()["data"]["profile"]
 		self.assertTrue(p["family_members"])
-		self.assertEqual(
-			set(p["family_members"][0]), {"id", "name", "relationship", "relationship_label", "date_of_birth"}
-		)
+		self.assertEqual(set(p["family_members"][0]), {"id", "name", "relationship", "date_of_birth"})
 		self.assertEqual(p["dependents"], p["family_members"])
 
 	def test_certificates_carry_a_name_and_a_document_id_but_no_link(self):

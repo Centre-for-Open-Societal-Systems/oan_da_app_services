@@ -69,23 +69,13 @@ _MEMBER_NAME_RE = re.compile(r"^[^\W\d_]+(?:[ '\-.]+[^\W\d_]+)*\.?$")
 CERTIFICATE = "DA Certificate"
 
 
-def form_options(client: DARegistryClient) -> dict:
-	"""What a screen needs to draw the list and file forms without repeating the rules:
-	the Master Data lists of the coded values ([{code, label}], or None when a list cannot
-	be read now; the value is still checked when the request is sent) and the file limits."""
+def form_options() -> dict:
+	"""The limits a screen needs to draw the list and file forms without repeating the rules.
 
-	def options(attribute: str) -> list[dict] | None:
-		values = pf._values(client, attribute)
-		if values is None:
-			return None
-		return [
-			{"code": code, "label": label}
-			for code, label in sorted(values.items(), key=lambda item: str(item[1]).casefold())
-		]
-
+	Fixed values only: nothing is read from the registry or Master Data. The options of
+	the coded values (education level: DA_EDUCATION_LEVEL, relationship: DA_RELATIONSHIP)
+	are read by the screen from Master Data."""
 	return {
-		"education_level": options("DA_EDUCATION_LEVEL"),
-		"relationship": options("DA_RELATIONSHIP"),
 		"passout_year": {"min": PASSOUT_FIRST_YEAR, "max": pf.ethiopian_year(date.today())},
 		"certificate": {
 			"extensions": sorted(CERTIFICATE_TYPES),

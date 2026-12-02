@@ -1,34 +1,28 @@
 """HTTP client for the DA Registry staff API (OpenG2P).
 
-DA Services calls the registry server to server with its own Keycloak service account
-(client credentials, realm ``staff``, client ``da-services-backend``). A signed-in
-user's DA Services token never reaches the registry. Every call is a POST with the
-OpenG2P envelope and a double-submit CSRF pair (same random value in the
-``X-CSRF-Token`` header and cookie).
+Every call carries the signed-in user's own staff IAM access token and CSRF value, taken
+from the current request (``_request_credentials``). DA Services holds no registry
+identity of its own. Every call is a POST with the OpenG2P envelope and the double-submit
+CSRF pair (the same value in the ``X-CSRF-Token`` header and cookie).
 
-The registry trusts the service account with every DA, so callers decide whose record
-is read or changed: DA Services' own permission checks run before any call.
+DA Services' own permission checks run before any call: the registry checks the token's
+role, not which DA the caller may see.
 
 Staff API endpoints used:
-    register-data/search_in_a_register     -> find a DA by DA-ID (exact match on top of a
-                                              partial search), list DAs by Woreda / Region
+    register-data/search_in_a_register     -> find a DA by DA-ID, list DAs by Woreda / Region
     register-data/get_tab_records          -> the DA record (da_details_tab)
-    change-requests/create_change_request  -> push_profile_update (two-stage approval in
-                                              the registry)
+    change-requests/create_change_request  -> push_profile_update, push_section_change
+    change-requests/get_change_request     -> change_request_status
 
-Copy keys from ``config.example.json`` into site_config.json.
+Where the registry and Master Data are, and the ids of the register, comes from DA Services
+Settings (``from_conf``). Nothing is read from site_config.json.
 """
 
 from __future__ import annotations
 
 import base64
-import hashlib
-import html
 import json
-import re
 import secrets
-import threading
-import time
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -36,6 +30,9 @@ from datetime import UTC, datetime
 
 import frappe
 import requests
+from frappe.utils import cint
+
+from da_services.services import constants as C
 
 from .client import (
 	DANotFound,
@@ -49,7 +46,6 @@ from .client import (
 from .mapper import (
 	DA_TAB,
 	DEPENDENT_REGISTER,
-	LABEL_ATTRIBUTES,
 	PROFILE_FIELDS,
 	QUALIFICATION_REGISTER,
 	profile_changes_to_change_request,
@@ -66,8 +62,6 @@ from .schemas import (
 
 # Fixed on every environment (registry seed data)
 DEFAULT_REGISTER_ID = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
-DEFAULT_INTAKE_FORM_ID = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f91"
-DEFAULT_IMPORT_DATA_MODEL_ID = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3fb2"
 IMPORT_BUCKET = "import-files"
 DOCUMENT_BUCKET = "documents"  # photos and certificates (DA Registry #66)
 PAGE_SIZE = 100
@@ -77,39 +71,23 @@ PAGE_SIZE = 100
 # profile and a single DA view are always read live.
 RECORD_CACHE_SECONDS = 300
 LIST_WORKERS = 8
-# Master Data labels change rarely.
-LABEL_CACHE_SECONDS = 24 * 3600
-
-# A new client is built per call, so tokens live on the worker, not the instance.
-_TOKEN_CACHE: dict[tuple[str, str], dict] = {}
-_TOKEN_LOCK = threading.Lock()
-_TOKEN_SKEW_SECONDS = 30
+# A DA-ID always names the same registry record, so the record id found for it is kept.
+INTERNAL_ID_CACHE_SECONDS = 24 * 3600
+DEFAULT_TIMEOUT_SECONDS = 10
 
 # Registry messages that mean "no such record" rather than a failure
 _NOT_FOUND_MARKERS = ("not found", "does not exist", "no record")
 
-_LOGIN_FORM_RE = re.compile(r'<form\b[^>]*\bid=["\']kc-form-login["\'][^>]*>', re.IGNORECASE)
-_FORM_ACTION_RE = re.compile(r'\baction=["\']([^"\']+)["\']', re.IGNORECASE)
-
-
 SETTINGS_DOCTYPE = "DA Services Settings"
 
 
-def _registry_settings() -> tuple[str, str, str]:
-	"""(base URL, DA register id, tab id) from DA Services Settings; an empty string for one
-	not set.
-
-	``host.example.org`` and ``https://host.example.org/`` both give ``https://host.example.org``.
-	"""
-	settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
-	domain = (settings.get("da_registry_domain") or "").strip().rstrip("/")
+def _base_url(domain: str | None) -> str:
+	"""``host.example.org`` and ``https://host.example.org/`` both give ``https://host.example.org``;
+	an empty string for a domain that is not set."""
+	domain = (domain or "").strip().rstrip("/")
 	if domain and not domain.startswith(("http://", "https://")):
 		domain = f"https://{domain}"
-	return (
-		domain,
-		(settings.get("da_registry_form_register_id") or "").strip(),
-		(settings.get("da_registry_tab_id") or "").strip(),
-	)
+	return domain
 
 
 def _log_error(title: str, message: str) -> None:
@@ -152,40 +130,35 @@ class HttpDARegistryClient(DARegistryClient):
 		self,
 		base_url: str,
 		*,
-		keycloak: dict,
 		register_id: str = DEFAULT_REGISTER_ID,
 		tab_id: str = DA_TAB,
-		intake_form_id: str = DEFAULT_INTAKE_FORM_ID,
-		import_data_model_id: str = DEFAULT_IMPORT_DATA_MODEL_ID,
-		timeout: float = 10,
-		sender_app: str = "da-services",
+		intake_form_id: str | None = None,
+		import_data_model_id: str | None = None,
+		timeout: float = DEFAULT_TIMEOUT_SECONDS,
 		master_data_url: str | None = None,
-		auth_mode: str = "service",
 	):
-		self.auth_mode = auth_mode
 		self._user_credentials: tuple[str, str] | None = None
+		self._attribute_lists: dict[str, dict[str, str]] = {}
 		self.base_url = base_url.rstrip("/")
 		self.master_data_url = (master_data_url or "").rstrip("/") or None
-		self.keycloak = keycloak
 		self.register_id = register_id
 		self.tab_id = tab_id
-		self.intake_form_id = intake_form_id
-		self.import_data_model_id = import_data_model_id
+		self.intake_form_id = intake_form_id or None
+		self.import_data_model_id = import_data_model_id or None
 		self.timeout = timeout
-		self.sender_app = sender_app
-		settle = frappe.conf.get("da_registry_cr_readback_seconds")
-		self.change_request_settle_seconds = float(6 if settle is None else settle)
 
 	@classmethod
-	def from_conf(cls, auth_mode: str | None = None) -> HttpDARegistryClient:
-		"""The client for this site: the signed-in user's own token is sent on.
-		``auth_mode="service"`` builds one that signs in as the service account of
-		``da_registry_keycloak`` instead (no signed-in user); nothing in the app asks for it."""
-		conf = frappe.conf
-		# Where the registry is, which register holds the DAs and which of its tabs holds a
-		# DA's record: DA Services Settings only ("DA Registry Domain", "DA Registry Form
-		# Register ID", "DA Registry Tab ID"). All three are required.
-		base_url, register_id, tab_id = _registry_settings()
+	def from_conf(cls) -> HttpDARegistryClient:
+		"""The client for this site, built from DA Services Settings.
+
+		"DA Registry Domain", "DA Registry Form Register ID" and "DA Registry Tab ID" are
+		required. "Master Data Domain" and the two import ids are asked for by the calls
+		that need them.
+		"""
+		settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
+		base_url = _base_url(settings.get("da_registry_domain"))
+		register_id = (settings.get("da_registry_form_register_id") or "").strip()
+		tab_id = (settings.get("da_registry_tab_id") or "").strip()
 		missing = [
 			label
 			for label, value in (
@@ -197,31 +170,14 @@ class HttpDARegistryClient(DARegistryClient):
 		]
 		if missing:
 			raise DARegistryNotConfigured(missing)
-		auth_mode = str(auth_mode or "user").lower()
-		if auth_mode not in ("user", "service"):
-			raise DARegistryError(f"Unknown auth_mode: {auth_mode!r}")
-		keycloak = conf.get("da_registry_keycloak") or {}
-		if auth_mode == "service":
-			# The service account; a staff user's portal sign-in is accepted for dev testing.
-			needed = ("token_url", "client_id", "client_secret")
-			if not keycloak.get("client_secret") and keycloak.get("username"):
-				needed = ("login_url", "username", "password")
-			missing = [k for k in needed if not keycloak.get(k)]
-			if missing:
-				raise DARegistryError(
-					f"da_registry_keycloak is missing {', '.join(missing)} in site_config.json"
-				)
 		return cls(
 			base_url,
-			keycloak=keycloak,
 			register_id=register_id,
 			tab_id=tab_id,
-			intake_form_id=conf.get("da_registry_intake_form_id") or DEFAULT_INTAKE_FORM_ID,
-			import_data_model_id=conf.get("da_registry_import_data_model_id") or DEFAULT_IMPORT_DATA_MODEL_ID,
-			timeout=float(conf.get("da_registry_timeout_seconds") or 10),
-			sender_app=conf.get("da_registry_sender_app") or "da-services",
-			master_data_url=conf.get("da_registry_master_data_url"),
-			auth_mode=auth_mode,
+			intake_form_id=(settings.get("da_registry_intake_form_id") or "").strip(),
+			import_data_model_id=(settings.get("da_registry_import_data_model_id") or "").strip(),
+			timeout=cint(settings.get("da_registry_timeout_seconds")) or DEFAULT_TIMEOUT_SECONDS,
+			master_data_url=_base_url(settings.get("master_data_domain")),
 		)
 
 	# ------------------------------------------------------------------ reads
@@ -231,15 +187,20 @@ class HttpDARegistryClient(DARegistryClient):
 		internal_id = self._find_internal_id(da_id)
 		if not internal_id:
 			raise DANotFound(da_id)
-		record = self._da_record(internal_id, da_id)
+		try:
+			record = self._da_record(internal_id, da_id)
+		except DANotFound:
+			# The kept record id no longer answers: search for the DA-ID again next time.
+			frappe.cache.delete_value(self._internal_id_key(da_id))
+			raise
 		self._cache_record(internal_id, record)
-		return registry_record_to_da_reference(record, self._labels())
+		return registry_record_to_da_reference(record)
 
 	def get_da_by_record_id(self, record_id: str) -> DAReference:
 		"""Read live by the registry's own record id: one call, no search by DA-ID first."""
 		record = self._da_record(record_id)
 		self._cache_record(record_id, record)
-		return registry_record_to_da_reference(record, self._labels())
+		return registry_record_to_da_reference(record)
 
 	def list_das(self, *, woreda: str | None = None, region: str | None = None) -> list[DAReference]:
 		"""Active DAs of a Woreda (or Region), by Master Data P-code.
@@ -259,6 +220,8 @@ class HttpDARegistryClient(DARegistryClient):
 			for row in self._search("", filter_by)
 			if str(row.get("functional_record_id") or "").startswith("DA-")
 		]
+		for row in rows:
+			self._cache_internal_id(row["functional_record_id"], row["internal_record_id"])
 		records = {row["internal_record_id"]: self._cached_record(row["internal_record_id"]) for row in rows}
 		missing = [row for row in rows if records[row["internal_record_id"]] is None]
 		if missing:
@@ -276,9 +239,8 @@ class HttpDARegistryClient(DARegistryClient):
 					records[row["internal_record_id"]] = record
 					if record is not None:
 						self._cache_record(row["internal_record_id"], record)
-		labels = self._labels()
 		return [
-			registry_record_to_da_reference(records[row["internal_record_id"]], labels)
+			registry_record_to_da_reference(records[row["internal_record_id"]])
 			for row in rows
 			if records[row["internal_record_id"]] is not None
 		]
@@ -293,6 +255,14 @@ class HttpDARegistryClient(DARegistryClient):
 
 	def _cache_record(self, internal_id: str, record: dict) -> None:
 		frappe.cache.set_value(self._record_key(internal_id), record, expires_in_sec=RECORD_CACHE_SECONDS)
+
+	def _internal_id_key(self, da_id: str) -> str:
+		return f"da_registry:internal_id:{self.register_id}:{da_id}"
+
+	def _cache_internal_id(self, da_id: str, internal_id: str) -> None:
+		frappe.cache.set_value(
+			self._internal_id_key(da_id), internal_id, expires_in_sec=INTERNAL_ID_CACHE_SECONDS
+		)
 
 	# ------------------------------------------------------------------ Master Data geography
 
@@ -326,58 +296,33 @@ class HttpDARegistryClient(DARegistryClient):
 			if isinstance(row, dict) and row.get("level_value_id")
 		]
 
+	def _master_data_base(self) -> str:
+		"""Master Data's base URL ("Master Data Domain" of DA Services Settings)."""
+		if not self.master_data_url:
+			raise DARegistryNotConfigured(["Master Data Domain"])
+		return self.master_data_url
+
 	def _master_data_pages(self, path: str, payload: dict, *, action: str) -> list:
 		"""Every row of a Master Data list call (the same token as the registry)."""
-		if not self.master_data_url:
-			raise DARegistryError("da_registry_master_data_url is not set in site_config.json")
-		return list(self._pages(path, payload, action=action, base=self.master_data_url))
-
-	def _labels(self) -> dict[str, dict]:
-		"""Master Data labels of the DA's coded fields, {attribute_id: {value_id: label}}.
-
-		Without da_registry_master_data_url, or while Master Data is down, codes are shown
-		as words instead ("SENIOR_DA" -> "Senior da"). A list that cannot be read (one not
-		seeded yet, such as DA_RELATIONSHIP) leaves only its own codes as words; the set is
-		cached only when every list was read.
-		"""
-		if not self.master_data_url:
-			return {}
-		key = f"da_registry:labels:{self.master_data_url}"
-		labels = frappe.cache.get_value(key)
-		if labels is not None:
-			return labels
-		labels, complete = {}, True
-		for attribute_id in LABEL_ATTRIBUTES.values():
-			try:
-				body = self._post(
-					"/attributes/get_attribute_values",
-					{"attribute_id": attribute_id},
-					action=f"read Master Data {attribute_id}",
-					pagination={
-						"current_page": 1,
-						"page_size": 500,
-						"search_text": "",
-						"sort_by": "",
-						"filter_by": "",
-					},
-					base=self.master_data_url,
-				)
-			except DARegistryError:
-				complete = False  # not cached: try again on the next read
-				continue
-			values = (body.get("response_payload") or {}).get("attribute_values") or []
-			labels[attribute_id] = {v["value_id"]: v.get("value_display") or v["value_id"] for v in values}
-		if complete:
-			frappe.cache.set_value(key, labels, expires_in_sec=LABEL_CACHE_SECONDS)
-		return labels
+		return list(self._pages(path, payload, action=action, base=self._master_data_base()))
 
 	def _find_internal_id(self, da_id: str) -> str | None:
-		# search_text is a partial match on DA-ID, names, Fayda ID, phone and email, and
-		# the default lists ACTIVE records only: widen the status, then match exactly.
+		"""The registry's record id of a DA-ID: searched for once, then kept.
+
+		search_text is a partial match on DA-ID, names, Fayda ID, phone and email, and the
+		default lists ACTIVE records only: the status is widened and the DA-ID matched
+		exactly. The search stops at the first page that holds the DA.
+		"""
+		internal_id = frappe.cache.get_value(self._internal_id_key(da_id))
+		if internal_id:
+			return internal_id
 		statuses = {"record_status": {"in": ["ACTIVE", "INACTIVE", "ARCHIVED"]}}
 		for row in self._search(da_id, statuses):
 			if row.get("functional_record_id") == da_id:
-				return row.get("internal_record_id")
+				internal_id = row.get("internal_record_id")
+				if internal_id:
+					self._cache_internal_id(da_id, internal_id)
+				return internal_id
 		return None
 
 	def _search(self, search_text: str, filter_by: dict | None) -> Iterator[dict]:
@@ -589,6 +534,16 @@ class HttpDARegistryClient(DARegistryClient):
 		Needs the Intake Officer role on the registry (intakeSubmission:edit). The registry
 		answers once the file is queued; rows are processed in the background.
 		"""
+		missing = [
+			label
+			for label, value in (
+				("DA Registry Intake Form ID", self.intake_form_id),
+				("DA Registry Import Data Model ID", self.import_data_model_id),
+			)
+			if not value
+		]
+		if missing:
+			raise DARegistryNotConfigured(missing)
 		body = self._post(
 			"/documents/upload_documents",
 			{},
@@ -633,13 +588,28 @@ class HttpDARegistryClient(DARegistryClient):
 		}
 
 	def attribute_values(self, attribute_id: str) -> dict[str, str]:
-		"""A Master Data code list, read with the labels the profile already uses."""
-		if not self.master_data_url:
-			raise DARegistryError("da_registry_master_data_url is not set in site_config.json")
-		values = self._labels().get(attribute_id)
-		if values is None:
-			raise DARegistryUnavailable(f"Master Data list {attribute_id} could not be read")
-		return values
+		"""One Master Data code list, {value_id: label}: a single call for this list, however
+		often this client is asked for it."""
+		if attribute_id in self._attribute_lists:
+			return self._attribute_lists[attribute_id]
+		body = self._post(
+			"/attributes/get_attribute_values",
+			{"attribute_id": attribute_id},
+			action=f"read Master Data {attribute_id}",
+			pagination={
+				"current_page": 1,
+				"page_size": 500,
+				"search_text": "",
+				"sort_by": "",
+				"filter_by": "",
+			},
+			base=self._master_data_base(),
+		)
+		values = (body.get("response_payload") or {}).get("attribute_values") or []
+		self._attribute_lists[attribute_id] = {
+			v["value_id"]: v.get("value_display") or v["value_id"] for v in values
+		}
+		return self._attribute_lists[attribute_id]
 
 	def document_links(self, document_ids: list[str]) -> dict[str, str]:
 		"""Short-lived links to registry documents, {document_id: url}.
@@ -688,7 +658,7 @@ class HttpDARegistryClient(DARegistryClient):
 		form: dict | None = None,
 		base: str | None = None,
 	) -> dict:
-		"""POST one staff API call; return response_body. Retries once on an expired token.
+		"""POST one staff API call; return response_body.
 
 		With ``files`` the call is multipart (``form`` fields plus the files) instead of
 		the JSON envelope, as the document upload expects. ``base`` sends the call to
@@ -698,8 +668,8 @@ class HttpDARegistryClient(DARegistryClient):
 			"request_header": {
 				"request_id": str(uuid.uuid4()),
 				"request_timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-				"sender_app_mnemonic": self.sender_app,
-				"sender_app_url": f"https://{self.sender_app}",
+				"sender_app_mnemonic": C.SENDER_APP,
+				"sender_app_url": f"https://{C.SENDER_APP}",
 			},
 			"request_body": {"request_payload": payload},
 		}
@@ -707,31 +677,26 @@ class HttpDARegistryClient(DARegistryClient):
 			envelope["request_body"]["pagination_request"] = pagination
 
 		url = (base or self.base_url) + path
-		for attempt in (1, 2):
-			token, csrf = self._credentials()
-			# Double submit: a server-to-server call has no browser cookie, so the CSRF value
-			# goes in the header and, with the same value, in the cookie.
-			headers = {"Authorization": f"Bearer {token}", "X-CSRF-Token": csrf}
-			body = {"files": files, "data": form} if files else {"json": envelope}
-			if not files:
-				headers["Content-Type"] = "application/json"
-			try:
-				response = requests.post(
-					url,
-					headers=headers,
-					cookies={"X-CSRF-Token": csrf},
-					timeout=self.timeout,
-					**body,
-				)
-			except requests.RequestException as exc:
-				_log_error(title="DA Registry unreachable", message=f"{action}: {url}: {exc!s}")
-				raise DARegistryUnavailable(f"DA Registry unreachable ({action})") from exc
-			if response.status_code == 401 and attempt == 1 and self.auth_mode == "service":
-				self._drop_token()
-				continue
-			break
+		token, csrf = self._credentials()
+		# Double submit: a server-to-server call has no browser cookie, so the CSRF value
+		# goes in the header and, with the same value, in the cookie.
+		headers = {"Authorization": f"Bearer {token}", "X-CSRF-Token": csrf}
+		body = {"files": files, "data": form} if files else {"json": envelope}
+		if not files:
+			headers["Content-Type"] = "application/json"
+		try:
+			response = requests.post(
+				url,
+				headers=headers,
+				cookies={"X-CSRF-Token": csrf},
+				timeout=self.timeout,
+				**body,
+			)
+		except requests.RequestException as exc:
+			_log_error(title="DA Registry unreachable", message=f"{action}: {url}: {exc!s}")
+			raise DARegistryUnavailable(f"DA Registry unreachable ({action})") from exc
 
-		if self.auth_mode == "user" and response.status_code in (401, 403):
+		if response.status_code in (401, 403):
 			# The user's own token: expired (sign in again) or without the registry role.
 			try:
 				message = (response.json().get("response_header") or {}).get("response_error_message") or ""
@@ -750,8 +715,7 @@ class HttpDARegistryClient(DARegistryClient):
 		except ValueError:
 			data = None
 		if response.status_code >= 400:
-			# 401/403: token, role or CSRF problem; 413 or an HTML 404 from the gateway.
-			# Retrying the same call will not help.
+			# 413 or an HTML 404 from the gateway: retrying the same call will not help.
 			header = (data or {}).get("response_header") or {}
 			message = header.get("response_error_message") or getattr(response, "reason", "") or ""
 			_log_error(
@@ -781,136 +745,10 @@ class HttpDARegistryClient(DARegistryClient):
 	# ------------------------------------------------------------------ auth
 
 	def _credentials(self) -> tuple[str, str]:
-		"""(bearer token, CSRF value) for the next registry call.
-
-		The one place that decides whose identity reaches the registry: the signed-in
-		user's own staff IAM token ("user", read once per request) or the service account
-		("service", with a fresh random CSRF pair per call).
-		"""
-		if self.auth_mode == "user":
-			if self._user_credentials is None:
-				self._user_credentials = _request_credentials()
-			return self._user_credentials
-		return self._token(), secrets.token_urlsafe(24)
-
-	@property
-	def _staff_login(self) -> bool:
-		"""A staff user (dev testing) instead of the service account."""
-		return not self.keycloak.get("client_secret") and bool(self.keycloak.get("username"))
-
-	def _cache_key(self) -> tuple[str, str]:
-		if self._staff_login:
-			return (str(self.keycloak["login_url"]), str(self.keycloak["username"]))
-		return (str(self.keycloak["token_url"]), str(self.keycloak["client_id"]))
-
-	def _drop_token(self) -> None:
-		_TOKEN_CACHE.pop(self._cache_key(), None)
-
-	def _token(self) -> str:
-		"""Bearer token for the staff API, cached on the worker until shortly before expiry."""
-		key = self._cache_key()
-		secret = self.keycloak.get("password") if self._staff_login else self.keycloak.get("client_secret")
-		secret_mark = hashlib.sha256(str(secret).encode()).hexdigest()
-
-		def cached() -> str | None:
-			entry = _TOKEN_CACHE.get(key) or {}
-			if entry.get("secret_mark") == secret_mark and entry.get("expires_at", 0) > time.time():
-				return entry["token"]
-			return None
-
-		if token := cached():
-			return token
-		with _TOKEN_LOCK:
-			if token := cached():
-				return token
-			fetch = self._fetch_staff_token if self._staff_login else self._fetch_client_credentials_token
-			token, expires_at = fetch()
-			_TOKEN_CACHE[key] = {
-				"token": token,
-				"secret_mark": secret_mark,
-				"expires_at": expires_at - _TOKEN_SKEW_SECONDS,
-			}
-			return token
-
-	def _fetch_client_credentials_token(self) -> tuple[str, float]:
-		token_url = self.keycloak["token_url"]
-		try:
-			resp = requests.post(
-				token_url,
-				data={
-					"grant_type": "client_credentials",
-					"client_id": self.keycloak["client_id"],
-					"client_secret": self.keycloak["client_secret"],
-				},
-				timeout=self.timeout,
-			)
-		except requests.RequestException as exc:
-			_log_error(
-				title="DA Registry auth error", message=f"Keycloak unreachable at {token_url}: {exc!s}"
-			)
-			raise DARegistryUnavailable("Could not reach Keycloak for a DA Registry token") from exc
-		if resp.status_code >= 400:
-			# Do not log the body: a token endpoint can echo the client or the token.
-			_log_error(
-				title="DA Registry auth error",
-				message=f"Keycloak token request failed: HTTP {resp.status_code} {token_url}",
-			)
-			exc_type = DARegistryUnavailable if resp.status_code >= 500 else DARegistryError
-			raise exc_type(f"Keycloak refused the DA Registry token request (HTTP {resp.status_code})")
-		try:
-			data = resp.json()
-			token = data["access_token"]
-			expires_in = int(data.get("expires_in") or 300)
-		except (ValueError, KeyError, TypeError) as exc:
-			raise DARegistryUnavailable("Keycloak token response had no access_token") from exc
-		return token, time.time() + max(expires_in, 0)
-
-	def _fetch_staff_token(self) -> tuple[str, float]:
-		"""Staff portal sign-in: login page -> Keycloak form -> IAM callback cookie.
-
-		For dev testing until the service account exists. The password is posted only to
-		the Keycloak login action the portal redirected to; the token is the callback's
-		X-Access-Token cookie. A Keycloak required action (profile, password, OTP) cannot
-		be completed here and is reported as a configuration error.
-		"""
-		login_url = self.keycloak["login_url"]
-		session = requests.Session()
-		try:
-			page = session.get(login_url, timeout=self.timeout)
-			form = _LOGIN_FORM_RE.search(page.text or "")
-			action = _FORM_ACTION_RE.search(form.group(0)) if form else None
-			action_url = html.unescape(action.group(1)) if action else ""
-			if "/login-actions/authenticate" not in action_url:
-				raise DARegistryUnavailable("DA Registry staff login page had no Keycloak login form")
-			signed_in = session.post(
-				action_url,
-				data={
-					"username": self.keycloak["username"],
-					"password": self.keycloak["password"],
-					"credentialId": "",
-				},
-				allow_redirects=False,
-				timeout=self.timeout,
-			)
-			callback = signed_in.headers.get("Location") or ""
-			if signed_in.status_code != 302 or not callback:
-				raise DARegistryError(
-					"Keycloak refused the DA Registry staff login (check username and password)"
-				)
-			if "/login-actions/required-action" in callback:
-				raise DARegistryError(
-					"Keycloak asks the DA Registry staff user to complete a required action "
-					"(profile, password or OTP); finish it in Keycloak first"
-				)
-			session.get(callback, allow_redirects=False, timeout=self.timeout)
-		except requests.RequestException as exc:
-			_log_error(title="DA Registry auth error", message=f"Staff login failed at {login_url}: {exc!s}")
-			raise DARegistryUnavailable("Could not reach the DA Registry staff login") from exc
-
-		token = session.cookies.get("X-Access-Token")
-		if not token:
-			raise DARegistryUnavailable("DA Registry staff login returned no access token")
-		return token, _jwt_expires_at(token) or time.time() + 300
+		"""(bearer token, CSRF value) of the signed-in user, read once per client."""
+		if self._user_credentials is None:
+			self._user_credentials = _request_credentials()
+		return self._user_credentials
 
 
 def _jwt_claims(token: str) -> dict | None:
@@ -921,10 +759,3 @@ def _jwt_claims(token: str) -> dict | None:
 	except IndexError, ValueError, TypeError:
 		return None
 	return claims if isinstance(claims, dict) else None
-
-
-def _jwt_expires_at(token: str) -> float | None:
-	try:
-		return float((_jwt_claims(token) or {})["exp"])
-	except KeyError, TypeError, ValueError:
-		return None

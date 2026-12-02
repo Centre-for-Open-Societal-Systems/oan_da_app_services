@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import today
+from frappe.utils import cint, today
 
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
 from da_services.da_services.doctype.da_kebele_assignment.da_kebele_assignment import LIVE_STATES
@@ -155,7 +155,7 @@ def fetch_registry_record(da_id: str) -> dict:
 		{"subject_register_id": register_id, "subject_record_id": da_id},
 		tokens=tokens,
 		action="get the DA Registry record",
-		timeout=int(frappe.conf.get("da_registry_timeout_seconds") or 20),
+		timeout=cint(settings.get("da_registry_timeout_seconds")) or 20,
 	)
 	if not isinstance(record, dict) or not record:
 		raise AssignmentSyncError(f"The DA Registry has no record {da_id}")
