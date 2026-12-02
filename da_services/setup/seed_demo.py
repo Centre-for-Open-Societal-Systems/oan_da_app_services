@@ -4,8 +4,8 @@
 
 Refuses to run unless the site has ``developer_mode`` on (or ``force=1`` is passed), and is
 idempotent: every row carries a ``seed-*`` client_op_id or a fixed title, so running it
-again changes nothing. The DA-IDs match the mock DA Registry fixtures (DA-000001 in
-Woreda ET04-W01). Task/Visit create pass ``user=``; ``da_id`` comes from
+again changes nothing. The DA-IDs (DA-000001 in Woreda ET04-W01) are the ones the tests'
+DA Registry holds; a site's own registry has to hold them for the registry-backed screens. Task/Visit create pass ``user=``; ``da_id`` comes from
 ``User.da_registry_id``.
 """
 
@@ -16,9 +16,26 @@ import json
 import frappe
 from frappe.utils import add_days, today
 
-from da_services.integrations.da_registry.mock import FIXTURE_GEO
 from da_services.services import assignments, notifications, tasks, visits
 from da_services.services import constants as C
+
+# Geography of the demo site, as Master Data codes: (code, level, parent, name). The tests'
+# DA Registry (tests/da_registry_mock.py) places its DAs in the same list.
+FIXTURE_GEO = (
+	("ET04", "region", None, "Oromia"),
+	("ET04-Z01", "zone", "ET04", "West Shewa"),
+	("ET04-W01", "woreda", "ET04-Z01", "Bako Tibe"),
+	("ET04-W01-K01", "kebele", "ET04-W01", "Bako 01"),
+	("ET04-W01-K02", "kebele", "ET04-W01", "Bako 02"),
+	("ET04-W01-K03", "kebele", "ET04-W01", "Dambi Gobu"),
+	("ET04-W01-K04", "kebele", "ET04-W01", "Koye Feche"),
+	("ET04-W01-K05", "kebele", "ET04-W01", "Amarti Gibe"),
+	("ET04-W01-K07", "kebele", "ET04-W01", "Gombo"),
+	("ET03", "region", None, "Amhara"),
+	("ET03-Z02", "zone", "ET03", "North Shewa"),
+	("ET03-W02", "woreda", "ET03-Z02", "Ankober"),
+	("ET03-W02-K01", "kebele", "ET03-W02", "Ankober 01"),
+)
 
 DEMO_PASSWORD = "Demo#2026"  # local demo only; the guard below keeps this off real sites
 
@@ -153,9 +170,9 @@ def _tasks() -> None:
 			tasks.complete_task(out["name"])
 
 
-# Region > Zone > Woreda > Kebele codes match the mock DA Registry fixtures (ET04-W01-K03 ...).
+# Region > Zone > Woreda > Kebele codes are FIXTURE_GEO (ET04-W01-K03 ...).
 # Names are placeholders until the administrative master is synced.
-# The demo geography is the mock registry's Master Data (one list, two readers).
+# The demo geography is FIXTURE_GEO (one list, two readers: this seed and the tests' DA Registry).
 AREAS = [(code, level.capitalize(), parent, name) for code, level, parent, name in FIXTURE_GEO]
 # The same geography in the geo masters, which RBAC scopes and Kebele postings link to:
 # level -> (doctype, parent link field). The Regions sit under DEMO_COUNTRY.

@@ -8,8 +8,8 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
-from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
+from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import set_da_registry_id
 
 # Test users

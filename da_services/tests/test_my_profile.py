@@ -12,9 +12,9 @@ from frappe.tests import IntegrationTestCase
 from da_services.api.v1 import profile_self as api
 from da_services.integrations.da_registry.client import DARegistryNotConfigured
 from da_services.integrations.da_registry.mapper import mock_record_id
-from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
 from da_services.services import profile as svc
+from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import as_user, ensure_doctype_schema, set_username
 
 DA = "myprofile-da@da.local"  # DA-000001, found by the registry's record id

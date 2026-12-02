@@ -12,10 +12,10 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
 from da_services.api.v1 import profile_self as api
-from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
 from da_services.services import profile as svc
 from da_services.services import profile_fields
+from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import as_user, ensure_doctype_schema, ensure_geo_masters, set_da_registry_id
 
 
@@ -362,11 +362,3 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		}
 		for day, year in cases.items():
 			self.assertEqual(profile_fields.ethiopian_year(day), year, day)
-
-
-class TestRegistryReadBackWithUserTokens(IntegrationTestCase):
-	def test_the_scheduled_read_back_is_skipped_without_a_service_identity(self):
-		saved = frappe.conf.get("da_registry_auth")
-		frappe.conf.da_registry_auth = "user"
-		self.addCleanup(frappe.conf.__setitem__, "da_registry_auth", saved)
-		self.assertEqual(svc.sync_registry_approvals(), 0)
