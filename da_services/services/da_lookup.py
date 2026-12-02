@@ -33,20 +33,27 @@ def get_da_reference(da_id: str) -> DAReference:
 	return ref
 
 
-def normalize_da_id(value: str | None, *, fallback_raw: bool = False) -> str | None:
+def caller_da_id() -> str | None:
+	"""The signed-in user's own readable DA-ID: their User.username, when it holds one."""
+	return _readable_da_id(frappe.db.get_value("User", frappe.session.user, "username"))
+
+
+def normalize_da_id(
+	value: str | None, *, fallback_raw: bool = False, allow_registry: bool = True
+) -> str | None:
 	"""Return the readable DA-ID for a collector value.
 
-	A readable ``DA-…`` value is uppercased; anything else is the DA Registry's own
-	record id (the UUID ``User.da_registry_id`` holds) and is resolved through the
-	registry. ``fallback_raw`` keeps read filters working when an old value cannot be
-	resolved; writes always fail loudly instead of storing it.
+	A ``DA-…`` value is uppercased. Anything else is the DA Registry record id that
+	``User.da_registry_id`` holds: it is resolved from the local User first (their
+	``username``) and, inside a request only, from the DA Registry. ``fallback_raw``
+	keeps old read filters matching; writes fail with one stable error instead.
 	"""
 	if value is None:
 		return None
 	if not isinstance(value, str):
 		if fallback_raw:
 			return str(value)
-		frappe.throw(_("da_id must be a DA-ID or a DA Registry record id."), frappe.ValidationError)
+		frappe.throw(_("Could not resolve the collector DA-ID"), frappe.ValidationError)
 
 	raw = value.strip()
 	if not raw:
@@ -54,19 +61,37 @@ def normalize_da_id(value: str | None, *, fallback_raw: bool = False) -> str | N
 	if raw.upper().startswith("DA-"):
 		return raw.upper()
 
-	try:
-		ref = get_client().get_da_by_record_id(raw)
-	except DARegistryError as exc:
-		if fallback_raw:
-			return raw
-		frappe.throw(
-			_("Could not resolve collector DA Registry record {0} to a DA-ID: {1}").format(raw, exc),
-			frappe.ValidationError,
-		)
+	if DA_RECORD_ID_PATTERN.fullmatch(raw):
+		readable = _local_da_id(raw)
+		if not readable and allow_registry and getattr(frappe.local, "request", None):
+			readable = _registry_da_id(raw)
+		if readable:
+			return readable
 
-	readable = (ref.da_id or "").strip()
-	if not readable:
-		if fallback_raw:
-			return raw
-		frappe.throw(_("DA Registry record {0} has no readable DA-ID.").format(raw), frappe.ValidationError)
-	return readable
+	if fallback_raw:
+		return raw
+	frappe.throw(_("Could not resolve the collector DA-ID"), frappe.ValidationError)
+
+
+def _readable_da_id(value: str | None) -> str | None:
+	"""``DA-…`` as stored (IAM lower-cases it); anything else is not a DA-ID."""
+	value = (value or "").strip()
+	return value.upper() if value.upper().startswith("DA-") else None
+
+
+def _local_da_id(record_id: str) -> str | None:
+	"""The DA-ID of the User whose User.da_registry_id is this record id."""
+	return _readable_da_id(frappe.db.get_value("User", {"da_registry_id": record_id}, "username"))
+
+
+def _registry_da_id(record_id: str) -> str | None:
+	"""Resolve a record id over the network; the failure detail is logged, never shown."""
+	try:
+		ref = get_client().get_da_by_record_id(record_id)
+	except DARegistryError as exc:
+		frappe.log_error(
+			title="DA-ID lookup failed",
+			message=f"Could not resolve collector DA Registry record {record_id}: {exc}",
+		)
+		return None
+	return _readable_da_id(ref.da_id)

@@ -4,7 +4,6 @@ The service only saves, reads, aggregates and exports. Who may do what comes fro
 DocPerm and User Permissions, so every call here runs as the session user.
 """
 
-import copy
 import io
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -15,10 +14,15 @@ from frappe.utils import add_days, today
 from openpyxl import load_workbook
 
 from da_services.api.v1 import surveys as api
-from da_services.integrations.da_registry.mock import FIXTURE_DAS, MockDARegistryClient
+from da_services.patches.v1_0 import normalize_survey_collector_da_id as patch_svc
 from da_services.services import constants as C
 from da_services.services import surveys as svc
-from da_services.tests.fixtures import create_administrative_areas, ensure_doctype_schema, set_da_registry_id
+from da_services.tests.fixtures import (
+	create_administrative_areas,
+	ensure_doctype_schema,
+	set_da_registry_id,
+	set_username,
+)
 
 DA1 = "srv-da1@da.local"  # DA-000001, ET04-W01
 DA2 = "srv-da2@da.local"  # DA-000002, ET04-W01
@@ -29,8 +33,13 @@ EXEC = "srv-exec@da.local"  # Executive ET04
 ALL_USERS = (DA1, DA2, DA3, SUP, SUP_OTHER, EXEC)
 # The DA-ID each DA user collects as (their grant's da_id).
 COLLECTOR = {DA1: "DA-000001", DA2: "DA-000002", DA3: "DA-000004"}
-# The DA Registry record id (what IAM puts in User.da_registry_id on QA).
-RECORD_ID = "80cb5c66-d6a9-47f3-aa03-647738357034"
+# What IAM puts on the User: the readable DA-ID lower-cased in username, the record UUID
+# in da_registry_id.
+RECORD_IDS = {
+	DA1: "80cb5c66-d6a9-47f3-aa03-647738357034",
+	DA2: "6b1e9c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
+	DA3: "d4c3b2a1-0f9e-4d8c-b7a6-5e4d3c2b1a09",
+}
 
 
 def _user(email, roles):
@@ -61,6 +70,16 @@ def _as(user):
 		frappe.set_user("Administrator")
 
 
+@contextmanager
+def _no_registry_calls():
+	"""A request context in which any DA Registry call fails the test."""
+	with (
+		patch("da_services.services.da_lookup.get_client", side_effect=AssertionError("network")),
+		patch.object(frappe.local, "request", object(), create=True),
+	):
+		yield
+
+
 QUESTIONS = [
 	{"prompt": "How useful was the advice?", "type": "rating", "options": "", "required": True},
 	{"prompt": "Did you apply it?", "type": "single", "options": ["Yes, fully", "Partly", "No"]},
@@ -72,7 +91,6 @@ ANSWERS = {"p1": "4", "p2": "Yes, fully", "p3": ["Teff", "Maize"]}
 class TestSurveys(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		MockDARegistryClient.reset()
 		ensure_doctype_schema("DA Survey Parameter")
 		create_administrative_areas()
 		self._clean()
@@ -88,14 +106,15 @@ class TestSurveys(IntegrationTestCase):
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(SUP_OTHER, C.ROLE_SUPERVISOR, region_scope="ET03", woreda_scope="ET03-W02")
 		_grant(EXEC, C.ROLE_EXECUTIVE, region_scope="ET04")
-		set_da_registry_id(DA1, "DA-000001")
-		set_da_registry_id(DA2, "DA-000002")
-		set_da_registry_id(DA3, "DA-000004")
+		# The User carries both identities: the readable DA-ID (username, as IAM sends it)
+		# and the registry record UUID (da_registry_id).
+		for user in (DA1, DA2, DA3):
+			set_username(user, COLLECTOR[user].lower())
+			set_da_registry_id(user, RECORD_IDS[user])
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		self._clean()
-		MockDARegistryClient.reset()
 
 	def _clean(self):
 		templates = frappe.get_all("DA Survey Template", filters={"owner": ("in", ALL_USERS)}, pluck="name")
@@ -188,7 +207,8 @@ class TestSurveys(IntegrationTestCase):
 			out = svc.get_template(survey_id)
 		self.assertEqual(out["assignmentMode"], "Selected")
 		self.assertEqual(out["assignedUsers"], [DA2])
-		self.assertEqual(out["assignedDaIds"], ["DA-000002"])
+		# The marker Task's da_id is fetched from User.da_registry_id (the record UUID).
+		self.assertEqual(out["assignedDaIds"], [RECORD_IDS[DA2]])
 
 	def _notified(self, survey_id) -> set[str]:
 		return set(
@@ -205,7 +225,8 @@ class TestSurveys(IntegrationTestCase):
 		self.assertTrue({DA1, DA2} <= notified, notified)
 		self.assertNotIn(DA3, notified)  # ET03-W02
 		row = frappe.get_last_doc("DA Notification", filters={"user": DA1, "reference_name": survey_id})
-		self.assertEqual((row.kind, row.href, row.da_id), ("Task", f"/surveys/{survey_id}", "DA-000001"))
+		# The notification's da_id is User.da_registry_id (the record UUID).
+		self.assertEqual((row.kind, row.href, row.da_id), ("Task", f"/surveys/{survey_id}", RECORD_IDS[DA1]))
 		self.assertIn("New survey", row.title)
 
 	def test_publish_to_selected_das_notifies_only_them(self):
@@ -306,52 +327,52 @@ class TestSurveys(IntegrationTestCase):
 
 	def test_uuid_collector_is_stored_listed_filtered_and_exported_as_readable_da_id(self):
 		survey_id = self._create()
-		set_da_registry_id(DA1, RECORD_ID)
-		records = copy.deepcopy(FIXTURE_DAS)
-		records["DA-000001"]["record_id"] = RECORD_ID
-		try:
-			with patch(
-				"da_services.services.da_lookup.get_client",
-				return_value=MockDARegistryClient(records),
-			):
-				explicit = self._respond(survey_id, user=DA1, farmer_id="FR-000101", da_id=RECORD_ID)
-				fallback = self._respond(survey_id, user=DA1, farmer_id="FR-000102", da_id=None)
-				self.assertEqual((explicit.da_id, fallback.da_id), ("DA-000001", "DA-000001"))
+		explicit = self._respond(survey_id, user=DA1, farmer_id="FR-000101", da_id=RECORD_IDS[DA1])
+		fallback = self._respond(survey_id, user=DA1, farmer_id="FR-000102", da_id=None)
+		self.assertEqual((explicit.da_id, fallback.da_id), ("DA-000001", "DA-000001"))
 
-				with _as(DA1):
-					rows, total = svc.list_responses(survey_id)
-					self.assertEqual(({r["collector_da_id"] for r in rows}, total), ({"DA-000001"}, 2))
-					for filter_value in (RECORD_ID, "DA-000001"):
-						rows, total = svc.list_responses(survey_id, da_id=filter_value)
-						self.assertEqual(
-							({r["collector_da_id"] for r in rows}, total),
-							({"DA-000001"}, 2),
-							filter_value,
-						)
+		with _no_registry_calls(), _as(DA1):
+			rows, total = svc.list_responses(survey_id)
+			self.assertEqual(({r["collector_da_id"] for r in rows}, total), ({"DA-000001"}, 2))
+			for filter_value in (RECORD_IDS[DA1], "DA-000001"):
+				rows, total = svc.list_responses(survey_id, da_id=filter_value)
+				self.assertEqual(
+					({r["collector_da_id"] for r in rows}, total),
+					({"DA-000001"}, 2),
+					filter_value,
+				)
 
-				with _as(SUP):
-					_filename, content = svc.export_responses(survey_id)
-			workbook = load_workbook(io.BytesIO(content))
-			sheet = workbook[svc.EXPORT_SHEET]
-			header = [cell.value for cell in sheet[1]]
-			column = header.index("Collector DA ID") + 1
-			self.assertEqual({sheet.cell(row=row, column=column).value for row in (2, 3)}, {"DA-000001"})
-			answers = workbook[svc.EXPORT_ANSWERS_SHEET]
-			self.assertEqual(
-				{answers.cell(row=row, column=3).value for row in range(2, answers.max_row + 1)},
-				{"DA-000001"},
-			)
-		finally:
-			set_da_registry_id(DA1, "DA-000001")
+		with _as(SUP):
+			_filename, content = svc.export_responses(survey_id)
+		workbook = load_workbook(io.BytesIO(content))
+		sheet = workbook[svc.EXPORT_SHEET]
+		header = [cell.value for cell in sheet[1]]
+		column = header.index("Collector DA ID") + 1
+		self.assertEqual({sheet.cell(row=row, column=column).value for row in (2, 3)}, {"DA-000001"})
+		answers = workbook[svc.EXPORT_ANSWERS_SHEET]
+		self.assertEqual(
+			{answers.cell(row=row, column=3).value for row in range(2, answers.max_row + 1)},
+			{"DA-000001"},
+		)
 
 	def test_unresolvable_uuid_collector_is_rejected_without_storing(self):
 		survey_id = self._create()
 		unknown = "00000000-0000-0000-0000-000000000000"
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaisesRegex(frappe.ValidationError, "Could not resolve the collector DA-ID"):
 			self._respond(survey_id, user=DA1, da_id=unknown)
-		with _as(DA1):
+		with _no_registry_calls(), _as(DA1):
 			rows, total = svc.list_responses(survey_id, da_id=unknown)
 			self.assertEqual((rows, total), ([], 0))
+
+	def test_patch_converts_uuid_collector_rows_with_the_local_lookup(self):
+		survey_id = self._create()
+		row = self._respond(survey_id)
+		frappe.db.set_value("DA Survey Response", row.name, "da_id", RECORD_IDS[DA1], update_modified=False)
+		# The patch must resolve from the local User only: any registry call fails the test.
+		with _no_registry_calls():
+			patch_svc.execute([row.name])
+			patch_svc.execute([row.name])  # idempotent: the row is already readable
+		self.assertEqual(frappe.db.get_value("DA Survey Response", row.name, "da_id"), "DA-000001")
 
 	def test_da_not_selected_cannot_open_or_answer_the_survey(self):
 		for_da2 = self._create(name="Only DA2", assignmentMode="Selected", assignedUsers=[DA2])

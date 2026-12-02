@@ -7,17 +7,23 @@ from da_services.services.da_lookup import DA_RECORD_ID_PATTERN, normalize_da_id
 BATCH_SIZE = 500
 
 
-def execute():
-	"""Convert only UUID-shaped collector values; skip and log unresolved records."""
+def execute(names: list[str] | None = None):
+	"""Convert only UUID-shaped collector values from the local User; skip and log the rest.
+
+	``names`` limits the run to those responses (tests); ``None`` means every response.
+	"""
 	failures: list[str] = []
 	resolved: dict[str, str | None] = {}
 	failed: dict[str, str] = {}
+	filters: dict = {"da_id": ("is", "set")}
+	if names:
+		filters["name"] = ("in", list(names))
 	start = 0
 
 	while True:
 		rows = frappe.get_all(
 			"DA Survey Response",
-			filters={"da_id": ("is", "set")},
+			filters=filters,
 			fields=["name", "da_id"],
 			order_by="name asc",
 			limit_start=start,
@@ -36,7 +42,7 @@ def execute():
 				continue
 			if record_id not in resolved:
 				try:
-					resolved[record_id] = normalize_da_id(record_id)
+					resolved[record_id] = normalize_da_id(record_id, allow_registry=False)
 				except frappe.ValidationError as exc:
 					failed[record_id] = str(exc)
 					failures.append(f"{row.name}: {record_id}: {exc}")
