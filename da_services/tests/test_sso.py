@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from da_services.integrations.sso import SSOLoginError, sso_login
+from da_services.integrations.sso import SSOLoginError, check_password, sso_login
 
 _HTML = '<form id="kc-form-login" action="https://kc.example/login?a=1&amp;b=2"></form>'
 
@@ -69,3 +69,29 @@ class TestSSOLogin(unittest.TestCase):
 		with self.assertRaises(SSOLoginError) as ctx:
 			_login(MagicMock(), start_error=SSOLoginError("x", kind="invalid_key"))
 		self.assertEqual(ctx.exception.kind, "invalid_key")
+
+
+class TestCheckPassword(unittest.TestCase):
+	def _check(self, signin):
+		s = MagicMock()
+		s.request.side_effect = [_resp(text=_HTML, url="https://kc.example/auth"), signin]
+		with (
+			patch("da_services.integrations.sso.client.requests.Session", return_value=s),
+			patch(
+				"da_services.integrations.sso.client.auth_service.start_login",
+				return_value=("https://kc.example/auth", ""),
+			),
+		):
+			result = check_password(username="u", password="p", key="agent", return_url="http://app.test")
+		return result, s
+
+	def test_stops_before_the_iam_callback_and_returns_the_keycloak_session(self):
+		cb = "http://iam.test/cb?state=s&session_state=kc-sess-1&code=c"
+		result, s = self._check(_resp(302, headers={"Location": cb}))
+		self.assertEqual(result, "kc-sess-1")
+		self.assertEqual(s.request.call_count, 2)  # no IAM callback: no portal session or token
+
+	def test_wrong_password(self):
+		with self.assertRaises(SSOLoginError) as ctx:
+			self._check(_resp(200))
+		self.assertEqual(ctx.exception.kind, "invalid_credentials")

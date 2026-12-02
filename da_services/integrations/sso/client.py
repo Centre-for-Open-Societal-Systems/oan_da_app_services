@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 
@@ -89,17 +89,12 @@ def _request(session, method: str, url: str, what: str, **kwargs):
 		raise SSOLoginError(f"{what} is unreachable: {exc!r}", kind="unavailable") from exc
 
 
-def sso_login(
-	*,
-	username: str,
-	password: str,
-	key: str,
-	return_url: str,
-	timeout: int = 20,
-	revocation_check=None,
-) -> SSOLoginResult:
-	session = requests.Session()
+def _sign_in(session, *, username: str, password: str, key: str, return_url: str, timeout: int):
+	"""Steps 1-3: start the login and post the credentials to Keycloak.
 
+	Returns (IAM callback URL, cookie prefix). Raises SSOLoginError ``invalid_credentials``
+	when Keycloak refuses the username or password.
+	"""
 	# 1. Start the login transaction.
 	redirect_url, prefix = auth_service.start_login(key, return_url)
 
@@ -127,6 +122,43 @@ def sso_login(
 	callback = signed_in.headers.get("Location") or ""
 	if not callback:
 		raise SSOLoginError("Keycloak sign-in returned no callback location")
+	return callback, prefix
+
+
+def check_password(
+	*, username: str, password: str, key: str, return_url: str, timeout: int = 20
+) -> str | None:
+	"""Check a password with Keycloak without signing the user in to the portal.
+
+	Runs steps 1-3 only: the IAM callback is never called, so no IAM session, access token or
+	refresh token is created. Keycloak still opens its own SSO session for the login; its id
+	(``session_state`` of the callback URL, None when Keycloak leaves it out) is returned so the
+	caller can end it. Raises SSOLoginError (``invalid_credentials`` for a wrong password).
+	"""
+	callback, _prefix = _sign_in(
+		requests.Session(),
+		username=username,
+		password=password,
+		key=key,
+		return_url=return_url,
+		timeout=timeout,
+	)
+	return (parse_qs(urlparse(callback).query).get("session_state") or [None])[0]
+
+
+def sso_login(
+	*,
+	username: str,
+	password: str,
+	key: str,
+	return_url: str,
+	timeout: int = 20,
+	revocation_check=None,
+) -> SSOLoginResult:
+	session = requests.Session()
+	callback, prefix = _sign_in(
+		session, username=username, password=password, key=key, return_url=return_url, timeout=timeout
+	)
 
 	# 4. Complete the IAM callback and read the cookies it sets.
 	exchanged = _request(session, "GET", callback, "IAM callback", timeout=timeout, allow_redirects=False)

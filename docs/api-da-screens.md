@@ -60,7 +60,17 @@ The prototype matches `DEMO_ACCOUNTS` in the browser. Real flow:
 `POST /api/v1/da-services/sso/login` with `username`, `password`, `key` (IAM login key) →
 `access_token` (+ `csrf_token` for staff/registry routes) →
 `GET /api/v1/da-services/me` (or auth whoami with `profiles.da_services`).
-Logout clears drafts client-side. Password reset and Fayda sign-in are not in the prototype.
+Logout clears drafts client-side. Fayda sign-in is not in the prototype.
+
+Password reset ([password-reset-integration.md](password-reset-integration.md)). Each flow sends an OTP to
+the user's mobile, and the new password is set in Keycloak:
+
+| Screen | Call | Body |
+|--------|------|------|
+| Login → Forgot password | `POST /api/v1/da-services/password/forgot` | `username` |
+| | `POST /api/v1/da-services/password/verify` | `username`, `otp`, `new_password` |
+| Profile menu → Change password (Bearer) | `POST /api/v1/da-services/password/change` | `old_password`, `new_password` |
+| | `POST /api/v1/da-services/password/change/verify` | `otp` |
 
 ### 1.3 Lists, filters, search, export
 
