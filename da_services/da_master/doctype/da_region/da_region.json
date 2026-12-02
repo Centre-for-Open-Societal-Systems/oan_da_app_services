@@ -1,14 +1,14 @@
 {
  "actions": [],
- "autoname": "field:woreda_code",
+ "autoname": "field:region_code",
  "creation": "2026-11-13 12:00:00",
- "description": "Woreda from Master Data (geo level woreda). Kept in step by da_services.services.geo_master_sync; a row Master Data no longer lists is made inactive, never deleted.",
+ "description": "Region from Master Data (geo level region). Kept in step by da_services.services.geo_master_sync; a row Master Data no longer lists is made inactive, never deleted.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "woreda_code",
-  "woreda_name",
-  "zone",
+  "region_code",
+  "region_name",
+  "country",
   "col_break_1",
   "is_active",
   "sec_sync",
@@ -18,29 +18,29 @@
  ],
  "fields": [
   {
-   "description": "Master Data level_value_id, e.g. ET010101",
-   "fieldname": "woreda_code",
+   "description": "Master Data level_value_id, e.g. ET01",
+   "fieldname": "region_code",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Woreda Code",
+   "label": "Region Code",
    "reqd": 1,
    "unique": 1
   },
   {
-   "fieldname": "woreda_name",
+   "fieldname": "region_name",
    "fieldtype": "Data",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Woreda Name",
+   "label": "Region Name",
    "reqd": 1
   },
   {
-   "fieldname": "zone",
+   "fieldname": "country",
    "fieldtype": "Link",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Zone",
-   "options": "DA Zone",
+   "label": "Country",
+   "options": "DA Country",
    "reqd": 1
   },
   {
@@ -81,14 +81,14 @@
  "links": [
   {
    "group": "Masters",
-   "link_doctype": "DA Kebele",
-   "link_fieldname": "woreda"
+   "link_doctype": "DA Zone",
+   "link_fieldname": "region"
   }
  ],
- "modified": "2026-11-13 15:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
- "module": "DA Services",
- "name": "DA Woreda",
+ "module": "DA Master",
+ "name": "DA Region",
  "naming_rule": "By fieldname",
  "owner": "Administrator",
  "permissions": [
@@ -134,11 +134,11 @@
   }
  ],
  "row_format": "Dynamic",
- "search_fields": "woreda_name,zone",
+ "search_fields": "region_name,country",
  "show_title_field_in_link": 1,
- "sort_field": "woreda_code",
+ "sort_field": "region_code",
  "sort_order": "ASC",
  "states": [],
- "title_field": "woreda_name",
+ "title_field": "region_name",
  "track_changes": 1
 }
