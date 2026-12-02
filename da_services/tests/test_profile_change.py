@@ -21,7 +21,13 @@ from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
 from da_services.services import profile as svc
 from da_services.services import profile_fields
-from da_services.tests.fixtures import as_user, ensure_doctype_schema, ensure_geo_masters, set_da_registry_id
+from da_services.tests.fixtures import (
+	as_user,
+	ensure_doctype_schema,
+	ensure_geo_masters,
+	set_da_registry_id,
+	set_username,
+)
 from da_services.workflows import profile_change as workflow
 
 
@@ -207,6 +213,9 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		ensure_geo_masters()
 		set_da_registry_id(DA1, "DA-000001")
 		set_da_registry_id(DA3, "DA-000004")
+		# One's own record is found by User.username, which IAM fills with the DA-ID in lower case.
+		set_username(DA1, "da-000001")
+		set_username(DA3, "da-000004")
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
 		self.sup_other_grant = _grant(
 			SUP_OTHER, C.ROLE_SUPERVISOR, region_scope="ET03", woreda_scope="ET03-W02"
@@ -238,6 +247,8 @@ class TestProfileChangeRequest(IntegrationTestCase):
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
+		for user in (DA1, DA3):
+			set_username(user, None)
 		_clean()
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		MockDARegistryClient.reset()
@@ -916,7 +927,8 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		self.assertEqual(self.writers, [])
 
 	def test_ones_own_request_is_about_the_signed_in_user(self):
-		# The id IAM filled holds a stray space: the record is still found, and so is the User.
+		# The registry id on the User differs from the record's by a stray space: the request is
+		# still about the person who sent it, not about whoever a lookup by that id finds.
 		frappe.db.set_value("User", DA1, "da_registry_id", "DA-000001 ")
 		name = self._own_request()
 		self.assertEqual(frappe.db.get_value(PCR, name, "user"), DA1)
