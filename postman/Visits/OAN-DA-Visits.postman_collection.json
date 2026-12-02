@@ -61,6 +61,10 @@
       "value": ""
     },
     {
+      "key": "attachment_id",
+      "value": ""
+    },
+    {
       "key": "client_op_id",
       "value": ""
     },
@@ -121,19 +125,19 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"SSO Login returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const data = (pm.response.json() || {}).data || {};",
+                  "var respData = (pm.response.json() || {}).data || {};",
                   "pm.test(\"SSO Login returns access_token\", function () {",
-                  "    pm.expect(data.access_token, \"data.access_token\").to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(respData.access_token, \"respData.access_token\").to.be.a(\"string\").and.not.empty;",
                   "});",
                   "function save(key, value) {",
                   "    if (!value) return;",
                   "    pm.collectionVariables.set(key, value);",
                   "    if (pm.environment.name) pm.environment.set(key, value);",
                   "}",
-                  "save(\"access_token\", data.access_token);",
-                  "save(\"csrf_token\", data.csrf_token);",
+                  "save(\"access_token\", respData.access_token);",
+                  "save(\"csrf_token\", respData.csrf_token);",
                   "// Plan bodies need the Frappe User Link from whoami (often *@iam.internal), not the Keycloak username.",
-                  "const who = data.user || {};",
+                  "const who = respData.user || {};",
                   "const frappeUser = who.user || who.email || who.name;",
                   "if (frappeUser) {",
                   "  save(\"user\", frappeUser);",
@@ -404,15 +408,15 @@
                   "pm.test(\"Plan returns 201 or 200\", function () {",
                   "  pm.expect([200, 201]).to.include(pm.response.code);",
                   "});",
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "const visitId = data.name || data.id;",
+                  "var respData = (pm.response.json() || {}).data || {};",
+                  "const visitId = respData.name || respData.id;",
                   "if (visitId) {",
                   "  pm.collectionVariables.set(\"visit_id\", visitId);",
                   "  if (pm.environment.name) pm.environment.set(\"visit_id\", visitId);",
                   "}",
-                  "if (data.da_id) {",
-                  "  pm.collectionVariables.set(\"da_id\", data.da_id);",
-                  "  if (pm.environment.name) pm.environment.set(\"da_id\", data.da_id);",
+                  "if (respData.da_id) {",
+                  "  pm.collectionVariables.set(\"da_id\", respData.da_id);",
+                  "  if (pm.environment.name) pm.environment.set(\"da_id\", respData.da_id);",
                   "}"
                 ]
               }
@@ -566,8 +570,8 @@
                 "exec": [
                   "pm.test(\"Batch plan creates at least one visit\", function () {",
                   "  pm.expect([200, 201]).to.include(pm.response.code);",
-                  "  const data = (pm.response.json() || {}).data || {};",
-                  "  pm.expect(data.created || []).to.be.an(\"array\").that.is.not.empty;",
+                  "  var respData = (pm.response.json() || {}).data || {};",
+                  "  pm.expect(respData.created || []).to.be.an(\"array\").that.is.not.empty;",
                   "});"
                 ]
               }
@@ -849,8 +853,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "const visitId = data.name || data.id;",
+                  "var respData = (pm.response.json() || {}).data || {};",
+                  "const visitId = respData.name || respData.id;",
                   "if (visitId) {",
                   "  pm.collectionVariables.set(\"visit_id\", visitId);",
                   "  if (pm.environment.name) pm.environment.set(\"visit_id\", visitId);",
@@ -973,6 +977,66 @@
           "response": []
         },
         {
+          "name": "List farmer attachments (all visits)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List farmer attachments returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var farmerRows = (pm.response.json() || {}).data || [];",
+                  "if (farmerRows[0] && farmerRows[0].id) {",
+                  "  pm.collectionVariables.set(\"attachment_id\", farmerRows[0].id);",
+                  "  if (pm.environment.name) pm.environment.set(\"attachment_id\", farmerRows[0].id);",
+                  "}",
+                  "if (farmerRows[0] && farmerRows[0].visit_id) {",
+                  "  pm.collectionVariables.set(\"visit_id\", farmerRows[0].visit_id);",
+                  "  if (pm.environment.name) pm.environment.set(\"visit_id\", farmerRows[0].visit_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/attachments",
+            "description": "All visit documents of this farmer across every visit, regardless of who planned the visit or caller's scope. Rows carry `id`, `name`, `visit_id`. Dependency: `farmer_id` from Plan."
+          },
+          "response": []
+        },
+        {
+          "name": "View farmer attachment (all visits)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"View farmer attachment returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/attachments/{{attachment_id}}/view",
+            "description": "Returns the file itself for in-app viewing (`Content-Disposition: inline`). No download query. Id must belong to a visit of this farmer. Dependency: `attachment_id` from Upload / List / List farmer attachments."
+          },
+          "response": []
+        },
+        {
           "name": "Submit visit outcome",
           "event": [
             {
@@ -1049,8 +1113,8 @@
                   "  body: { mode: \"raw\", raw: JSON.stringify(body) }",
                   "}, function (err, res) {",
                   "  if (err) { throw err; }",
-                  "  const data = (res.json() || {}).data || {};",
-                  "  const id = data.name || data.id;",
+                  "  var respData = (res.json() || {}).data || {};",
+                  "  const id = respData.name || respData.id;",
                   "  if (!id) { throw new Error(\"Cancel prerequest could not plan a disposable visit\"); }",
                   "  pm.collectionVariables.set(\"cancel_visit_id\", id);",
                   "  if (pm.environment.name) pm.environment.set(\"cancel_visit_id\", id);",

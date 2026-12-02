@@ -6,6 +6,8 @@ GET /api/v1/da-services/farmers/{internal_id}/land_details   (Farmer Registry ge
 GET /api/v1/da-services/farmers/{id}/profile
 GET /api/v1/da-services/farmers/{id}/visits
 GET /api/v1/da-services/farmers/{id}/advisory       (questions and answers of Advisory visits)
+GET /api/v1/da-services/farmers/{id}/attachments    (all visit documents of the farmer, any scope)
+GET /api/v1/da-services/farmers/{id}/attachments/{attachment_id}/view  (open one inline)
 GET /api/v1/da-services/farmers/{id}/permissions
 GET /api/v1/da-services/farmers/{id}/plots
 GET /api/v1/da-services/farmers/{id}/photo          (signed link, read fresh)
@@ -32,6 +34,7 @@ from frappe import _
 from frappe.utils import cint
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 from pydantic import ValidationError as PydanticValidationError
+from werkzeug.wrappers import Response
 
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields
@@ -374,6 +377,50 @@ def get_farmer_advisory(farmer_id: str, limit=None, start=None):
 	start = cint(start or 0)
 	rows = visit_svc.list_farmer_advisory(farmer_id, limit=limit, start=start)
 	return success_response(data=rows, meta={"total": len(rows), "limit": limit, "start": start})
+
+
+@route(
+	"/farmers/<farmer_id>/attachments",
+	methods=("GET",),
+	summary="List all visit documents of a farmer (any scope)",
+)
+@frappe.whitelist()
+@handle_api_errors
+def get_farmer_attachments(farmer_id: str, limit=None, start=None):
+	"""All visit documents of a farmer, newest first (farmer profile).
+
+	Every document on any of the farmer's visits is returned, whoever planned the
+	visit and whatever the caller's kebele or role: no visit permission or scope
+	filter (same contract as Advisory). Each row has ``id``, ``name``, ``visit_id``.
+	"""
+	farmer_id = (farmer_id or "").strip()
+	if not farmer_id:
+		frappe.throw(_("farmer_id is required."), frappe.ValidationError)
+	limit = cint(limit or 50)
+	start = cint(start or 0)
+	rows = visit_svc.list_farmer_attachments(farmer_id, limit=limit, start=start)
+	return success_response(data=rows, meta={"total": len(rows), "limit": limit, "start": start})
+
+
+@route(
+	"/farmers/<farmer_id>/attachments/<attachment_id>/view",
+	methods=("GET",),
+	summary="Open one farmer visit document inline (any scope)",
+)
+@frappe.whitelist()
+@handle_api_errors
+def view_farmer_attachment(farmer_id: str, attachment_id: str):
+	"""The file itself, not JSON. Always inline for in-app viewing (no download query)."""
+	farmer_id = (farmer_id or "").strip()
+	if not farmer_id:
+		frappe.throw(_("farmer_id is required."), frappe.ValidationError)
+	row, content, mime_type = visit_svc.read_farmer_attachment(farmer_id, attachment_id)
+	response = Response(content, mimetype=mime_type)
+	response.headers.add("Content-Disposition", "inline", filename=row["name"])
+	response.headers["Cache-Control"] = "private, no-store"
+	response.headers["X-Content-Type-Options"] = "nosniff"
+	frappe.response["type"] = "download"
+	return response
 
 
 @route("/farmers/<farmer_id>/permissions", methods=("GET",), summary="Check farmer edit permissions")
