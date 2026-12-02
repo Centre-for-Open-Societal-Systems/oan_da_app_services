@@ -1,13 +1,14 @@
 {
  "actions": [],
- "autoname": "field:country_code",
+ "autoname": "field:woreda_code",
  "creation": "2026-11-13 12:00:00",
- "description": "Country from Master Data (geo level country). Kept in step by da_services.services.geo_master_sync; a row Master Data no longer lists is made inactive, never deleted.",
+ "description": "Woreda from Master Data (geo level woreda). Kept in step by da_services.services.geo_master_sync; a row Master Data no longer lists is made inactive, never deleted.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "country_code",
-  "country_name",
+  "woreda_code",
+  "woreda_name",
+  "zone",
   "col_break_1",
   "is_active",
   "sec_sync",
@@ -17,20 +18,29 @@
  ],
  "fields": [
   {
-   "description": "Master Data level_value_id, e.g. ET",
-   "fieldname": "country_code",
+   "description": "Master Data level_value_id, e.g. ET010101",
+   "fieldname": "woreda_code",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Country Code",
+   "label": "Woreda Code",
    "reqd": 1,
    "unique": 1
   },
   {
-   "fieldname": "country_name",
+   "fieldname": "woreda_name",
    "fieldtype": "Data",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Country Name",
+   "label": "Woreda Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "zone",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Zone",
+   "options": "DA Zone",
    "reqd": 1
   },
   {
@@ -71,14 +81,14 @@
  "links": [
   {
    "group": "Masters",
-   "link_doctype": "DA Region",
-   "link_fieldname": "country"
+   "link_doctype": "DA Kebele",
+   "link_fieldname": "woreda"
   }
  ],
- "modified": "2026-11-13 15:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
- "module": "DA Services",
- "name": "DA Country",
+ "module": "DA Master",
+ "name": "DA Woreda",
  "naming_rule": "By fieldname",
  "owner": "Administrator",
  "permissions": [
@@ -124,11 +134,11 @@
   }
  ],
  "row_format": "Dynamic",
- "search_fields": "country_name",
+ "search_fields": "woreda_name,zone",
  "show_title_field_in_link": 1,
- "sort_field": "country_code",
+ "sort_field": "woreda_code",
  "sort_order": "ASC",
  "states": [],
- "title_field": "country_name",
+ "title_field": "woreda_name",
  "track_changes": 1
 }
