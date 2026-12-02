@@ -16,6 +16,7 @@ from frappe.utils import today
 
 from da_services.api.v1 import profile_self as api
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
+from da_services.integrations.da_registry.client import DARegistryUnavailable
 from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
 from da_services.services import profile as svc
@@ -771,6 +772,41 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			self.assertEqual(self._decide(ADMIN1, name)["data"]["status"], "Applied")
 		self.assertEqual([content for _filename, content in uploaded], [PDF])  # and what is sent
 
+	def test_a_finished_request_drops_its_file(self):
+		def files(name):
+			return frappe.get_all("File", filters={"attached_to_doctype": PCR, "attached_to_name": name})
+
+		def certificate(title):
+			with as_user(DA1):
+				return svc.submit_certificate(
+					record_id="qual-000001-1", filename=f"{title}.pdf", content=PDF, title=title
+				)["name"]
+
+		# kept while the request is open: the approvers look at it, a failed push is sent again
+		applied = certificate("A")
+		self.assertEqual(len(files(applied)), 1)
+		self._decide(SUP, applied)
+		self.assertEqual(len(files(applied)), 1)
+		with patch.object(MockDARegistryClient, "upload_document", side_effect=DARegistryUnavailable("down")):
+			self.assertEqual(self._decide(ADMIN1, applied)["data"]["status"], "Registry failed")
+		self.assertEqual(len(files(applied)), 1)
+		with as_user(ADMIN2):
+			self.assertEqual(svc.request_file(applied)[1], PDF)
+		# applied: the DA Registry holds it now
+		self.assertEqual(self._act(ADMIN2, applied, workflow.RETRY)["data"]["status"], "Applied")
+		self.assertEqual(files(applied), [])
+		with as_user(ADMIN2), self.assertRaises(frappe.DoesNotExistError):
+			svc.request_file(applied)
+		self.assertEqual(frappe.db.count("DA Certificate", {"change_request": applied}), 1)  # details stay
+
+		# rejected and cancelled: never sent, nothing left to keep
+		rejected = certificate("B")
+		self._decide(SUP, rejected, workflow.REJECT, "Not readable")
+		self.assertEqual(files(rejected), [])
+		cancelled = certificate("C")
+		self._act(DA1, cancelled, workflow.CANCEL)
+		self.assertEqual(files(cancelled), [])
+
 	def test_a_file_frappe_rewrites_when_it_stores_it_is_still_shown_and_sent(self):
 		jpeg, uploaded = _jpeg_with_exif(), []
 		original = MockDARegistryClient.upload_document
@@ -868,6 +904,30 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			self.assertEqual(
 				svc.get_change_request(died)["allowed_actions"], [workflow.RETRY, workflow.CLOSE]
 			)
+
+	def test_a_request_with_a_field_no_longer_offered_is_refused_not_reported_as_an_outage(self):
+		name = self._an_older_request(status="Pending Administrator", l1_by=SUP)
+		frappe.db.set_value(
+			PCR, name, "changes", frappe.as_json({"fayda_id": {"from": None, "to": "1234567890123456"}})
+		)
+		d = self._decide(ADMIN1, name)["data"]
+		self.assertEqual((d["status"], d["registry_sync_state"]), ("Registry failed", "Refused"))
+		self.assertIn("fayda_id can no longer be changed", d["registry_error"])
+		self.assertEqual(self.writers, [])
+
+	def test_ones_own_request_is_about_the_signed_in_user(self):
+		# The id IAM filled holds a stray space: the record is still found, and so is the User.
+		frappe.db.set_value("User", DA1, "da_registry_id", "DA-000001 ")
+		name = self._own_request()
+		self.assertEqual(frappe.db.get_value(PCR, name, "user"), DA1)
+		self.assertEqual(self._decide(SUP, name)["data"]["status"], "Pending Administrator")
+
+	def test_the_no_supervisor_list_holds_only_requests_still_at_the_first_level(self):
+		waiting = self._an_older_request(status="Pending Supervisor", no_supervisor_found=1)
+		self._an_older_request(status="Pending Administrator", l1_by=SUP, no_supervisor_found=1)
+		with as_user(ADMIN1):
+			rows, total = svc.list_change_requests(no_supervisor_found=True)
+		self.assertEqual(([r["name"] for r in rows], total), ([waiting], 1))
 
 	def test_a_supervisor_cannot_request_outside_their_team(self):
 		frappe.set_user(SUP)

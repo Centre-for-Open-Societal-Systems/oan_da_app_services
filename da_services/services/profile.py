@@ -956,7 +956,8 @@ def _create_request(
 				).format(ref.da_id, ", ".join(taken), row.name, _label(row.status))
 			)
 
-	da_user = _user_of(ref)
+	# One's own request is about the signed-in user; a Supervisor's is about the DA's User.
+	da_user = _user_of(ref) if as_supervisor else frappe.session.user
 	doc = frappe.get_doc(
 		{
 			"doctype": DOCTYPE,
@@ -1119,7 +1120,7 @@ def list_change_requests(
 		filters["no_supervisor_found"] = 1
 		if not statuses:
 			# Once a Supervisor has decided, the flag is history.
-			filters["status"] = ("in", workflow.waiting_states())
+			filters["status"] = workflow.first_state()
 	limit = max(1, min(int(limit), 500))
 	start = max(0, int(start))
 	rows = frappe.get_list(

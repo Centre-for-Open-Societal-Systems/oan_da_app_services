@@ -94,5 +94,24 @@ class DAProfileChangeRequest(Document):
 			).format(self.name, labels)
 		)
 
+	def on_change(self):
+		"""A finished request drops the file it was sent with (a certificate, a photo).
+
+		The file waits in DA Services so the approvers can look at it and so a failed push
+		can be sent again. Once the request is applied the DA Registry holds it, and a
+		rejected, cancelled or closed request has no use for it. Runs on a save and on a
+		direct write (the registry's answer), and finds nothing to do the second time.
+		"""
+		from da_services.workflows import profile_change as workflow  # it imports this module
+
+		if self.status in workflow.open_states():
+			return
+		for name in frappe.get_all(
+			"File",
+			filters={"attached_to_doctype": self.doctype, "attached_to_name": self.name},
+			pluck="name",
+		):
+			frappe.delete_doc("File", name, ignore_permissions=True, delete_permanently=True)
+
 	def on_trash(self):
 		frappe.throw(_("Change requests are history; cancel or reject them instead of deleting."))

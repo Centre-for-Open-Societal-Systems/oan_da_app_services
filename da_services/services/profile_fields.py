@@ -553,4 +553,8 @@ def registry_changes(section: str, diff: dict, client: DARegistryClient) -> dict
 	if section == "Location":
 		codes = {level: diff[level]["to"] for level in GEO_LEVELS}
 		return {"kebele": codes["kebele"], "geo_code_hierarchy_json": build_geo_chain(client, codes)}
+	gone = sorted(field for field in diff if field not in FIELDS)
+	if gone:
+		# A request from before the field was withdrawn (the Fayda ID): refused, to be closed.
+		_fail(_("{0} can no longer be changed through a change request.").format(", ".join(gone)), gone[0])
 	return {FIELDS[field].key: entry["to"] for field, entry in diff.items()}
