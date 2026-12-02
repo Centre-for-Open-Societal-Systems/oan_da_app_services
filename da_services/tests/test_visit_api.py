@@ -116,6 +116,9 @@ class TestVisitAPI(IntegrationTestCase):
 		ensure_kebele_assignment("DA-000001", self.geo["kebele"])
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		frappe.local.request = None  # API helpers then read kwargs, as the form would send them
+		# View endpoints set response type "download"; reset it so the flag cannot
+		# leak into later tests and bypass the success envelope (status key).
+		frappe.local.response = frappe._dict({})
 
 	def _stamp(self, name: str, *, foreign: bool = False) -> None:
 		if foreign:
