@@ -4,6 +4,7 @@
 import frappe
 from frappe.model.document import Document
 from frappe.utils import add_to_date, now_datetime
+from frappe.utils.password import delete_all_passwords_for
 
 DOCTYPE = "DA Password Reset OTP"
 KEEP_HOURS = 24
@@ -16,10 +17,10 @@ class DAPasswordResetOTP(Document):
 
 def drop_new_passwords(names: list) -> None:
 	"""Remove the encrypted pending passwords of these rows (kept only while an OTP is Pending)."""
-	if names:
-		# __Auth.name is varchar, but this doctype's names are integers (autoincrement).
-		# Postgres has no varchar = integer operator, so compare as text.
-		frappe.db.delete("__Auth", {"doctype": DOCTYPE, "name": ("in", [str(n) for n in names])})
+	# __Auth.name is varchar, but this doctype's names are integers (autoincrement).
+	# Postgres has no varchar = integer operator, so pass them as text.
+	for name in names:
+		delete_all_passwords_for(DOCTYPE, str(name))
 
 
 def cleanup_expired():

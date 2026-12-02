@@ -41,6 +41,7 @@ The Keycloak realm is set only in DA Services Settings. The request carries no l
 | 400 | `SAME_PASSWORD` | change: the new password equals the old one |
 | 401 | | change: not signed in |
 | 403 | `NOT_ALLOWED` | change: the caller is a local account (for example Administrator), not a Keycloak user |
+| 429 | `TOO_MANY_OTPS` | forgot / change: the user was already sent **OTP Max Per Hour** OTPs in the last hour |
 | 429 | | rate limit (per user or IP, per hour): forgot 20, change 10, each verify 30 |
 | 503 | `SERVICE_UNAVAILABLE` | no OTP can be sent (SMS not integrated and Use Fixed OTP off), or the Keycloak admin client is missing, misconfigured or down. Configuration and outage details go to the Error Log, not the response. |
 
@@ -51,7 +52,9 @@ All of these are set in DA Services Settings > Password Reset.
 - **Validity:** an OTP is valid for **OTP Valid Minutes** (default 5).
 - **Wrong tries:** it allows **OTP Max Attempts** wrong tries (default 5), then it is blocked.
 - **Resend:** a new OTP cannot be sent within **OTP Resend Seconds** (default 60); a request inside the window keeps the open OTP.
+- **Per user:** a user is sent at most **OTP Max Per Hour** OTPs (default 5, both flows together); further requests get `429 TOO_MANY_OTPS` and the open OTP keeps working. The request rate limits count per IP, so this is what stops guessing with new OTPs from many IPs.
 - **New OTP:** issuing one expires every open OTP of the user.
+- **Username:** matched ignoring case (Keycloak stores usernames in lower case; users may type a DA-ID in upper case).
 - **Purposes:** a forgot OTP (purpose `Reset`) never works for change (purpose `Change`), and the other way round.
 - **Storage:** only an HMAC-SHA256 of the OTP is stored (`DA Password Reset OTP.otp_hash`), keyed with the site encryption key.
 - **Cleanup:** an hourly job expires lapsed OTPs, deletes rows older than a day, and drops kept passwords of rows that are no longer Pending.
@@ -62,12 +65,21 @@ SMS sending is not integrated yet (`TODO(sms)` in `services/password_reset.py`).
 
 - With **Use Fixed OTP** off (the default), every endpoint answers `503 SERVICE_UNAVAILABLE`.
 - With **Use Fixed OTP** on, every OTP is the **Fixed OTP** (default `000000`) and nothing is sent.
+- Turning **Use Fixed OTP** off also stops OTPs already issued with the fixed code: they are refused (`INVALID_OTP`) and expired.
 
 Use the fixed OTP for development only. **Never enable it on staging or production**: anyone who knows a
 username could reset that user's password.
 
 Once SMS is live, `/password/forgot` should answer unknown users and users without a mobile number the
 same way as a success, so it does not reveal which usernames exist.
+
+### Users who have never signed in
+
+The local `User` (`<hash>@iam.internal`, with `username` and `mobile_no`) is created by oan_auth_service
+at the user's **first** Keycloak sign-in. Until then `/password/forgot` answers `404 USER_NOT_FOUND`, so a
+DA who forgets their initial password before ever signing in cannot use forgot password: an administrator
+resets it in Keycloak instead. (Looking the user up in Keycloak by username when there is no local User
+is a possible later change; it would also need the mobile number from Keycloak.)
 
 ## What happens on success
 
@@ -102,6 +114,7 @@ oan_auth_service's `keycloak_roles` does, and none follows redirects.
    | OTP Valid Minutes | 5 | |
    | OTP Max Attempts | 5 | |
    | OTP Resend Seconds | 60 | |
+   | OTP Max Per Hour | 5 | OTPs one user can be sent per hour |
    | Keycloak Admin Timeout Seconds | 15 | |
    | SSO Return URL | this site's URL | IAM return URL of the old-password check |
    | SSO Timeout Seconds | 20 | |

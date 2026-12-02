@@ -3,7 +3,8 @@
 Forgot (guest):
 POST /password/forgot          {username}                              -> {destination}: OTP for the user's mobile
                                                                           (fixed 000000 until SMS is integrated);
-                                                                          404 USER_NOT_FOUND / 400 NO_MOBILE
+                                                                          404 USER_NOT_FOUND / 400 NO_MOBILE /
+                                                                          429 TOO_MANY_OTPS (per user per hour)
 POST /password/verify          {username, otp, new_password}           -> OTP checked, password set in Keycloak
 
 Change (signed in, Bearer):
@@ -38,6 +39,7 @@ _ERRORS = {
 	"wrong_password": (400, "WRONG_PASSWORD"),
 	"same_password": (400, "SAME_PASSWORD"),
 	"not_allowed": (403, "NOT_ALLOWED"),
+	"too_many": (429, "TOO_MANY_OTPS"),
 	"otp_unavailable": (503, "SERVICE_UNAVAILABLE"),
 	"config": (503, "SERVICE_UNAVAILABLE"),
 	"unavailable": (503, "SERVICE_UNAVAILABLE"),

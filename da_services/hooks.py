@@ -175,7 +175,7 @@ scheduler_events = {
 		],
 	},
 	"hourly": [
-		# Forgot-password OTPs: mark lapsed ones Expired, delete rows older than a day.
+		# Password OTPs (forgot and change): mark lapsed ones Expired, delete rows older than a day.
 		"da_services.da_services.doctype.da_password_reset_otp.da_password_reset_otp.cleanup_expired",
 	],
 	"daily": [

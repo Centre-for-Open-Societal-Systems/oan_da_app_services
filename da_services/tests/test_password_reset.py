@@ -28,6 +28,7 @@ SETTINGS = {
 	"otp_valid_minutes": 5,
 	"otp_max_attempts": 3,
 	"otp_resend_seconds": 60,
+	"otp_max_per_hour": 3,
 }
 
 
@@ -199,6 +200,38 @@ class TestPasswordReset(IntegrationTestCase):
 		frappe.db.set_value(DOCTYPE, first, "created_at", add_to_date(now_datetime(), seconds=-61))
 		self._forgot()
 		self.assertEqual([r.status for r in self._rows()], ["Expired", "Pending"])
+
+	def test_the_username_is_matched_ignoring_case(self):
+		# Keycloak usernames are lower case; a DA types their DA-ID as displayed, in upper case.
+		out, _status = self._call(api.forgot, username=self.user.username.upper())
+		self.assertEqual(out["status"], "success", out)
+		out, _status = self._call(api.verify, username=self.user.username.upper(), otp=OTP, new_password=NEW)
+		self.assertEqual(out["status"], "success", out)
+		self.set_password.assert_called_once_with(self.user.username, NEW)
+
+	def test_a_user_gets_at_most_otp_max_per_hour_codes(self):
+		for _ in range(3):
+			self._forgot()
+			# step past the resend window so the next request issues a new OTP
+			for row in self._rows():
+				frappe.db.set_value(DOCTYPE, row.name, "created_at", add_to_date(row.created_at, seconds=-61))
+		self.assertEqual(self._error(api.forgot, username=self.user.username), (429, "TOO_MANY_OTPS"))
+		self.assertEqual([r.status for r in self._rows()], ["Expired", "Expired", "Pending"])
+		# the open OTP still works
+		out, _status = self._call(api.verify, username=self.user.username, otp=OTP, new_password=NEW)
+		self.assertEqual(out["status"], "success", out)
+
+	def test_a_fixed_otp_stops_working_when_use_fixed_otp_is_turned_off(self):
+		self._forgot()
+		settings = frappe.get_single("DA Services Settings")
+		settings.use_fixed_otp = 0
+		settings.save()
+		self.assertEqual(
+			self._error(api.verify, username=self.user.username, otp=OTP, new_password=NEW),
+			(400, "INVALID_OTP"),
+		)
+		self.assertEqual(self._rows()[0].status, "Expired")
+		self.set_password.assert_not_called()
 
 	def test_keycloak_refusals_and_outages(self):
 		self._forgot()

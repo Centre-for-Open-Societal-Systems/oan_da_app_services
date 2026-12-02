@@ -21,8 +21,9 @@ Change (signed in, row purpose ``Change``); the new password is given once, in s
 2. ``verify_change_otp(user, otp)``: sets the password from step 1.
 
 The user is the local ``User`` that oan_auth_service created at their first Keycloak sign-in
-(``<hash>@iam.internal``). An OTP of one purpose never works for the other, and each OTP allows
-``otp_max_attempts`` wrong tries (then Blocked).
+(``<hash>@iam.internal``). An OTP of one purpose never works for the other, each OTP allows
+``otp_max_attempts`` wrong tries (then Blocked), and a user is sent at most ``otp_max_per_hour`` OTPs
+an hour.
 """
 
 from __future__ import annotations
@@ -70,6 +71,7 @@ class Config:
 	valid_minutes: int
 	max_attempts: int
 	resend_seconds: int
+	max_per_hour: int
 	sso_return_url: str
 	sso_timeout_seconds: int
 
@@ -83,6 +85,7 @@ def config() -> Config:
 		valid_minutes=cint(s.otp_valid_minutes) or 5,
 		max_attempts=cint(s.otp_max_attempts) or 5,
 		resend_seconds=cint(s.otp_resend_seconds) or 60,
+		max_per_hour=cint(s.otp_max_per_hour) or 5,
 		sso_return_url=(s.sso_return_url or "").strip() or get_url(),
 		sso_timeout_seconds=cint(s.sso_timeout_seconds) or 20,
 	)
@@ -119,7 +122,9 @@ def _find_user(username: str) -> frappe._dict | None:
 	if not username:
 		return None
 	base = {"name": ("like", f"%@{DELEGATED_DOMAIN}"), "enabled": 1}
-	user = frappe.db.get_value("User", {**base, "username": username}, _USER_FIELDS, as_dict=True)
+	# Keycloak usernames (preferred_username) are lower case; users type DA-IDs as displayed (DA-000001).
+	# Postgres compares case-sensitively, so lower-case before the lookup.
+	user = frappe.db.get_value("User", {**base, "username": username.lower()}, _USER_FIELDS, as_dict=True)
 	if not user and "@" in username:
 		user = frappe.db.get_value(
 			"User", {**base, "oan_login_email": username.lower()}, _USER_FIELDS, as_dict=True
@@ -178,6 +183,14 @@ def _issue(
 			set_encrypted_password(DOCTYPE, str(last.name), new_password, "new_password")
 		return destination
 
+	# Per user, not per IP: each OTP allows only a few wrong tries, but without this limit someone using
+	# many IPs could keep asking for new ones and keep guessing.
+	sent_last_hour = frappe.db.count(
+		DOCTYPE, {"user": user.name, "created_at": (">", add_to_date(now_datetime(), hours=-1))}
+	)
+	if sent_last_hour >= cfg.max_per_hour:
+		raise PasswordResetError("Too many codes requested. Try again later.", kind="too_many")
+
 	otp = _new_otp(cfg)
 	_close_open(user.name)
 	now = now_datetime()
@@ -230,7 +243,11 @@ def _consume(user: frappe._dict | None, purpose: str, otp: str, new_password: st
 		raise PasswordResetError(INVALID)
 
 	now = now_datetime()
-	if now > get_datetime(row.expires_at):
+	# An OTP issued with the fixed code stops working as soon as Use Fixed OTP is turned off.
+	issued_fixed = not cfg.use_fixed_otp and secrets.compare_digest(
+		row.otp_hash or "", _otp_hash(user.name, cfg.fixed_otp)
+	)
+	if issued_fixed or now > get_datetime(row.expires_at):
 		frappe.db.set_value(DOCTYPE, row.name, "status", "Expired")
 		drop_new_passwords([row.name])
 		raise PasswordResetError(INVALID)

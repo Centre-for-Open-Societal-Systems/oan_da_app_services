@@ -32,6 +32,7 @@
   "otp_max_attempts",
   "col_password_reset",
   "otp_resend_seconds",
+  "otp_max_per_hour",
   "keycloak_admin_timeout_seconds",
   "sso_return_url",
   "sso_timeout_seconds"
@@ -199,6 +200,14 @@
    "non_negative": 1
   },
   {
+   "default": "5",
+   "description": "OTPs one user can be sent per hour (forgot and change together); further requests get 429 TOO_MANY_OTPS.",
+   "fieldname": "otp_max_per_hour",
+   "fieldtype": "Int",
+   "label": "OTP Max Per Hour",
+   "non_negative": 1
+  },
+  {
    "default": "15",
    "description": "Timeout of each Keycloak admin API call.",
    "fieldname": "keycloak_admin_timeout_seconds",
@@ -225,7 +234,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-01 12:00:00.000000",
+ "modified": "2026-12-02 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Services Settings",
