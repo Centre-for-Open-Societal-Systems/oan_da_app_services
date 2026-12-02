@@ -9,10 +9,12 @@ from frappe.utils import now_datetime
 from da_services.services import geo
 
 PLANNED = "Planned"
+COMPLETED = "Completed"
 CANCELLED = "Cancelled"
 
 TRANSITIONS = {
-	PLANNED: {CANCELLED},
+	PLANNED: {COMPLETED, CANCELLED},
+	COMPLETED: set(),
 	CANCELLED: set(),
 }
 
@@ -20,7 +22,7 @@ MAX_ATTENDEES = 20
 
 
 class DAGathering(Document):
-	"""A planned gathering of farmers in a DA kebele (v1: Planned / Cancelled)."""
+	"""A planned gathering of farmers in a DA kebele (Planned, then Completed or Cancelled)."""
 
 	def before_insert(self):
 		self.created_by_user = self.created_by_user or frappe.session.user
@@ -144,6 +146,17 @@ class DAGathering(Document):
 				),
 				frappe.DuplicateEntryError,
 			)
+
+	def complete_gathering(self):
+		"""Move Planned → Completed."""
+		if self.status != PLANNED:
+			frappe.throw(
+				_("Only a Planned gathering can be completed (current status: {0}).").format(self.status),
+				frappe.ValidationError,
+			)
+		self.status = COMPLETED
+		self.completed_at = now_datetime()
+		self.save()
 
 	def cancel_gathering(self, reason: str | None = None):
 		"""Move Planned → Cancelled."""

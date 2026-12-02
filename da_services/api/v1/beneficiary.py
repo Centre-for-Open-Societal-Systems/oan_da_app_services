@@ -1,9 +1,14 @@
-"""v1: Beneficiary Segment list and Farmer Beneficiary get / create.
+"""v1: Beneficiary Segment list / create / update and Farmer Beneficiary get / create.
 
-GET /api/v1/da-services/beneficiary-segments?search=&limit=100&start=0&get_count=
+GET   /api/v1/da-services/beneficiary-segments?search=&limit=100&start=0&get_count=&include_inactive=
+POST  /api/v1/da-services/beneficiary-segments        {"title", "short_desc"?, "long_desc"?, "is_active"?}
+PATCH /api/v1/da-services/beneficiary-segments/{id}   any of {"title", "short_desc", "long_desc", "is_active"}
 
-Returns the active (``is_active = 1``) Beneficiary Segment rows, newest first. ``search`` matches title or short
-description. ``get_count=true`` adds each segment's Farmer Beneficiary count.
+The list returns the active (``is_active = 1``) Beneficiary Segment rows, newest first. ``search`` matches title or
+short description. ``get_count=true`` adds each segment's Farmer Beneficiary count. ``include_inactive=true`` adds the
+switched-off segments and ``is_active`` to each row, for a caller with write permission on the DocType.
+
+Who may create and change a segment is the DocType's role permission; Frappe validates the fields.
 """
 
 from __future__ import annotations
@@ -15,9 +20,12 @@ from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields, truthy
+from da_services.utils.permissions import require_permission
 
 DOCTYPE = "Beneficiary Segment"
 FIELDS = ["name", "title", "short_desc", "long_desc"]
+# What a create / update body may carry.
+SEGMENT_INPUT = ("title", "short_desc", "long_desc", "is_active")
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 
@@ -35,22 +43,28 @@ def _int_param(name: str, value, default: int) -> int:
 @route("/beneficiary-segments", methods=("GET",), summary="List beneficiary segments")
 @frappe.whitelist()
 @handle_api_errors
-def list_beneficiary_segments(search=None, limit=None, start=None, get_count=None):
+def list_beneficiary_segments(search=None, limit=None, start=None, get_count=None, include_inactive=None):
 	"""Query: optional ``search`` (search in title / short description), ``limit`` (1-500,
-	default 100), ``start`` (offset, default 0) and ``get_count`` (true / 1 adds
+	default 100), ``start`` (offset, default 0), ``get_count`` (true / 1 adds
 	``farmer_beneficiary_count`` to each row: the Farmer Beneficiaries the caller may read,
-	or null when the caller has no read permission on Farmer Beneficiary).
+	or null when the caller has no read permission on Farmer Beneficiary) and
+	``include_inactive`` (true / 1: a caller with write permission on the DocType also gets the
+	inactive segments, and ``is_active`` on each row; ignored for everyone else).
 
 	Returns:
 	    {
 	        "success": true,
-	        "data": [{"name", "title", "short_desc", "long_desc", "farmer_beneficiary_count"?}],
-	        "meta": {"total", "limit", "start", "search", "get_count"}
+	        "data": [{"name", "title", "short_desc", "long_desc", "is_active"?, "farmer_beneficiary_count"?}],
+	        "meta": {"total", "limit", "start", "search", "get_count", "include_inactive"}
 	    }
 	"""
 
 	search = (search or frappe.form_dict.get("search") or "").strip()[:80]
 	get_count = truthy(get_count if get_count is not None else frappe.form_dict.get("get_count"))
+	# Inactive segments are for the roles that manage them (write on the DocType); nobody else can use them.
+	if include_inactive is None:
+		include_inactive = frappe.form_dict.get("include_inactive")
+	include_inactive = truthy(include_inactive) and frappe.has_permission(DOCTYPE, "write")
 	limit = _int_param("limit", limit if limit is not None else frappe.form_dict.get("limit"), DEFAULT_LIMIT)
 	start = _int_param("start", start if start is not None else frappe.form_dict.get("start"), 0)
 	if limit < 1 or limit > MAX_LIMIT:
@@ -63,10 +77,10 @@ def list_beneficiary_segments(search=None, limit=None, start=None, get_count=Non
 		like = f"%{search}%"
 		or_filters = [["title", "like", like], ["short_desc", "like", like]]
 
-	filters = {"is_active": 1}
+	filters = {} if include_inactive else {"is_active": 1}
 	rows = frappe.get_all(
 		DOCTYPE,
-		fields=FIELDS,
+		fields=[*FIELDS, "is_active"] if include_inactive else FIELDS,
 		filters=filters,
 		or_filters=or_filters,
 		order_by="creation desc",
@@ -89,8 +103,67 @@ def list_beneficiary_segments(search=None, limit=None, start=None, get_count=Non
 
 	return success_response(
 		data=data,
-		meta={"total": total, "limit": limit, "start": start, "search": search, "get_count": get_count},
+		meta={
+			"total": total,
+			"limit": limit,
+			"start": start,
+			"search": search,
+			"get_count": get_count,
+			"include_inactive": include_inactive,
+		},
 	)
+
+
+def _segment_values(body: dict) -> dict:
+	"""The segment fields that were sent. Frappe validates them on insert / save."""
+	values = {
+		key: body[key].strip() if isinstance(body[key], str) else body[key]
+		for key in SEGMENT_INPUT
+		if body.get(key) is not None
+	}
+	if "is_active" in values:
+		values["is_active"] = cint(truthy(values["is_active"]))
+	return values
+
+
+def _segment_row(doc) -> dict:
+	return {**{f: doc.get(f) for f in FIELDS}, "is_active": cint(doc.get("is_active"))}
+
+
+@route("/beneficiary-segments", methods=("POST",), status=201, summary="Create a beneficiary segment")
+@frappe.whitelist(methods=["POST"])
+@handle_api_errors
+def create_beneficiary_segment(**kwargs):
+	"""Body: {"title" (required, unique), "short_desc", "long_desc", "is_active" (default true)}.
+	The id ("BS-00001") is set here. Who may create is the DocType's role permission.
+
+	Returns:
+	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "is_active"}}
+	"""
+	require_permission(DOCTYPE, "create")
+	doc = frappe.new_doc(DOCTYPE)
+	doc.update(_segment_values(request_fields(kwargs, *SEGMENT_INPUT)))
+	doc.insert()
+	return success_response(data=_segment_row(doc), message=_("Beneficiary Segment created"))
+
+
+@route("/beneficiary-segments/<segment_id>", methods=("PATCH",), summary="Update a beneficiary segment")
+@frappe.whitelist(methods=["PATCH", "POST"])
+@handle_api_errors
+def update_beneficiary_segment(segment_id: str, **kwargs):
+	"""Body: any of {"title", "short_desc", "long_desc", "is_active"}; only what is sent changes, and
+	a description sent as "" is cleared. ``{"is_active": false}`` switches the segment off: it
+	leaves the active list, its Farmer Beneficiaries stay as they are. Who may update is the
+	DocType's role permission.
+
+	Returns:
+	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "is_active"}}
+	"""
+	require_permission(DOCTYPE, "write")
+	doc = frappe.get_doc(DOCTYPE, segment_id)
+	doc.update(_segment_values(request_fields(kwargs, *SEGMENT_INPUT)))
+	doc.save()
+	return success_response(data=_segment_row(doc), message=_("Beneficiary Segment updated"))
 
 
 def _farmer_beneficiary_counts(segments: list[str]) -> dict[str, int]:

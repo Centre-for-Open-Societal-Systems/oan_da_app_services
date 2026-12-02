@@ -142,41 +142,43 @@ class TestRBACUserPermissions(IntegrationTestCase):
 		doc.delete(ignore_permissions=True)
 		self.assertEqual(_perms(), set())
 
-	def test_development_agent_gets_not_assigned_kebele(self):
+	def test_development_agent_gets_no_not_assigned_kebele(self):
+		"""The Not Assigned DA Kebele permission is no longer granted (GRANT_NOT_ASSIGNED off)."""
 		_assign(role=C.ROLE_DA)
-		self.assertTrue(_not_assigned())
+		self.assertFalse(_not_assigned())
 		self.assertEqual(len(_perms()), 3)  # the scope permissions as usual
+		self.assertFalse(rup.has_kebele_permission(USER))  # so no DA Kebele restriction
 
 	def test_other_roles_get_no_not_assigned_kebele(self):
 		_assign()
 		self.assertFalse(_not_assigned())
 
-	def test_not_assigned_follows_the_development_agent_window(self):
-		doc = _assign(role=C.ROLE_DA, effective_to=nowdate())
+	def test_an_existing_not_assigned_permission_is_removed(self):
+		_assign(role=C.ROLE_DA)
+		frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": USER,
+				"allow": "DA Kebele",
+				"for_value": C.NOT_ASSIGNED_KEBELE,
+			}
+		).insert(ignore_permissions=True)
 		self.assertTrue(_not_assigned())
-		rup.sync_user_permissions(USER, today=getdate(add_days(nowdate(), 1)))
-		self.assertFalse(_not_assigned())  # ended
-		rup.sync_user_permissions(USER)
-		doc.active = 0
-		doc.save(ignore_permissions=True)
+		counts = rup.sync_user_permissions(USER)
+		self.assertEqual(counts["removed"], 1)
 		self.assertFalse(_not_assigned())
 
-	def test_kebele_sync_leaves_not_assigned_alone(self):
+	def test_kebele_assignment_and_supersede_give_no_not_assigned(self):
 		_assign(role=C.ROLE_DA)
-		kup.sync_user_permissions(USER)
-		kup.sync_all_user_permissions()
-		self.assertTrue(_not_assigned())
-
-	def test_kebele_assignment_removes_not_assigned_and_supersede_brings_it_back(self):
-		_assign(role=C.ROLE_DA)
-		self.assertTrue(_not_assigned())
 		posting = _post()
-		self.assertFalse(_not_assigned())  # the DA now has a DA Kebele permission
 		self.assertTrue(rup.has_kebele_permission(USER))
+		self.assertFalse(_not_assigned())
 		posting.state = "Superseded"
 		posting.save(ignore_permissions=True)
 		self.assertFalse(rup.has_kebele_permission(USER))
-		self.assertTrue(_not_assigned())  # no Kebele left
+		self.assertFalse(_not_assigned())  # no Kebele left, and still none granted
+		kup.sync_all_user_permissions()
+		self.assertFalse(_not_assigned())
 
 	def test_no_not_assigned_when_the_da_already_has_a_kebele(self):
 		_post()

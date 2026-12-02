@@ -28,7 +28,7 @@ Administrator, Communications Officer). The auth store keeps `user {id, name, em
 
 | Field | Type | Why |
 |---|---|---|
-| `role` | one of the five codes above | the frontend switches dashboards and nav on a single role |
+| `role` | one of the five codes above; with several roles, the first in `Admin`, `Executive`, `Supervisor`, `CommsOfficer`, `DA` | the frontend switches dashboards and nav on a single role |
 | `agent.da_id`, `agent.full_name`, `agent.kebele`, `agent.woreda`, `agent.region`, `agent.phone`, `agent.specialisation`, `agent.education_tier`, `agent.joined_at`, `agent.farmer_count`, `agent.active_status` | from Registry projection | header, footer, My Teams, Assignments |
 | `menu` | list of nav hrefs | must use the frontend's hrefs (next table), not our current section names |
 
@@ -60,7 +60,17 @@ The prototype matches `DEMO_ACCOUNTS` in the browser. Real flow:
 `POST /api/v1/da-services/sso/login` with `username`, `password`, `key` (IAM login key) →
 `access_token` (+ `csrf_token` for staff/registry routes) →
 `GET /api/v1/da-services/me` (or auth whoami with `profiles.da_services`).
-Logout clears drafts client-side. Password reset and Fayda sign-in are not in the prototype.
+Logout clears drafts client-side. Fayda sign-in is not in the prototype.
+
+Password reset ([password-reset-integration.md](password-reset-integration.md)). Each flow sends an OTP to
+the user's mobile, and the new password is set in Keycloak:
+
+| Screen | Call | Body |
+|--------|------|------|
+| Login → Forgot password | `POST /api/v1/da-services/password/forgot` | `username` |
+| | `POST /api/v1/da-services/password/verify` | `username`, `otp`, `new_password` |
+| Profile menu → Change password (Bearer) | `POST /api/v1/da-services/password/change` | `old_password`, `new_password` |
+| | `POST /api/v1/da-services/password/change/verify` | `otp` |
 
 ### 1.3 Lists, filters, search, export
 
@@ -96,7 +106,7 @@ Facets are computed over the user's scope, not the filtered page. CSV/XLSX expor
 | Tile Farm visits "4 of 6 planned" + bar; links to `/visits` | `GET /dashboard/summary?from&to` → `visits {completed, planned}` | ours: DA Visit |
 | Tile Tasks "4 open · 3 done", chips `1 URGENT`, `2 DUE TODAY` | same → `tasks {open, done, urgent, due_today}` | ours: DA Task |
 | Tile Sync status "All data synced · 5 min ago" | same → `sync {server_pending, failed, conflicts, last_received_at}`; the device merges its own queue count | ours + device |
-| Today's Plan rows `{time, title, desc, status UPCOMING/DUE TODAY, href}` | `GET /dashboard/today?date=` → `items[] {kind visit/task, id, time, title, subtitle, status, href}` | ours: DA Visit + DA Task |
+| Today's Plan rows `{time, title, desc, status UPCOMING/DUE TODAY/…, href}` | `GET /dashboard/today?date=` → `items[] {kind visit/task/gathering, id, time, title, subtitle, status, href}`; row set from scoped `get_list` (DocPerm + User Permissions); no query `da_id` | ours: DA Visit + DA Gathering + DA Task |
 | "View calendar" → `/visits/{id}` | link | – |
 | Quick actions: Register Farmer, Submit Crop Report, Start Farm Visit, Sync Queue | links | – |
 | Notifications bell | §2.19 | ours |
@@ -124,8 +134,10 @@ status (`On track` | `Watch` | `At risk`), search + advanced filters (Kebele / S
 | Filters | `kebele`, `status`, `agents` (exact count), `q`; apply to **kebeles only**; stats stay full-woreda | – |
 | Scope | `woreda=` is required for the woreda view; foreign kebele → 400 | – |
 
-`GET /dashboard/today` stays DA/agent day plan only. Executive / Admin / Comms roll-up dashboards
-(`WOREDA_ROLLUPS`, `REGION_SUMMARY`, `ADMIN_STATS`, …) remain out of scope here.
+`GET /dashboard/today` stays DA/agent day plan only: visits, gatherings (Planned / Completed /
+Cancelled), and tasks for `date` (default today) via scoped `get_list` (no query `da_id`).
+Executive / Admin / Comms roll-up dashboards (`WOREDA_ROLLUPS`, `REGION_SUMMARY`, `ADMIN_STATS`, …)
+remain out of scope here.
 
 ### 2.2 My Farmers (`/farmers`, tabs My Farmers · Visits · Assignments)
 
@@ -285,8 +297,9 @@ Queued/Skipped log rows and enqueues a stub job.
 | Element | API | Source |
 |---|---|---|
 | Plan | `POST /gatherings` body: `user` (required), `title`, `scheduled_at` (or `date`+`time`), `location {name, landmark?, lat?, lng?}`, `farmers[{farmer_id, farmer_name, phone}]` (1–20, all required), `notify_farmers_sms`, `client_op_id` → `{name, status: Planned, attendees[], sms_logs[], location}` (address + geo stamped) | ours: DA Gathering (+ Attendee, SMS Log children) |
-| List | `GET /gatherings?date\|from&to&status&da_id&region&zone&woreda&kebele&limit&start` | ours |
+| List | `GET /gatherings?date\|from&to&status&da_id&region&zone&woreda&kebele&limit&start`. Rows carry the Visit Planner keys `visit_type: Gathering`, `physical_status`, `ui_status`, `planner_status` (`scheduled` / `completed` / `overdue`) | ours |
 | Detail | `GET /gatherings/{id}` | ours |
+| Complete | `POST /gatherings/{id}/complete` → `status: Completed`, `completed_at` | ours |
 | Cancel | `POST /gatherings/{id}/cancel {reason}` → `status: Cancelled` | ours |
 | Farmer picker | `GET /farmers` (Farmer Registry search, geo filters from User Permissions) | Farmer Registry |
 
@@ -335,6 +348,10 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Remove | `POST /beneficiaries/{id}/remove {removal_note}` (required; sets `previously_removed`) | ours |
 | Rule editing | `PATCH /beneficiaries/segments/{code}` (Supervisor/Admin) | ours |
 
+**Built so far** (Model Farmers > Packages): `GET` / `POST /beneficiary-segments` and
+`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType. Contract:
+[beneficiary-integration.md](beneficiary-integration.md).
+
 ### 2.12 My Teams (`/my-teams`, DA only)
 
 | Element | API | Source |
@@ -364,29 +381,28 @@ Unassigned / Breaching SLA / Resolved (30d).
 | Actions | `POST /issues/{id}/assign {assignee, note}`, `/request-info {note}`, `/resolve {note}`, `/reopen {note}` | ours; reporter notified (SMS/app) |
 | Assignee list | `GET /issues/assignees` (Supervisor, desks) | ours: DA Reference Value |
 
-### 2.14 Knowledge Base (`/knowledge`, `/knowledge/{id}`) and Broadcast (`/broadcast`)
+### 2.14 Knowledge Base (`/knowledge-base/...`) and Broadcast (`/broadcast`)
 
-`Article {id, title, category (Crop production | Livestock | Soil & water | Pest & disease | Markets & credit |
-Advisory), summary, body[], snippet (SMS ≤160), languages (en | am), updatedAt, author, sends}`;
-`KnowledgeVideo {id, title, category, summary, url, image, imageCredit}`; Create snippet (Supervisor, Admin,
-Comms): `{title, category, snippet}`. Send to farmers → `Dispatch`.
-Broadcast: `Signal {id, source (Knowledge | Emergency | Weather | Informational | Grievance), title, detail,
-receivedAt, severity (Info | Warning | Critical), status (New | Dismissed | Dispatched)}`, `Dispatch {id, message,
-source, channels (SMS | Telegram)[], audience, recipients, dispatchedBy, dispatchedAt, delivery {delivered,
-failed, pending}, evidence?}`; audiences include "My linked farmers" and kebele groups.
+Backend contract: [knowledge-base-integration.md](knowledge-base-integration.md). Postman: `postman/DA-Services/`.
+
+`Article {name, title, category (KB Category category_id), summary, languages[], status, send_count, audience_scopes[]}`;
+`KnowledgeVideo {name, title, category (category_id), youtube_url, status, audience_scopes[]}`;
+`KB Category {category_id (KB-CAT-#####), category_name (unique label), category_name_am, color, sort_order, enabled}`.
+
+Broadcast (prototype / later): `Signal`, `Dispatch` — audiences include "My linked farmers" and kebele groups.
 
 | Element | API | Source |
 |---|---|---|
-| Articles + categories + search | `GET /knowledge/articles?category&q&lang`, `GET /knowledge/articles/{id}` | ours: DA Knowledge Article (§7 of data-model) |
-| Videos | `GET /knowledge/videos` | ours (curated links) |
-| Create snippet | `POST /knowledge/articles` (Supervisor/Admin/Comms) | ours |
+| Categories (tabs) | `GET /knowledge-base/categories?enabled=` → rows with `category_id` + `enabled` (optional filter); `POST /knowledge-base/categories` (`category_name` required; optional `enabled`); `PATCH /knowledge-base/categories/{category_id}` | ours: KB Category |
+| Articles | `GET/POST /knowledge-base/articles`, `GET/PATCH /knowledge-base/articles/{id}` (`category` = `category_id`) | ours: KB Article |
+| Videos | `GET/POST /knowledge-base/videos`, `GET/PATCH /knowledge-base/videos/{id}` | ours: KB Video |
 | Send to farmers (DA: own linked farmers only) | `POST /broadcasts {article_id | message, channels[], audience {type: my_farmers / kebele / segment, id}, evidence[]}` → dispatch id | ours: DA Broadcast Dispatch → SMS/Telegram gateway |
 | Dispatch history + delivery | `GET /broadcasts?source&audience&channel`, `GET /broadcasts/{id}` | ours + gateway callbacks |
 | Signals inbox (Comms/Admin/Supervisor) | `GET /signals`, `POST /signals/{id}/dismiss`, `POST /signals/{id}/dispatch` | ours + external feeds (NMA weather, plant health, Grievance) |
 
 **Finding:** FSD gives broadcast to the Communications Officer. The prototype lets a DA dispatch to "My linked
 farmers" and kebele groups. Allow it only for the DA's own linked farmers, with the article's approved snippet;
-free-text broadcast stays with Comms/Admin.
+free-text broadcast stays with Comms/Admin. Category write (create/update) is Admin / Comms / System Manager per KB Category DocPerm.
 
 ### 2.15 Performance (`/performance`, `/performance/kpi-entry`)
 
@@ -484,7 +500,7 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
 | Certificates | `GET /profile/certificates`, `POST /profile/certificates` (multipart) → `pending`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
 | Leave | `GET /profile/leave` → balances + history; `POST /profile/leave-requests {leave_type, from_date, to_date, reason, coverage}` | ours: DA Leave Balance, DA Leave Request (6.3) |
-| Attendance punch | `GET /attendance-punches/today` → `{next_action, id, punched_date, punched_time}`; `POST /attendance-punches {action, punched_date, punched_time, region?, zone?, woreda?, kebele?, lat?, lng?}` message-only | ours: DA Attendance Punch |
+| Attendance punch | `GET /attendance-punches/today` → `{next_action, id, punched_date, punched_time}`; `POST /attendance-punches {action, punched_date, punched_time, region?, zone?, woreda?, kebele?, lat?, lng?}` message-only; `GET /attendance-punches?user=&from_date=&to_date=` → daily rows with `user_name`, `kebele`, `check_in`/`check_out`, `hours_logged` | ours: DA Attendance Punch |
 
 Supervisor-side approvals for all of the above are the `ApprovalRequest` queue (`/approvals`): `kind
 (Onboarding | Profile change | Assignment | Specialization)`, `data[] {label, value, verified}`, `trail[]`,
@@ -495,7 +511,8 @@ workflow pattern (data-model 6.1).
 ### Attendance punches
 
 DA / Supervisor / Executive punch-in and punch-out. One `DA Attendance Punch` row per action.
-GET returns `next_action` for the button; POST does not enforce alternation (message-only response).
+GET today returns `next_action` for the button; POST does not enforce alternation (message-only response).
+GET list returns one daily row per user with punches (`user_name` + hours; kebele id only); no zero-punch roster.
 Contract: [attendance-punches-integration.md](attendance-punches-integration.md),
 [attendance-punches-frontend.md](attendance-punches-frontend.md).
 Postman: `postman/AttendancePunches/`.
@@ -504,6 +521,7 @@ Postman: `postman/AttendancePunches/`.
 |---|---|---|
 | Today status / button | `GET /attendance-punches/today` → `next_action` | ours |
 | Punch In / Punch Out | `POST /attendance-punches {action, punched_date, punched_time, geo?, lat?, lng?}` | ours |
+| Team / self attendance list | `GET /attendance-punches?user=` (required) + `from_date`+`to_date` (omit both → today) + optional geo/`da_id` → `{user_name, kebele, status, check_in, check_out, hours_logged}` | ours |
 
 ### 2.19 Notifications
 

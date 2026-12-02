@@ -23,7 +23,19 @@
   "sec_charts_auth",
   "charts_auth_enabled",
   "charts_auth_issuer",
-  "charts_auth_audience"
+  "charts_auth_audience",
+  "sec_password_reset",
+  "password_reset_login_key",
+  "use_fixed_otp",
+  "fixed_otp",
+  "otp_valid_minutes",
+  "otp_max_attempts",
+  "col_password_reset",
+  "otp_resend_seconds",
+  "otp_max_per_hour",
+  "keycloak_admin_timeout_seconds",
+  "sso_return_url",
+  "sso_timeout_seconds"
  ],
  "fields": [
   {
@@ -129,13 +141,100 @@
    "fieldname": "crop_registry_form_register_id",
    "fieldtype": "Data",
    "label": "Crop Registry Form Register ID"
+  },
+  {
+   "collapsible": 1,
+   "description": "Forgot password and change password for portal users. The new password is set in Keycloak by the admin client (admin_client_id / admin_client_secret) of the login option below.",
+   "fieldname": "sec_password_reset",
+   "fieldtype": "Section Break",
+   "label": "Password Reset"
+  },
+  {
+   "description": "IAM login option (OAN IAM Service) whose Keycloak realm holds the portal users. Its admin client sets the password; the old password is checked through its login.",
+   "fieldname": "password_reset_login_key",
+   "fieldtype": "Link",
+   "label": "Login Key",
+   "options": "OAN IAM Service"
+  },
+  {
+   "default": "0",
+   "description": "Development only. When checked, every OTP is the Fixed OTP below and no SMS is sent. Never enable on staging or production: anyone who knows a username could reset that password. When unchecked and SMS is not available, the password APIs answer 503.",
+   "fieldname": "use_fixed_otp",
+   "fieldtype": "Check",
+   "label": "Use Fixed OTP"
+  },
+  {
+   "default": "000000",
+   "depends_on": "eval:doc.use_fixed_otp",
+   "description": "The OTP used while Use Fixed OTP is checked (4 to 8 digits).",
+   "fieldname": "fixed_otp",
+   "fieldtype": "Data",
+   "label": "Fixed OTP"
+  },
+  {
+   "default": "5",
+   "description": "Minutes an OTP stays valid.",
+   "fieldname": "otp_valid_minutes",
+   "fieldtype": "Int",
+   "label": "OTP Valid Minutes",
+   "non_negative": 1
+  },
+  {
+   "default": "5",
+   "description": "Wrong tries allowed before the OTP is blocked.",
+   "fieldname": "otp_max_attempts",
+   "fieldtype": "Int",
+   "label": "OTP Max Attempts",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "col_password_reset",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "60",
+   "description": "Seconds before a new OTP can be requested; a request inside this window keeps the open OTP.",
+   "fieldname": "otp_resend_seconds",
+   "fieldtype": "Int",
+   "label": "OTP Resend Seconds",
+   "non_negative": 1
+  },
+  {
+   "default": "5",
+   "description": "OTPs one user can be sent per hour (forgot and change together); further requests get 429 TOO_MANY_OTPS.",
+   "fieldname": "otp_max_per_hour",
+   "fieldtype": "Int",
+   "label": "OTP Max Per Hour",
+   "non_negative": 1
+  },
+  {
+   "default": "15",
+   "description": "Timeout of each Keycloak admin API call.",
+   "fieldname": "keycloak_admin_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Keycloak Admin Timeout Seconds",
+   "non_negative": 1
+  },
+  {
+   "description": "Return URL of the IAM login used to check the old password (absolute http(s) URL). Empty: this site's URL.",
+   "fieldname": "sso_return_url",
+   "fieldtype": "Data",
+   "label": "SSO Return URL"
+  },
+  {
+   "default": "20",
+   "description": "Timeout of each call of the old-password check.",
+   "fieldname": "sso_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "SSO Timeout Seconds",
+   "non_negative": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-24 17:50:00.000000",
+ "modified": "2026-12-02 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Services Settings",

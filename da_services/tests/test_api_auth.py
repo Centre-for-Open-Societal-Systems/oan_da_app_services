@@ -146,13 +146,22 @@ class TestMe(_Base):
 		self.assertNotIn("role_label", d)
 		self.assertNotIn("role_codes", d)
 		self.assertNotIn("scope_label", d)
-		self.assertEqual(d["user"]["email"], SUP)
+		self.assertEqual(d["user"]["email"], SUP)  # no oan_login_email: the user id
 		# frontend hrefs (lib/rbac.ts NAV_GROUPS), in nav order
 		self.assertEqual(d["menu"][0], "/dashboard")
 		self.assertIn("/assignments", d["menu"])
 		# level 1 of a profile change: the Woreda's Supervisor decides on the Approvals screen
 		self.assertIn("/approvals", d["menu"])
 		self.assertNotIn("/admin/users", d["menu"])
+
+	def test_email_is_the_login_email(self):
+		frappe.db.set_value("User", SUP, "oan_login_email", "sup.login@example.org", update_modified=False)
+		try:
+			frappe.set_user(SUP)
+			self.assertEqual(me_api.get_me()["data"]["user"]["email"], "sup.login@example.org")
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.set_value("User", SUP, "oan_login_email", None, update_modified=False)
 
 	def test_designation_and_location_come_from_the_da_hierarchy(self):
 		from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
@@ -167,11 +176,20 @@ class TestMe(_Base):
 		frappe.set_user("Administrator")
 		ensure_root()
 		frappe.db.delete("DA Hierarchy", {"user": SUP})
+		# designation links to DA Position; this test's own position, not a synced one.
+		if not frappe.db.exists("DA Position", "ZZTEST_WOREDA_SUPERVISOR"):
+			frappe.get_doc(
+				{
+					"doctype": "DA Position",
+					"position_code": "ZZTEST_WOREDA_SUPERVISOR",
+					"position_name": "Woreda Supervisor",
+				}
+			).insert(ignore_permissions=True)
 		frappe.get_doc(
 			{
 				"doctype": "DA Hierarchy",
 				"user": SUP,
-				"designation": "Woreda Supervisor",
+				"designation": "ZZTEST_WOREDA_SUPERVISOR",
 				"region": "ET04",
 				"zone": "ET04-Z01",
 				"woreda": "ET04-W01",
@@ -180,7 +198,7 @@ class TestMe(_Base):
 
 		frappe.set_user(SUP)
 		d = me_api.get_me()["data"]
-		self.assertEqual(d["designation"], "Woreda Supervisor")
+		self.assertEqual(d["designation"], "ZZTEST_WOREDA_SUPERVISOR")
 		self.assertEqual(d["region"], {"id": "ET04", "name": "Oromia"})
 		self.assertEqual(d["zone"], {"id": "ET04-Z01", "name": "West Shewa"})
 		self.assertEqual(d["woreda"], {"id": "ET04-W01", "name": "Bako Tibe"})
@@ -220,6 +238,9 @@ class TestMe(_Base):
 		codes, menu = resolve({C.ROLE_DA, C.ROLE_SUPERVISOR})
 		self.assertEqual(codes, ["Supervisor", "DA"])
 		self.assertTrue({"/my-teams", "/assignments"} <= set(menu))
+		# Communications Officer ranks below Executive and Supervisor, above DA.
+		codes, _menu = resolve({C.ROLE_SUPERVISOR, C.ROLE_COMMS, C.ROLE_EXECUTIVE, C.ROLE_DA})
+		self.assertEqual(codes, ["Executive", "Supervisor", "CommsOfficer", "DA"])
 
 	def test_menu_hrefs_match_the_portal_nav(self):
 		from da_services.setup.install import PORTAL_MENU

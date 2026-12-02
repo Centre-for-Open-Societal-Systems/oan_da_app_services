@@ -707,13 +707,15 @@ def dashboard_counts(da_id: str, from_date, to_date) -> dict:
 	return out
 
 
-def today_items(da_id: str, date=None) -> list[dict]:
-	"""Visit rows for Today's Plan (merged with tasks in the dashboard service)."""
+def today_items(date=None) -> list[dict]:
+	"""Visit rows for Today's Plan (merged with gatherings/tasks in the dashboard service).
+
+	Visibility is Role DocPerm + User Permissions via ``get_list``.
+	"""
 	d = getdate(date) if date else getdate()
-	rows = frappe.get_all(
+	rows = frappe.get_list(
 		"DA Visit",
 		filters={
-			"da_id": da_id,
 			"scheduled_at": ("between", [f"{d} 00:00:00", f"{d} 23:59:59"]),
 			"physical_status": ("in", [*OPEN_STATES, COMPLETE, MISSED]),
 		},
@@ -729,6 +731,7 @@ def today_items(da_id: str, date=None) -> list[dict]:
 			"farmer_confirmation",
 		],
 		order_by="scheduled_at asc",
+		limit=500,
 	)
 	items = []
 	for r in rows:

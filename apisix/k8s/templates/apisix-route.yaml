@@ -646,6 +646,7 @@ spec:
 {{- end }}
 {{- end }}
       paths:
+      - /v1/da-services/charts/visits
       - /v1/da-services/health
       methods:
       - GET
@@ -700,6 +701,8 @@ spec:
 {{- end }}
 {{- end }}
       paths:
+      - /v1/da-services/password/forgot
+      - /v1/da-services/password/verify
       - /v1/da-services/sso/login
       methods:
       - POST
@@ -761,12 +764,13 @@ spec:
       - /v1/da-services/agent-imports/template
       - /v1/da-services/agents
       - /v1/da-services/agents/:da_id
+      - /v1/da-services/agents/my-team
+      - /v1/da-services/agents/my-team/tree
       - /v1/da-services/assignments
       - /v1/da-services/assignments/coverage
-      - /v1/da-services/assignments/me
+      - /v1/da-services/attendance-punches
       - /v1/da-services/attendance-punches/today
       - /v1/da-services/beneficiary-segments
-      - /v1/da-services/crop-sown/geo-level-values
       - /v1/da-services/crop-sown/intake-form
       - /v1/da-services/dashboard/summary
       - /v1/da-services/dashboard/today
@@ -784,6 +788,8 @@ spec:
       - /v1/da-services/farmers/:farmer_id/profile
       - /v1/da-services/farmers/:farmer_id/update-status
       - /v1/da-services/farmers/:farmer_id/visits
+      - /v1/da-services/farmers/:internal_id/details
+      - /v1/da-services/farmers/:internal_id/land_details
       - /v1/da-services/farmers/registrations/:submission_id
       - /v1/da-services/gatherings
       - /v1/da-services/gatherings/:gathering_id
@@ -795,10 +801,12 @@ spec:
       - /v1/da-services/grievances/:ticket_id/timeline
       - /v1/da-services/grievances/options
       - /v1/da-services/grievances/summary
-      - /v1/da-services/livestock/geo-level-values
+      - /v1/da-services/knowledge-base/articles
+      - /v1/da-services/knowledge-base/articles/:article_id
+      - /v1/da-services/knowledge-base/categories
+      - /v1/da-services/knowledge-base/videos
+      - /v1/da-services/knowledge-base/videos/:video_id
       - /v1/da-services/livestock/intake-form
-      - /v1/da-services/master/areas
-      - /v1/da-services/master/kebeles
       - /v1/da-services/me
       - /v1/da-services/notifications
       - /v1/da-services/profile/agents/:da_id
@@ -807,12 +815,11 @@ spec:
       - /v1/da-services/profile/change-requests/:request_id
       - /v1/da-services/profile/change-requests/:request_id/file
       - /v1/da-services/profile/documents/:document_id
-      - /v1/da-services/profile/me
+      - /v1/da-services/profile/my_profile
       - /v1/da-services/rbac-assignments
       - /v1/da-services/rbac-assignments/:assignment_id
       - /v1/da-services/registries/:registry/field-options
       - /v1/da-services/registries/:registry/intake-form
-      - /v1/da-services/registries/:registry/places
       - /v1/da-services/registries/:registry/registers
       - /v1/da-services/reports/activity
       - /v1/da-services/surveys
@@ -877,7 +884,11 @@ spec:
 {{- end }}
 {{- end }}
       paths:
+      - /v1/da-services/beneficiary-segments/:segment_id
       - /v1/da-services/farmers/:farmer_id
+      - /v1/da-services/knowledge-base/articles/:article_id
+      - /v1/da-services/knowledge-base/categories/:category_id
+      - /v1/da-services/knowledge-base/videos/:video_id
       - /v1/da-services/rbac-assignments/:assignment_id
       - /v1/da-services/surveys/templates/:survey_id
       methods:
@@ -938,6 +949,7 @@ spec:
       - /v1/da-services/agent-imports/validate
       - /v1/da-services/assignments
       - /v1/da-services/attendance-punches
+      - /v1/da-services/beneficiary-segments
       - /v1/da-services/farmer-beneficiaries
       - /v1/da-services/farmer-links
       - /v1/da-services/farmers
@@ -949,12 +961,18 @@ spec:
       - /v1/da-services/farmers/updates/:event_id/retry
       - /v1/da-services/gatherings
       - /v1/da-services/gatherings/:gathering_id/cancel
+      - /v1/da-services/gatherings/:gathering_id/complete
       - /v1/da-services/grievances
       - /v1/da-services/grievances/:ticket_id/attachments
       - /v1/da-services/grievances/sync/retry
+      - /v1/da-services/knowledge-base/articles
+      - /v1/da-services/knowledge-base/categories
+      - /v1/da-services/knowledge-base/videos
       - /v1/da-services/notifications/:notification_id/read
       - /v1/da-services/notifications/broadcast
       - /v1/da-services/notifications/read-all
+      - /v1/da-services/password/change
+      - /v1/da-services/password/change/verify
       - /v1/da-services/profile/certificates
       - /v1/da-services/profile/certificates/remove
       - /v1/da-services/profile/change-requests

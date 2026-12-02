@@ -16,7 +16,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import format_datetime, get_datetime, getdate, now_datetime
 
-from da_services.da_services.doctype.da_gathering.da_gathering import PLANNED
+from da_services.da_services.doctype.da_gathering.da_gathering import CANCELLED, COMPLETED, PLANNED
 
 FIELDS = [
 	"name",
@@ -37,12 +37,35 @@ FIELDS = [
 	"zone",
 	"woreda",
 	"kebele",
+	"completed_at",
 	"cancel_reason",
 	"cancelled_at",
 	"client_op_id",
 	"modified",
 ]
-DATETIME_FIELDS = ("scheduled_at", "cancelled_at", "modified")
+DATETIME_FIELDS = ("scheduled_at", "completed_at", "cancelled_at", "modified")
+VISIT_TYPE = "Gathering"
+
+
+def _planner_fields(row) -> dict:
+	"""Visit-shaped keys, so the Visit Planner shows a gathering next to the visits.
+
+	Same rule as a visit: a Planned row whose time has passed is overdue.
+	"""
+	status = row.get("status")
+	scheduled_at = row.get("scheduled_at")
+	if status == COMPLETED:
+		planner_status = "completed"
+	elif status == PLANNED and scheduled_at and get_datetime(scheduled_at) < now_datetime():
+		planner_status = "overdue"
+	else:
+		planner_status = "scheduled"
+	return {
+		"visit_type": VISIT_TYPE,
+		"physical_status": status,
+		"ui_status": status,
+		"planner_status": planner_status,
+	}
 
 
 def _nested_location(row) -> dict:
@@ -63,6 +86,7 @@ def _nested_location(row) -> dict:
 def serialize(gathering: Document) -> dict:
 	"""API response shape (nested location + children). Not a Frappe concern."""
 	payload = {field_name: gathering.get(field_name) for field_name in FIELDS}
+	payload.update(_planner_fields(payload))
 	for field_name in DATETIME_FIELDS:
 		value = payload.get(field_name)
 		if value is not None and hasattr(value, "isoformat"):
@@ -244,10 +268,58 @@ def get_gathering(name: str) -> dict:
 	return serialize(frappe.get_doc("DA Gathering", name))
 
 
+def complete_gathering(name: str) -> dict:
+	gathering = frappe.get_doc("DA Gathering", name)
+	gathering.complete_gathering()
+	return serialize(gathering)
+
+
 def cancel_gathering(name: str, *, reason: str | None = None) -> dict:
 	gathering = frappe.get_doc("DA Gathering", name)
 	gathering.cancel_gathering(reason)
 	return serialize(gathering)
+
+
+def today_items(date=None) -> list[dict]:
+	"""Gathering rows for Today's Plan (merged with visits/tasks in the dashboard service).
+
+	Visibility is Role DocPerm + User Permissions via ``get_list``. Includes Planned,
+	Completed, and Cancelled.
+	"""
+	d = getdate(date) if date else getdate()
+	rows = frappe.get_list(
+		"DA Gathering",
+		filters={
+			"scheduled_at": ("between", [f"{d} 00:00:00", f"{d} 23:59:59"]),
+		},
+		fields=["name", "title", "purpose", "scheduled_at", "status", "location_name", "kebele"],
+		order_by="scheduled_at asc",
+		limit=500,
+	)
+	items = []
+	for r in rows:
+		planner = _planner_fields(r)
+		if r.status == COMPLETED:
+			status = "Done"
+		elif r.status == CANCELLED:
+			status = "Cancelled"
+		elif planner["planner_status"] == "overdue":
+			status = "Overdue"
+		else:
+			status = "Upcoming"
+		subtitle = r.purpose or r.location_name or r.kebele
+		items.append(
+			{
+				"kind": "gathering",
+				"id": r.name,
+				"time": get_datetime(r.scheduled_at).strftime("%H:%M") if r.scheduled_at else None,
+				"title": r.title or "Gathering",
+				"subtitle": subtitle,
+				"status": status,
+				"href": f"/gatherings/{r.name}",
+			}
+		)
+	return items
 
 
 def list_gatherings(
@@ -298,6 +370,7 @@ def list_gatherings(
 		limit_start=start,
 	)
 	for row in rows:
+		row.update(_planner_fields(row))
 		for field_name in DATETIME_FIELDS:
 			value = row.get(field_name)
 			if value is not None and hasattr(value, "isoformat"):

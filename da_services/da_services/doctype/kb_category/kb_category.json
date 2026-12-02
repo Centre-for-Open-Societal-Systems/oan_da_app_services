@@ -1,6 +1,6 @@
 {
  "actions": [],
- "autoname": "field:category_name",
+ "autoname": "format:KB-CAT-{#####}",
  "creation": "2026-11-09 12:00:00",
  "description": "Topic tab on the Knowledge Base. The 'All' tab is a UI default and is not a record.",
  "doctype": "DocType",
@@ -56,7 +56,7 @@
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "KB Category",
- "naming_rule": "By fieldname",
+ "naming_rule": "Expression (old style)",
  "owner": "Administrator",
  "permissions": [
   {

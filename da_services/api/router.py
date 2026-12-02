@@ -82,10 +82,14 @@ def _register() -> None:
 		farmers,
 		farmers_update,
 		gatherings,
+		knowledge_base_articles,
+		knowledge_base_categories,
+		knowledge_base_videos,
 		livestock,
 		master,
 		me,
 		notifications,
+		password_reset,
 		profile_self,
 		rbac,
 		registries,
@@ -93,9 +97,6 @@ def _register() -> None:
 		surveys,
 		visits,
 	)
-
-	# Knowledge Base endpoints live under integrations/ rather than api/v1/.
-	from da_services.integrations.knowledge_base import articles, categories, videos
 
 	for rule in _rules:
 		if rule not in frappe.api.API_URL_MAP._rules:

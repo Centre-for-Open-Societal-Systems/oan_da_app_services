@@ -339,20 +339,20 @@ def _profile_view(ref: DAReference) -> dict:
 def _own_da() -> DAReference:
 	"""The signed-in user's own DA record, read from the registry.
 
-	Who the caller is comes from their User alone: ``da_registry_id``, which IAM fills
-	from the ``da_id`` claim at sign-in. Nothing the caller sends is used, so a DA can only
-	reach their own record. The claim carries the registry's own id of the record (read
-	directly, one call); a DA-ID (``DA-...``), as a User set by hand may hold, is looked
-	up instead. 404 for a user with no such id (an account that is not a DA) and for an
-	id the registry does not know.
+	Who the caller is comes from their User alone: ``username``, which IAM fills at
+	sign-in. Nothing the caller sends is used, so a DA can only reach their own record.
+	A DA-ID (``DA-...``; IAM sends it lower-cased, so it is upper-cased here) is looked up
+	by DA-ID; anything else is taken as the registry's own id of the record (read
+	directly, one call). 404 for a user with no username and for an id the registry does
+	not know.
 	"""
-	own_id = (frappe.db.get_value("User", frappe.session.user, "da_registry_id") or "").strip()
+	own_id = (frappe.db.get_value("User", frappe.session.user, "username") or "").strip()
 	if not own_id:
 		raise frappe.DoesNotExistError(_("Your account is not linked to a DA Registry record."))
 	client = get_client()
 	try:
 		if own_id.upper().startswith("DA-"):
-			return client.get_da(own_id)
+			return client.get_da(own_id.upper())
 		return client.get_da_by_record_id(own_id)
 	except DANotFound:
 		raise frappe.DoesNotExistError(_("Your record was not found in the DA Registry.")) from None
@@ -363,7 +363,7 @@ def _own_da() -> DAReference:
 def my_profile() -> dict:
 	"""The signed-in DA's own profile, as the DA Registry holds it now, with open requests.
 
-	One registry call (``get_tab_records`` by the record id on the User): the DA's record
+	One registry call (``get_tab_records`` by the id in the User's ``username``): the DA's record
 	with its education records and family members. Nothing else is asked of the registry
 	here, so the person the DA reports to is their DA-ID only, and a certificate carries its
 	name and ``document_id``; GET /profile/documents/<document_id> gives the link when the

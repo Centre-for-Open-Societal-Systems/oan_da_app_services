@@ -142,8 +142,9 @@ class TestKebeleFarmerScoping(IntegrationTestCase):
 			farmers, total = svc.list_farmers(kebele=self.kebele_b)
 		self.assertEqual((farmers, total), ([], 0))
 
-	def test_da_no_assignment_sees_empty_list(self):
-		"""A live DA grant without a Kebele gives the Not Assigned Kebele User Permission."""
+	def test_da_no_assignment_sees_their_woreda(self):
+		"""A live DA grant without a Kebele gives no DA Kebele User Permission (the Not Assigned
+		one is no longer granted), so the DA sees every farmer of their Woreda."""
 		frappe.set_user("Administrator")
 		_with_role(NO_KEBELE_DA, C.ROLE_DA)
 		_grant(NO_KEBELE_DA, C.ROLE_DA, da_id="DA-NO-ASSIGN", region_scope="ET04", woreda_scope=self.woreda)
@@ -152,8 +153,9 @@ class TestKebeleFarmerScoping(IntegrationTestCase):
 		with as_user(ctx_no_assignment):
 			farmers, total = svc.list_farmers()
 
-		self.assertEqual(len(farmers), 0)
-		self.assertEqual(total, 0)
+		farmer_ids = {f["farmer_id"] for f in farmers}
+		self.assertEqual(farmer_ids, {self.farmer_kebele_a_1, self.farmer_kebele_a_2, self.farmer_kebele_b_1})
+		self.assertEqual(total, 3)
 
 	def test_supervisor_sees_all_farmers_in_woreda(self):
 		"""Test Supervisor sees all farmers in their Woreda."""

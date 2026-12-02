@@ -2,13 +2,14 @@
 
 GET /api/v1/da-services/dashboard/summary?from=&to=
   [&da_id=][&woreda=&kebele=&status=&agents=&q=&limit=&start=]
-GET /api/v1/da-services/dashboard/today?date=YYYY-MM-DD[&da_id=]
+GET /api/v1/da-services/dashboard/today?date=YYYY-MM-DD
 
 Role comes from the access token (the session user), not from the client:
 
 - Development Agent → agent tiles (visits / tasks / sync); ``da_id`` ignored.
 - Supervisor / Admin with no ``da_id`` → woreda programme health + kebele filters.
 - Officer with ``da_id`` → that DA's agent tiles (must be in scope).
+- Today: items = visits + gatherings + tasks via scoped ``get_list`` (no query ``da_id``).
 """
 
 from __future__ import annotations
@@ -51,9 +52,13 @@ def summary(**_kwargs):
 	)
 
 
-@route("/dashboard/today", methods=("GET",), summary="Today's Plan: visits and tasks for one day")
+@route(
+	"/dashboard/today",
+	methods=("GET",),
+	summary="Today's Plan: visits, gatherings, and tasks for one day (scoped get_list)",
+)
 @frappe.whitelist()
 @handle_api_errors
 def today(**_kwargs):
-	q = _query("date", "da_id")
-	return success_response(data=svc.today(date=q["date"], da_id=q["da_id"]))
+	q = _query("date")
+	return success_response(data=svc.today(date=q["date"]))

@@ -174,6 +174,10 @@ scheduler_events = {
 			"da_services.services.profile.sync_registry_approvals",
 		],
 	},
+	"hourly": [
+		# Password OTPs (forgot and change): mark lapsed ones Expired, delete rows older than a day.
+		"da_services.da_services.doctype.da_password_reset_otp.da_password_reset_otp.cleanup_expired",
+	],
 	"daily": [
 		# Grant DA RBAC Assignment scopes as User Permissions on effective_from; revoke after effective_to.
 		"da_services.services.rbac_user_permissions.sync_all_user_permissions",
@@ -181,6 +185,9 @@ scheduler_events = {
 		"da_services.services.kebele_user_permissions.sync_all_user_permissions",
 		# User Permissions on User from DA Hierarchy: each user and everyone below them.
 		"da_services.services.hierarchy_user_permissions.sync_all_user_permissions",
+		# DA Master code lists (DA Position, ...) from Master Data attributes, logged in with the
+		# Master Data Sync account of DA Services Settings, as the geo sync.
+		"da_services.services.attribute_master_sync.sync_attribute_masters_scheduled",
 	],
 	"daily_long": [
 		# DA Country / Region / Zone / Woreda / Kebele masters, logged in with the

@@ -31,8 +31,8 @@ ROLE_CODES: dict[str, str] = {
 	C.ROLE_ADMIN: "Admin",
 	C.ROLE_COMMS: "CommsOfficer",
 }
-# When a user holds more than one role, the portal shows the widest one.
-PRIMARY_ROLE_ORDER = ("Admin", "Supervisor", "Executive", "DA", "CommsOfficer")
+# When a user holds more than one role, `role` is the first of theirs in this order.
+PRIMARY_ROLE_ORDER = ("Admin", "Executive", "Supervisor", "CommsOfficer", "DA")
 
 
 def role_codes_for() -> list[str]:
@@ -78,13 +78,19 @@ def hierarchy_for(user: str) -> tuple[str | None, dict]:
 def profile_for() -> dict:
 	codes = role_codes_for()
 	role = codes[0] if codes else None
-	full_name = frappe.db.get_value("User", frappe.session.user, "full_name") if frappe.session.user else None
+	user = (
+		frappe.db.get_value("User", frappe.session.user, ["full_name", "oan_login_email"], as_dict=True)
+		if frappe.session.user
+		else None
+	) or frappe._dict()
 	designation, location = hierarchy_for(frappe.session.user)
 	return {
 		"user": {
 			"id": frappe.session.user,
-			"name": full_name or frappe.session.user,
-			"email": frappe.session.user,
+			"name": user.full_name or frappe.session.user,
+			# The address the account signs in with (oan_auth_service fills it from IAM);
+			# the user id for an account without one, as before.
+			"email": user.oan_login_email or frappe.session.user,
 		},
 		"role": role,
 		"designation": designation,

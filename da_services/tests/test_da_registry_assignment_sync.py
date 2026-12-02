@@ -42,10 +42,20 @@ SETTINGS = {
 	"master_sync_login_key": "agent",
 }
 FETCH = "da_services.services.da_registry_assignment_sync.fetch_registry_record"
+TEST_POSITION = "ZZTEST_DARSYNC_DA"  # a DA Position this module owns, created and removed here
 
 
 def _email(n: int) -> str:
 	return f"{TAG}-{n}@da-test.local"
+
+
+def _position() -> str:
+	"""The test-owned DA Position code, as the registry's ``position`` carries it."""
+	if not frappe.db.exists("DA Position", TEST_POSITION):
+		frappe.get_doc(
+			{"doctype": "DA Position", "position_code": TEST_POSITION, "position_name": "Test DA position"}
+		).insert(ignore_permissions=True)
+	return TEST_POSITION
 
 
 def _cleanup():
@@ -62,6 +72,7 @@ def _cleanup():
 		for user in users:
 			frappe.delete_doc("User", user, force=True, ignore_permissions=True)
 	frappe.db.delete("User", {"da_registry_id": ("in", [DA_ID, DA_ID_2])})
+	frappe.db.delete("DA Position", {"name": TEST_POSITION})
 
 
 def _response(status=200, body=None):
@@ -270,12 +281,11 @@ class TestHierarchySync(IntegrationTestCase):
 
 	def test_the_node_is_filled_from_the_record(self):
 		user = self._user(1)
-		out = self._sync(user, position="Development Agent", country_code="ET")
+		out = self._sync(user, position=_position(), country_code="ET")
 		node = frappe.get_doc(sync.HIERARCHY, out["hierarchy"])
 		self.assertEqual(node.user, user)
-		# designation and country are not taken from the record
-		self.assertIsNone(node.designation)
-		self.assertIsNone(node.country)
+		self.assertEqual(node.designation, TEST_POSITION)  # from the record's position
+		self.assertIsNone(node.country)  # country is not taken from the record
 		self.assertEqual(
 			(node.region, node.zone, node.woreda, node.kebele),
 			("ET04", "ET04-Z01", "ET04-W01", "ET04-W01-K01"),
@@ -283,6 +293,11 @@ class TestHierarchySync(IntegrationTestCase):
 		self.assertEqual(node.parent_da_hierarchy, "All DA Hierarchy")  # no reports_to
 		self.assertEqual(node.is_group, 0)
 		self.assertEqual(self._perms(user), {user})  # only themselves
+
+	def test_a_position_not_in_da_position_leaves_designation_empty(self):
+		user = self._user(1)
+		out = self._sync(user, position="ZZTEST_NO_SUCH_POSITION")
+		self.assertIsNone(frappe.db.get_value(sync.HIERARCHY, out["hierarchy"], "designation"))
 
 	def test_reports_to_places_the_user_under_their_boss(self):
 		boss = self._user(2, username=f"{TAG}boss")
@@ -333,7 +348,7 @@ class TestHierarchySync(IntegrationTestCase):
 
 	def test_only_user_is_restricted(self):
 		user = self._user(1)
-		self._sync(user, position="Development Agent", country_code="ET")
+		self._sync(user, position=_position(), country_code="ET")
 		allows = set(frappe.get_all("User Permission", filters={"user": user}, pluck="allow"))
 		self.assertIn("User", allows)
 		self.assertNotIn(sync.HIERARCHY, allows)

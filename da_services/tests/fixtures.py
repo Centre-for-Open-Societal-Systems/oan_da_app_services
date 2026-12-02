@@ -114,6 +114,18 @@ def set_da_registry_id(user: str, da_id: str) -> None:
 	frappe.db.set_value("User", user, "da_registry_id", da_id, update_modified=False)
 
 
+def set_username(user: str, username: str | None) -> None:
+	"""Give `user` the username `username`, taking it off any other user (it is unique)."""
+	if username:
+		User = frappe.qb.DocType("User")
+		(
+			frappe.qb.update(User)
+			.set(User.username, None)
+			.where((User.username == username) & (User.name != user))
+		).run()
+	frappe.db.set_value("User", user, "username", username, update_modified=False)
+
+
 def ensure_da_user(da_id: str) -> str:
 	"""The User that holds DA Registry ID `da_id`, for a DA Kebele Assignment.
 
