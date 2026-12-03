@@ -21,7 +21,6 @@ from frappe.utils import get_datetime, getdate, today
 
 from da_services.da_services.doctype.da_administrative_area.da_administrative_area import ancestors_of
 from da_services.services import constants as C
-from da_services.services.da_lookup import caller_da_id, normalize_da_id
 
 TEMPLATE_DOCTYPE = "DA Survey Template"
 RESPONSE_DOCTYPE = "DA Survey Response"
@@ -571,22 +570,16 @@ def create_response(
 	kebele=None,
 ) -> None:
 	"""Insert one response for the survey, collected by ``da_id``: when not sent, the caller's
-	own DA-ID (User.username, else User.da_registry_id), so a DA does not have to name
-	themselves.
-
-	The collector is stored as the readable DA-ID, not the registry record UUID.
-	"""
+	own DA-ID (User.da_registry_id), so a DA does not have to name themselves."""
 	survey = frappe.get_doc(TEMPLATE_DOCTYPE, survey_id)
 	_require_assigned_to_caller(survey_id)
-	if da_id is None or (isinstance(da_id, str) and not da_id.strip()):
-		da_id = caller_da_id() or frappe.db.get_value("User", frappe.session.user, "da_registry_id")
-	da_id = normalize_da_id(da_id)
+	da_id = (da_id or "").strip() or frappe.db.get_value("User", frappe.session.user, "da_registry_id")
 	frappe.get_doc(
 		{
 			"doctype": RESPONSE_DOCTYPE,
 			"survey": survey_id,
 			"template_version": survey.template_version,
-			"da_id": da_id,
+			"da_id": (da_id or "").strip() or None,
 			"farmer_id": (farmer_id or "").strip() or None,
 			"consent": (consent or "").strip() or None,
 			"sync_state": (sync_state or "").strip() or "Synced",
@@ -602,6 +595,22 @@ def create_response(
 	).insert()
 
 
+def _readable_collector_ids(da_ids) -> dict[str, str]:
+	"""Map stored collector ids (User.da_registry_id) to the User's readable DA-ID."""
+	ids = list({str(da_id) for da_id in da_ids if da_id})
+	if not ids:
+		return {}
+	return {
+		row.da_registry_id: (row.username or "").strip().upper()
+		for row in frappe.get_all(
+			"User",
+			filters={"da_registry_id": ("in", ids)},
+			fields=["da_registry_id", "username"],
+		)
+		if (row.username or "").strip().upper().startswith("DA-")
+	}
+
+
 def list_responses(
 	survey_id: str,
 	*,
@@ -615,7 +624,11 @@ def list_responses(
 	start=0,
 ) -> tuple[list[dict], int]:
 	"""Responses the caller may read (a DA: the ones they collected), newest first."""
-	da_id = normalize_da_id(da_id, fallback_raw=True, allow_registry=False)
+	if da_id and str(da_id).strip().upper().startswith("DA-"):
+		readable = str(da_id).strip().upper()
+		stored = frappe.db.get_value("User", {"username": readable.lower()}, "da_registry_id")
+		if stored:
+			da_id = ("in", [readable, stored])
 	filters = {"survey": survey_id}
 	for field, value in (
 		("farmer_id", farmer_id),
@@ -629,7 +642,11 @@ def list_responses(
 			filters[field] = value
 	names = frappe.get_list(RESPONSE_DOCTYPE, filters=filters, pluck="name", order_by="modified desc")
 	page = names[start : start + limit]
-	return [serialize_response(frappe.get_doc(RESPONSE_DOCTYPE, n)) for n in page], len(names)
+	rows = [serialize_response(frappe.get_doc(RESPONSE_DOCTYPE, n)) for n in page]
+	readable_ids = _readable_collector_ids(row["collector_da_id"] for row in rows)
+	for row in rows:
+		row["collector_da_id"] = readable_ids.get(row["collector_da_id"], row["collector_da_id"])
+	return rows, len(names)
 
 
 def _readable_responses(survey_id: str, fields: list[str]) -> list:
@@ -804,8 +821,14 @@ def export_responses(survey_id: str) -> tuple[str, bytes]:
 		else []
 	)
 	parameters = [{"id": p.parameter_id, "prompt": p.prompt, "type": p.response_type} for p in doc.parameters]
+	readable_ids = _readable_collector_ids(r.da_id for r in responses)
 	rows = [
-		{**r, "farmer_reg_id": reg_ids.get(r.farmer_id), "answers": answers_of.get(r.name, {})}
+		{
+			**r,
+			"da_id": readable_ids.get(r.da_id, r.da_id),
+			"farmer_reg_id": reg_ids.get(r.farmer_id),
+			"answers": answers_of.get(r.name, {}),
+		}
 		for r in responses
 	]
 	return f"survey-{doc.name}-responses.xlsx", build_export_xlsx(parameters, rows)
