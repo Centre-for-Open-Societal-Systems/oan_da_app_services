@@ -106,7 +106,7 @@ def get_master_data(**kwargs):
 			),
 			token=token,
 			csrf_token=csrf,
-			sender_app=frappe.conf.get("da_registry_sender_app") or "da-services",
+			sender_app=C.SENDER_APP,
 			timeout=int(frappe.conf.get("master_data_timeout_seconds") or 20),
 		)
 		rows, page = client.get_master_data(data_type, field_name, parent, search, current_page, page_size)

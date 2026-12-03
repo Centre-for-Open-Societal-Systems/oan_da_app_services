@@ -481,6 +481,8 @@ application → Credit service (**no contract**); Plot boundary → Land Registr
 
 ### 2.18 Profile (`/profile`)
 
+Coded fields of a DA record (`salutation`, `gender`, `marital_status`, `education_tier`, `specialisation`, `position`, `qualifications[].education_level`, `family_members[].relationship`) are Master Data codes in every answer below and in `GET /me`, `GET /agents`, `GET /agents/my-team` and `GET /experts`. The screen reads each list with `GET /get_master_data?data_type=attribute&field_name=<LIST>`, caches it for a day and shows the code when a list cannot be read (`docs/da-registry-integration.md`, Codes and labels).
+
 `AGENT_PROFILE {name, role, agentId, location, email, phone, joinedOn, status}`; `AGENT_STATS {yearsOfService,
 serviceSince, kebelesAssigned, kebeles, certifications, certificationsPending}`; `LEARNING_SUMMARY {completed,
 assigned, certificationsCurrent, note, agrilearnUrl}` (read-only from Agrilearn). Demographics: locked

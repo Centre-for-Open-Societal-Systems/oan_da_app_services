@@ -98,6 +98,8 @@ def normalize_specialization(spec: str) -> str:
 	if not spec:
 		return SPEC_OTHER
 
+	# The registry gives the Master Data code (CROP_PRODUCTION): read it as words.
+	spec = spec.replace("_", " ")
 	# Normalize to title case and trim
 	spec_upper = spec.strip().upper()
 	spec_normalized = spec.strip().title()

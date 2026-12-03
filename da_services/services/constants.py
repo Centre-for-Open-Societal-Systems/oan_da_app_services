@@ -13,6 +13,10 @@ ROLE_EXECUTIVE = "Executive"
 ROLE_ADMIN = "OAN Administrator"
 ROLE_COMMS = "Communications Officer"
 
+# The sender name on every request DA Services makes to a staff API (the OpenG2P envelope's
+# sender_app_mnemonic). The same on every site.
+SENDER_APP = "da-services"
+
 # DA Kebele row created on migrate (setup/install.py) for "no Kebele"; it keeps this spelling.
 NOT_ASSIGNED_KEBELE = "Not Assigned"
 

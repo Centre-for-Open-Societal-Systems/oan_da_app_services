@@ -1,6 +1,5 @@
 """Translate registry payloads into our schemas.
 
-``to_da_reference`` reads the mock's fixture shape (FSD Part 1 data model names).
 ``registry_record_to_da_reference`` and ``profile_changes_to_change_request`` speak the
 DA Registry staff API (DA register, ``da_details_tab``). Registry field names live here
 and nowhere else.
@@ -67,13 +66,6 @@ _INT_FIELDS = ("birth_month_ec", "birth_year_ec")
 _RECORD_STATUS = {"ACTIVE": C.ACTIVE_STATUS_ACTIVE}
 
 
-def _to_label(code: str | None) -> str | None:
-	"""'CROP_PRODUCTION' -> 'Crop production'."""
-	if not code:
-		return None
-	return str(code).replace("_", " ").strip().capitalize()
-
-
 def _geo_row(record: dict, level: str) -> dict:
 	"""One level (region / zone / woreda / kebele) of geo_code_hierarchy_json."""
 	geo = record.get("geo_code_hierarchy_json")
@@ -98,17 +90,6 @@ def _geo_name(record: dict, level: str) -> str | None:
 	"""Name of one level, chain first (the *_name columns are often empty or stale)."""
 	return _geo_row(record, level).get("level_value_mnemonic") or record.get(f"{level}_name")
 
-
-# Master Data attribute of each coded DA field
-LABEL_ATTRIBUTES = {
-	"prefix": "PREFIX",
-	"gender": "GENDER",
-	"marital_status": "MARITAL_STATUS",
-	"education_level": "DA_EDUCATION_LEVEL",
-	"specialisation": "DA_SPECIALISATION",
-	"position": "DA_POSITION",
-	"relationship": "DA_RELATIONSHIP",
-}
 
 # Ethiopian calendar months, birth_month_ec 1-13
 EC_MONTHS = (
@@ -135,17 +116,6 @@ def _int(value) -> int | None:
 		return None
 
 
-def _coded(field: str, code, labels: dict[str, dict]) -> str | None:
-	"""The Master Data label of a coded value; the code as words when the list is not known."""
-	if not code:
-		return None
-	label = (labels.get(LABEL_ATTRIBUTES[field]) or {}).get(code)
-	if label:
-		return label
-	# DA_RELATIONSHIP codes carry a prefix ("REL_SON"): the words are what follows it.
-	return _to_label(code.removeprefix("REL_") if field == "relationship" else code)
-
-
 def _files(value) -> list[dict]:
 	"""A list cell of stored files, [{"document_id", "name"}] (sent as JSON text or as a list)."""
 	if isinstance(value, str):
@@ -160,19 +130,17 @@ def _files(value) -> list[dict]:
 	]
 
 
-def qualification_rows(rows, labels: dict[str, dict] | None = None) -> list[dict]:
+def qualification_rows(rows) -> list[dict]:
 	"""Education & Professional records: the main record first, then newest passout year.
 
-	A record holds the education level, the passout year and its certificates. The main
-	record is the one the registry copies into the DA record's education_level and
-	passout_year: the latest passout year (registry qualification_sync.py).
+	A record holds the education level (a DA_EDUCATION_LEVEL code), the passout year and
+	its certificates. The main record is the one the registry copies into the DA record's
+	education_level and passout_year: the latest passout year (registry qualification_sync.py).
 	"""
-	labels = labels or {}
 	out = [
 		{
 			"id": r.get("internal_record_id"),
 			"education_level": r.get("education_level"),
-			"education_level_label": _coded("education_level", r.get("education_level"), labels),
 			"passout_year": _int(r.get("passout_year")),
 			"certificates": _files(r.get("certificates")),
 			"is_main": False,
@@ -185,35 +153,27 @@ def qualification_rows(rows, labels: dict[str, dict] | None = None) -> list[dict
 	return out
 
 
-def dependent_rows(rows, labels: dict[str, dict] | None = None) -> list[dict]:
-	"""Family members / dependents of the DA, as the registry holds them (no status there)."""
-	labels = labels or {}
+def dependent_rows(rows) -> list[dict]:
+	"""Family members / dependents of the DA, as the registry holds them (no status there).
+	``relationship`` is a DA_RELATIONSHIP code."""
 	return [
 		{
 			"id": r.get("internal_record_id"),
 			"name": r.get("member_name"),
 			"relationship": r.get("relationship"),
-			"relationship_label": _coded("relationship", r.get("relationship"), labels),
 			"date_of_birth": r.get("date_of_birth") or None,
 		}
 		for r in rows or []
 	]
 
 
-def registry_record_to_da_reference(record: dict, labels: dict[str, dict] | None = None) -> DAReference:
+def registry_record_to_da_reference(record: dict) -> DAReference:
 	"""A DA record from get_tab_records (da_details_tab) -> DAReference.
 
-	``labels`` maps a Master Data attribute (DA_POSITION...) to {value_id: value_display};
-	without it a code is shown as words ("CROP_PRODUCTION" -> "Crop production").
+	Coded fields (prefix, gender, marital status, education level, specialisation, position)
+	are passed on as the registry holds them: Master Data codes. The screen reads their
+	labels from Master Data (GET /get_master_data?data_type=attribute).
 	"""
-	labels = labels or {}
-
-	def label(field: str) -> str | None:
-		code = record.get(field)
-		if not code:
-			return None
-		return (labels.get(LABEL_ATTRIBUTES[field]) or {}).get(code) or _to_label(code)
-
 	name_parts = (record.get("first_name"), record.get("middle_name"), record.get("last_name"))
 	month = _int(record.get("birth_month_ec"))
 	return DAReference(
@@ -226,28 +186,28 @@ def registry_record_to_da_reference(record: dict, labels: dict[str, dict] | None
 		zone=_geo_level(record, "zone"),
 		woreda=_geo_level(record, "woreda"),
 		kebele=record.get("geo_lowest_level_value_id") or _geo_level(record, "kebele"),
-		education_tier=label("education_level"),
+		education_tier=record.get("education_level") or None,
 		# The registry checks Fayda ID uniqueness only; it holds no verification status.
 		fayda_status=None,
 		phone=record.get("mobile_number"),
-		specialisation=label("specialisation"),
+		specialisation=record.get("specialisation") or None,
 		joined_at=record.get("joined_date"),
 		email=record.get("email"),
-		salutation=label("prefix"),
+		salutation=record.get("prefix") or None,
 		first_name=record.get("first_name"),
 		# The registry keeps the father's name in middle_name, the grandfather's in last_name.
 		father_name=record.get("middle_name"),
 		grandfather_name=record.get("last_name"),
 		fayda_id=record.get("foundational_id"),
-		gender=label("gender"),
-		marital_status=label("marital_status"),
+		gender=record.get("gender") or None,
+		marital_status=record.get("marital_status") or None,
 		birth_month_ec=month,
 		birth_month_name=EC_MONTHS[month - 1] if month and 1 <= month <= 13 else None,
 		birth_year_ec=_int(record.get("birth_year_ec")),
 		telegram_number=record.get("telegram_number"),
 		alternate_number=record.get("alternate_number"),
 		home_address=record.get("address_line_1") or None,
-		position=label("position"),
+		position=record.get("position") or None,
 		position_code=record.get("position") or None,
 		reports_to=record.get("reports_to") or None,
 		passout_year=_int(record.get("passout_year")),
@@ -260,8 +220,8 @@ def registry_record_to_da_reference(record: dict, labels: dict[str, dict] | None
 		# The photo's link from a read lives about an hour; the document id stays.
 		photo_url=record.get("record_image_url") or None,
 		photo_document_id=record.get("record_image_document_id") or None,
-		qualifications=qualification_rows(record.get("_qualifications"), labels),
-		dependents=dependent_rows(record.get("_dependents"), labels),
+		qualifications=qualification_rows(record.get("_qualifications")),
+		dependents=dependent_rows(record.get("_dependents")),
 		record_id=record.get("internal_record_id") or None,
 		record_status=record.get("record_status") or None,
 		last_approved_at=record.get("last_approved_at") or None,
@@ -294,57 +254,3 @@ def profile_changes_to_change_request(changes: dict) -> tuple[str, dict]:
 			value = int(value)
 		fields[field] = value
 	return section, fields
-
-
-def mock_record_id(da_id: str) -> str:
-	"""The record id the mock registry gives a fixture DA that names none."""
-	return f"rec-{da_id}"
-
-
-def to_da_reference(payload: dict) -> DAReference:
-	return DAReference(
-		da_id=str(payload["da_id"]),
-		full_name=payload.get("full_name") or "",
-		active_status=payload.get("active_status") or "",
-		approval_status=payload.get("approval_status") or "",
-		region=payload.get("region"),
-		zone=payload.get("zone"),
-		woreda=payload.get("woreda"),
-		kebele=payload.get("assigned_kebele") or payload.get("kebele"),
-		education_tier=payload.get("education_tier"),
-		fayda_status=payload.get("fayda_status"),
-		phone=payload.get("phone"),
-		specialisation=payload.get("specialisation"),
-		joined_at=payload.get("joined_at") or payload.get("joined_on"),
-		farmer_count=int(payload["farmer_count"]) if payload.get("farmer_count") is not None else None,
-		email=payload.get("email"),
-		telegram_number=payload.get("telegram_number"),
-		alternate_number=payload.get("alternate_number"),
-		home_address=payload.get("home_address"),
-		language=payload.get("language"),
-		photo_url=payload.get("photo_url"),
-		photo_document_id=payload.get("photo_document_id"),
-		qualifications=[dict(q) for q in payload.get("qualifications") or []],
-		dependents=[dict(d) for d in payload.get("dependents") or []],
-		salutation=payload.get("salutation"),
-		first_name=payload.get("first_name"),
-		father_name=payload.get("father_name"),
-		grandfather_name=payload.get("grandfather_name"),
-		fayda_id=payload.get("fayda_id"),
-		gender=payload.get("gender"),
-		marital_status=payload.get("marital_status"),
-		birth_month_ec=_int(payload.get("birth_month_ec")),
-		birth_year_ec=_int(payload.get("birth_year_ec")),
-		position=payload.get("position"),
-		position_code=payload.get("position_code"),
-		reports_to=payload.get("reports_to"),
-		passout_year=_int(payload.get("passout_year")),
-		record_id=payload.get("record_id") or mock_record_id(str(payload["da_id"])),
-		record_status=payload.get("record_status")
-		or ("ACTIVE" if payload.get("active_status") == C.ACTIVE_STATUS_ACTIVE else "INACTIVE"),
-		last_approved_at=payload.get("last_approved_at"),
-		last_approved_by=payload.get("last_approved_by"),
-		source=payload.get("source"),
-		source_version=str(payload["version"]) if payload.get("version") is not None else None,
-		fetched_at=datetime.now(UTC),
-	)

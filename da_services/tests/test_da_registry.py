@@ -1,21 +1,25 @@
 """DA Registry client boundary: mock behaviour, factory, and the v1 read endpoint."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
 from da_services.api.v1 import da as da_api
+from da_services.integrations.da_registry import client as registry_client
 from da_services.integrations.da_registry.client import (
 	DANotFound,
 	DARegistryContractPending,
 	DARegistryError,
+	DARegistryNotConfigured,
 	get_client,
 )
 from da_services.integrations.da_registry.http import HttpDARegistryClient
-from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.integrations.da_registry.schemas import LifecycleOutcome
 from da_services.services import constants as C
 from da_services.services.da_lookup import get_da_reference
+from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import da_registry_settings
 
 SUPERVISOR = "test-supervisor2@da.local"
@@ -76,36 +80,22 @@ class TestMockClient(IntegrationTestCase):
 
 
 class TestClientFactory(IntegrationTestCase):
-	def test_default_backend_is_mock(self):
+	def test_the_suite_is_answered_by_its_own_registry(self):
 		MockDARegistryClient.reset()
 		self.assertIsInstance(get_client(), MockDARegistryClient)
 		self.assertIs(get_client(), get_client())  # shared instance
 
-	def test_http_backend_needs_url_and_service_account(self):
-		keys = ("da_registry_backend", "da_registry_auth", "da_registry_keycloak")
-		saved = {k: frappe.conf.get(k) for k in keys}
-		try:
-			frappe.conf.da_registry_backend = "http"
-			frappe.conf.da_registry_auth = "service"
-			frappe.conf.da_registry_keycloak = {
-				"token_url": "https://kc/t",
-				"client_id": "c",
-				"client_secret": "s",
-			}
-			# the registry's host and register id are DA Services Settings
-			with da_registry_settings(None, None, None), self.assertRaises(DARegistryError):
-				get_client()
+	def test_a_site_calls_the_registry_of_its_settings(self):
+		# site_config.json chooses neither a backend nor whose token is sent
+		conf = {"da_registry_backend": "mock", "da_registry_auth": "service"}
+		with patch.object(registry_client, "test_double", None), patch.dict(frappe.conf, conf):
+			with da_registry_settings(None, None, None), self.assertRaises(DARegistryNotConfigured):
+				get_client()  # no fixtures to fall back on: the site is told what to fill in
 			with da_registry_settings("https://registry.example", "register-1"):
 				self.assertIsInstance(get_client(), HttpDARegistryClient)
-				frappe.conf.da_registry_keycloak = {}
-				with self.assertRaises(DARegistryError):
-					get_client()
-		finally:
-			for k, v in saved.items():
-				frappe.conf[k] = v
 
 	def test_http_backend_has_no_lifecycle_api_yet(self):
-		client = HttpDARegistryClient("https://registry.example", keycloak={})
+		client = HttpDARegistryClient("https://registry.example")
 		outcome = LifecycleOutcome("DA-000001", "Leave", "On-leave", today(), "r", "sup", "ref-1")
 		with self.assertRaises(DARegistryContractPending):
 			client.push_lifecycle_outcome(outcome)

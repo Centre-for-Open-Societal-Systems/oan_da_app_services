@@ -147,7 +147,7 @@ children even if Master Data ignores the filter. If it does ignore it, a page ca
 | Setting | Where | Default | Purpose |
 |---|---|---|---|
 | `master_data_domain` | DA Services Settings (single doctype) | none, required | Master Data host (`master-data.example.org`) or full URL. A bare host gets `https://` |
-| `da_registry_sender_app` | `site_config.json` | `da-services` | `sender_app_mnemonic` sent to Master Data |
+| sender name | constant (`constants.SENDER_APP`) | `da-services` | `sender_app_mnemonic` sent to Master Data; the same on every site |
 | `master_data_timeout_seconds` | `site_config.json` | `20` | Timeout of each call to Master Data |
 
 ## Errors

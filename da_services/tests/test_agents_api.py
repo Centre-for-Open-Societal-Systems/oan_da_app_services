@@ -8,8 +8,8 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
 
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
-from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
+from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import set_da_registry_id, set_username
 
 # Test users
@@ -198,12 +198,12 @@ class TestAgentsAPI(IntegrationTestCase):
 	def test_filter_by_education_tier(self):
 		"""Filter: education_tier parameter filters DAs correctly."""
 		frappe.set_user(ADMIN)
-		response = frappe.call("da_services.api.v1.agents.list_agents", education_tier="Degree")
+		response = frappe.call("da_services.api.v1.agents.list_agents", education_tier="DEGREE")
 
 		self.assertEqual(response["status"], "success")
 		agents = response["data"]["agents"]
 
-		# DA-000002 and DA-000004 have Degree
+		# DA-000002 and DA-000004 have DEGREE (a DA_EDUCATION_LEVEL code)
 		agent_ids = {a["da_id"] for a in agents}
 		self.assertEqual(agent_ids, {"DA-000002", "DA-000004"})
 
@@ -252,13 +252,13 @@ class TestAgentsAPI(IntegrationTestCase):
 		self.assertEqual(response["status"], "error")
 		self.assertIn("fayda_status", response["message"].lower())
 
-	def test_invalid_education_tier_validation(self):
-		"""Validation: Invalid education_tier returns an error response."""
+	def test_an_education_tier_no_da_holds_lists_nobody(self):
+		"""education_tier is a Master Data code, matched as given: an unknown one is not an error."""
 		frappe.set_user(ADMIN)
 
 		response = frappe.call("da_services.api.v1.agents.list_agents", education_tier="Unknown")
-		self.assertEqual(response["status"], "error")
-		self.assertIn("education_tier", response["message"].lower())
+		self.assertEqual(response["status"], "success")
+		self.assertEqual(response["data"]["agents"], [])
 
 	# ========== Search Tests ==========
 
@@ -685,10 +685,10 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual((data["areas"], data["ids"]), (["ET04-W01-K07"], {"DA-000002"}))
 
 	def test_filter_by_specialisation(self):
-		data = self._team(ADMIN, specialisation="Crop production,Livestock")
+		data = self._team(ADMIN, specialisation="CROP_PRODUCTION,LIVESTOCK")
 		self.assertEqual(data["ids"], {"DA-000001", "DA-000002", "DA-000004"})
 		facets = {f["value"]: f["count"] for f in self._team(SUP_W02)["facets"]["specialisation"]}
-		self.assertEqual(facets, {"Natural resources": 1, "Crop production": 1})
+		self.assertEqual(facets, {"NATURAL_RESOURCES": 1, "CROP_PRODUCTION": 1})
 
 	def test_reports_to_is_the_callers_boss(self):
 		self.assertEqual(self._team(DA1)["reports_to"]["user"], SUP_W01)
