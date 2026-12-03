@@ -109,14 +109,7 @@ def serialize(doc) -> dict:
 		out["advisory_qa"] = [
 			{"question": r.question, "answer": r.answer} for r in (doc.get("advisory_qa") or [])
 		]
-		out["attachments"] = [
-			{
-				"file": r.file,
-				"kind": r.kind,
-				"captured_at": r.captured_at.isoformat() if r.captured_at else None,
-			}
-			for r in (doc.get("attachments") or [])
-		]
+		out["attachments"] = [_attachment_dict(r) for r in (doc.get("attachments") or [])]
 		out["specializations"] = [r.specialization for r in (doc.get("specializations") or [])]
 	return out
 
@@ -437,16 +430,119 @@ def validate_evidence(content: bytes, filename: str) -> str:
 	return kind
 
 
+EVIDENCE_MIME = {
+	"jpg": "image/jpeg",
+	"jpeg": "image/jpeg",
+	"png": "image/png",
+	"webp": "image/webp",
+	"pdf": "application/pdf",
+}
+
+
 def _attachment_dict(row) -> dict:
+	"""FE shape: id for view URL, name = original file name for display."""
+	file_url = row.file or ""
+	file_name = frappe.db.get_value("File", {"file_url": file_url}, "file_name") if file_url else None
+	if not file_name:
+		file_name = file_url.rsplit("/", 1)[-1] if file_url else ""
 	return {
-		"name": row.name,
-		"file": row.file,
+		"id": row.name,
+		"name": file_name,
+		"file": file_url,
 		"kind": row.kind,
 		"content_hash": row.content_hash,
 		"captured_at": row.captured_at.isoformat() if row.captured_at else None,
 		"gps": {"lat": row.gps_lat, "lng": row.gps_lng},
 		"sync_state": row.sync_state,
 	}
+
+
+def list_attachments(visit_id: str) -> list[dict]:
+	"""Evidence rows on a visit, table order (DocPerm via get_doc)."""
+	doc = frappe.get_doc("DA Visit", visit_id)
+	return [_attachment_dict(r) for r in (doc.get("attachments") or [])]
+
+
+def _attachment_content(row, not_found: str) -> tuple[dict, bytes, str]:
+	"""Meta, bytes and mime_type for one attachment row (File read after the caller's check)."""
+	meta = _attachment_dict(row)
+	file_id = frappe.db.get_value("File", {"file_url": row.file}, "name") if row.file else None
+	if not file_id:
+		frappe.throw(_(not_found), frappe.DoesNotExistError)
+	# File insert used ignore_permissions; read the bytes the same way after Visit/farmer check.
+	file_doc = frappe.get_doc("File", file_id)
+	content = file_doc.get_content(encodings=[])
+	if isinstance(content, str):
+		content = content.encode()
+	ext = meta["name"].rsplit(".", 1)[-1].lower() if "." in meta["name"] else ""
+	return meta, content, EVIDENCE_MIME.get(ext, "application/octet-stream")
+
+
+def read_attachment(visit_id: str, attachment_id: str) -> tuple[dict, bytes, str]:
+	"""Attachment meta, bytes, and mime_type when the id is on this visit.
+
+	Visit access is enforced by get_doc. File DocPerm is not Visit DocPerm; the File
+	is loaded after that check (same privilege boundary as attach insert).
+	"""
+	doc = frappe.get_doc("DA Visit", visit_id)
+	row = next((r for r in (doc.get("attachments") or []) if r.name == attachment_id), None)
+	if row is None:
+		frappe.throw(
+			_("Document {0} not found on visit {1}.").format(attachment_id, visit_id),
+			frappe.DoesNotExistError,
+		)
+	return _attachment_content(row, _("Document {0} not found on visit {1}.").format(attachment_id, visit_id))
+
+
+def list_farmer_attachments(farmer_id: str, *, limit: int = 50, start: int = 0) -> list[dict]:
+	"""Every visit document of a farmer, newest first, whoever planned the visit.
+
+	No DocPerm, User Permission or role filter (same farmer-profile contract as Advisory):
+	rows are found by the parent ``DA Visit.farmer_id`` across all of the farmer's visits.
+	Each row carries ``visit_id`` and ``farmer_id`` alongside the attachment fields.
+	"""
+	visit_names = frappe.get_all("DA Visit", filters={"farmer_id": farmer_id}, pluck="name")
+	if not visit_names:
+		return []
+	rows = frappe.get_all(
+		"DA Visit Attachment",
+		filters={"parent": ("in", visit_names), "parenttype": "DA Visit", "parentfield": "attachments"},
+		fields=[
+			"name",
+			"file",
+			"kind",
+			"content_hash",
+			"captured_at",
+			"gps_lat",
+			"gps_lng",
+			"sync_state",
+			"parent",
+		],
+		order_by="captured_at desc, creation desc",
+		limit_page_length=max(1, min(int(limit), 500)),
+		limit_start=max(0, int(start)),
+	)
+	return [{**_attachment_dict(r), "visit_id": r.parent, "farmer_id": farmer_id} for r in rows]
+
+
+def read_farmer_attachment(farmer_id: str, attachment_id: str) -> tuple[dict, bytes, str]:
+	"""A farmer's visit document by id, regardless of visit scope (see list_farmer_attachments)."""
+	row = frappe.db.get_value(
+		"DA Visit Attachment",
+		attachment_id,
+		["name", "file", "kind", "content_hash", "captured_at", "gps_lat", "gps_lng", "sync_state", "parent"],
+		as_dict=True,
+	)
+	if not row or frappe.db.get_value("DA Visit", row.parent, "farmer_id") != farmer_id:
+		frappe.throw(
+			_("Document {0} not found for farmer {1}.").format(attachment_id, farmer_id),
+			frappe.DoesNotExistError,
+		)
+	meta, content, mime_type = _attachment_content(
+		row, _("Document {0} not found for farmer {1}.").format(attachment_id, farmer_id)
+	)
+	meta.update({"visit_id": row.parent, "farmer_id": farmer_id})
+	return meta, content, mime_type
 
 
 def add_attachment(
