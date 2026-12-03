@@ -295,7 +295,9 @@ def list_my_team(
 	Each agent has the _da_reference_to_team_dict fields: no active status, education tier or
 	approval status. Each also has check_in / check_out for the site day: the first Punch In and
 	last Punch Out of today on DA Attendance Punch, joined on the agent's User (``user``);
-	null when the DA has not punched today (or has no bound User).
+	null when the DA has not punched today (or has no bound User). Each also has farmer_count:
+	the ``farmer_count`` of the agent's DA Hierarchy node (set daily by the hierarchy farmer
+	count sync), null when the agent has no bound User or no node.
 
 	Two roles get an area instead of a subtree:
 	- a Supervisor: every Development Agent posted to their Woreda (team "woreda"); the Woreda is
@@ -379,6 +381,21 @@ def list_my_team(
 				agent["check_in"] = get_time(punch.punched_time).strftime("%H:%M:%S")
 			elif punch.action == "Punch Out":
 				agent["check_out"] = get_time(punch.punched_time).strftime("%H:%M:%S")
+
+	# farmer_count of each agent's DA Hierarchy node (named after its user) for this page;
+	# null when the agent has no bound User or no node.
+	counts = {}
+	if by_user:
+		counts = dict(
+			frappe.get_all(
+				"DA Hierarchy",
+				filters={"name": ("in", list(by_user))},
+				fields=["name", "farmer_count"],
+				as_list=True,
+			)
+		)
+	for agent in result["agents"]:
+		agent["farmer_count"] = counts.get(agent.get("user"))
 
 	return {
 		"team": team,

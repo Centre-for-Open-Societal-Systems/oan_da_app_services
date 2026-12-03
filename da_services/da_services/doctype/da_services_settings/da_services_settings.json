@@ -48,7 +48,7 @@
    "label": "Master Data Domain"
   },
   {
-   "description": "Account the daily geo master sync (DA Country / Region / Zone / Woreda / Kebele) logs in with through SSO. Its access token and CSRF token are sent to Master Data.",
+   "description": "Account the daily syncs log in with through SSO. The geo master sync (DA Country / Region / Zone / Woreda / Kebele) sends its access token and CSRF token to Master Data; the DA Hierarchy farmer count sync sends them to the Farmer Registry.",
    "fieldname": "sec_master_sync",
    "fieldtype": "Section Break",
    "label": "Master Data Sync"
@@ -266,7 +266,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-02 14:00:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Services Settings",
