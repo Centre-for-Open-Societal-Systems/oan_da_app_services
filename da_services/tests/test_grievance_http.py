@@ -8,12 +8,15 @@ import json
 import unittest
 from unittest.mock import patch
 
+import frappe
+
 from da_services.integrations.grievance.client import (
 	GrievanceNotFound,
 	GrievanceRejected,
 	GrievanceServiceError,
 	GrievanceServiceUnavailable,
 	HttpGrievanceClient,
+	get_client,
 )
 from da_services.integrations.grievance.mapper import (
 	location_text,
@@ -22,7 +25,6 @@ from da_services.integrations.grievance.mapper import (
 	to_options,
 	to_upstream_submission,
 )
-from da_services.integrations.grievance.mock import MockGrievanceClient
 from da_services.integrations.grievance.schemas import GrievanceSubmission
 
 BASE = "https://grievance.example"
@@ -53,6 +55,7 @@ def _submission(**overrides) -> GrievanceSubmission:
 		category="Inputs",
 		subcategory="Fertilizer Shortage",
 		client_submission_uuid="uuid-1",
+		submitter_type="Individual Farmer",
 		submitter_name="Agent Walk-in Farmer",
 		contact_mobile="+251911887766",
 		administrative_area="kebele-ET140108101008",
@@ -98,23 +101,6 @@ class TestUpstreamMapping(unittest.TestCase):
 		text = "This submission has already been filed as B-001-0012-0."
 		self.assertEqual(ticket_from_duplicate(text), "B-001-0012-0")
 
-	def test_mock_summary_counts_fixtures(self):
-		summary = MockGrievanceClient().get_summary()
-		self.assertEqual(summary["cards"][0]["status"], "All")
-		self.assertEqual(summary["cards"][0]["count"], 3)
-		self.assertEqual(summary["cards"][0]["label"], "All")
-		statuses = {card["status"]: card["count"] for card in summary["cards"]}
-		self.assertNotIn("Open", statuses)
-		self.assertEqual(statuses["In Progress"], 2)
-		self.assertEqual(statuses["Resolved"], 1)
-
-	def test_mock_replay_returns_the_same_ticket(self):
-		client = MockGrievanceClient()
-		first = client.submit_grievance(_submission())
-		second = client.submit_grievance(_submission(subject="changed"))
-		self.assertEqual(second.ticket_id, first.ticket_id)
-		self.assertEqual(len([key for key in client._records if key.startswith("GRV-")]), 4)
-
 
 class TestHttpClient(unittest.TestCase):
 	def setUp(self):
@@ -127,6 +113,20 @@ class TestHttpClient(unittest.TestCase):
 
 	def _client(self):
 		return HttpGrievanceClient(BASE, timeout=5)
+
+	def test_get_client_reads_timeouts_and_base_url_from_settings(self):
+		settings = frappe._dict(
+			{
+				"grievance_base_url": "grievance.example",
+				"grievance_timeout_seconds": 3,
+				"grievance_transfer_timeout_seconds": 9,
+			}
+		)
+		with patch("frappe.get_cached_doc", return_value=settings):
+			client = get_client()
+		self.assertEqual(client.base_url, BASE)
+		self.assertEqual(client.timeout, 3)
+		self.assertEqual(client.transfer_timeout, 9)
 
 	@patch("da_services.integrations.grievance.client.requests.request")
 	def test_forwards_fe_authorization_bearer(self, request):

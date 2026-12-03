@@ -11,9 +11,11 @@ The base URL is ``grievance_base_url`` on DA Services Settings. See
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import replace
 
 import frappe
 import requests
+from frappe.utils import cint
 
 from da_services.services.utils import SETTINGS_DOCTYPE, StaffAPIError, base_url_from_domain
 
@@ -136,8 +138,16 @@ class GrievanceClient(ABC):
 		"""The bytes of one attachment. The service refuses until its virus scan is Clean."""
 
 
-# An upload or a download moves up to 10 MB a file, so it gets longer than a JSON call.
-_TRANSFER_TIMEOUT_SECONDS = 120
+# Defaults only: get_client() passes the DA Services Settings values. An upload or a
+# download moves up to 10 MB a file, so it gets longer than a JSON call.
+_DEFAULT_TIMEOUT_SECONDS = 20
+_DEFAULT_TRANSFER_TIMEOUT_SECONDS = 120
+_FALLBACK_MIME_TYPE = "application/octet-stream"
+
+
+def _file_parts(files: list[EvidenceFile]) -> list:
+	"""Multipart parts for an upload: every file under ``files``."""
+	return [("files", (f.file_name, f.content, f.mime_type or _FALLBACK_MIME_TYPE)) for f in files]
 
 
 def _query_param(value) -> str | None:
@@ -156,9 +166,16 @@ def _query_param(value) -> str | None:
 class HttpGrievanceClient(GrievanceClient):
 	"""Live client. Paths and the walk-in body follow the grievance collection."""
 
-	def __init__(self, base_url: str, timeout: int = 20):
+	def __init__(
+		self,
+		base_url: str,
+		timeout: int = _DEFAULT_TIMEOUT_SECONDS,
+		transfer_timeout: int = _DEFAULT_TRANSFER_TIMEOUT_SECONDS,
+	):
 		self.base_url = base_url.rstrip("/")
 		self.timeout = timeout
+		# A transfer never gets less time than a plain call.
+		self.transfer_timeout = max(timeout, transfer_timeout)
 
 	def _request(self, method: str, path: str, *, params=None, json_body=None, auth: bool = True):
 		return self._handle_response(self._send(method, path, params=params, json_body=json_body, auth=auth))
@@ -226,10 +243,21 @@ class HttpGrievanceClient(GrievanceClient):
 		return data if data is not None else {}
 
 	def submit_grievance(self, submission: GrievanceSubmission) -> GrievanceResult:
+		"""POST /v1/grievances. JSON when there are no files; multipart when there are."""
+		body = to_upstream_submission(submission)
+		kwargs = (
+			{
+				"form": body,
+				"files": _file_parts(submission.files),
+				"timeout": self.transfer_timeout,
+			}
+			if submission.files
+			else {"json_body": body}
+		)
 		try:
-			data = self._request("POST", "/v1/grievances", json_body=to_upstream_submission(submission))
+			data = self._handle_response(self._send("POST", "/v1/grievances", **kwargs))
 		except GrievanceAlreadyFiled as exc:
-			return to_grievance_result(
+			result = to_grievance_result(
 				{
 					"accepted": True,
 					"ticket_id": exc.ticket_number,
@@ -237,6 +265,12 @@ class HttpGrievanceClient(GrievanceClient):
 					"message": "Already submitted",
 				}
 			)
+			if submission.files:
+				# The evidence is already on the original ticket; say so with its real
+				# rows. list_attachments returns mapped rows, so attach them on a copy
+				# of the result instead of mapping them a second time.
+				return replace(result, attachments=self.list_attachments(exc.ticket_number))
+			return result
 		if not isinstance(data, dict):
 			data = {}
 		return to_grievance_result({"accepted": True, "message": "Grievance submitted", **data})
@@ -359,15 +393,12 @@ class HttpGrievanceClient(GrievanceClient):
 		self, ticket_id: str, files: list[EvidenceFile], *, document_type: str | None = None
 	) -> list[dict]:
 		"""POST /v1/grievances/{ticket}/attachments, multipart, every file under ``files``."""
-		parts = [
-			("files", (f.file_name, f.content, f.mime_type or "application/octet-stream")) for f in files
-		]
 		response = self._send(
 			"POST",
 			f"/v1/grievances/{ticket_id}/attachments",
-			files=parts,
+			files=_file_parts(files),
 			form={"document_type": document_type} if document_type else None,
-			timeout=max(self.timeout, _TRANSFER_TIMEOUT_SECONDS),
+			timeout=self.transfer_timeout,
 		)
 		return [to_attachment(row) for row in self._handle_response(response)]
 
@@ -380,24 +411,23 @@ class HttpGrievanceClient(GrievanceClient):
 		response = self._send(
 			"GET",
 			f"/v1/attachments/{attachment_id}/view",
-			timeout=max(self.timeout, _TRANSFER_TIMEOUT_SECONDS),
+			timeout=self.transfer_timeout,
 		)
 		if response.status_code >= 400:
 			self._handle_response(response)  # raises: not found, refused, or unavailable
 		return response.content
 
 
-def _base_url_from_settings() -> str:
-	"""Bare host or full URL from DA Services Settings → normalized base URL."""
+def get_client() -> GrievanceClient:
+	"""HTTP client from DA Services Settings: base URL and both timeouts, read once."""
+	settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
 	try:
-		return base_url_from_domain(
-			frappe.db.get_single_value(SETTINGS_DOCTYPE, "grievance_base_url"),
-			"Grievance Base URL",
-		)
+		base_url = base_url_from_domain(settings.get("grievance_base_url"), "Grievance Base URL")
 	except StaffAPIError as exc:
 		raise GrievanceServiceError(str(exc)) from exc
-
-
-def get_client() -> GrievanceClient:
-	"""HTTP client against ``grievance_base_url`` on DA Services Settings."""
-	return HttpGrievanceClient(_base_url_from_settings())
+	return HttpGrievanceClient(
+		base_url,
+		timeout=cint(settings.get("grievance_timeout_seconds")) or _DEFAULT_TIMEOUT_SECONDS,
+		transfer_timeout=cint(settings.get("grievance_transfer_timeout_seconds"))
+		or _DEFAULT_TRANSFER_TIMEOUT_SECONDS,
+	)

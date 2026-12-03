@@ -15,6 +15,10 @@
   "da_registry_form_register_id",
   "da_registry_tab_id",
   "grievance_base_url",
+  "grievance_max_files",
+  "grievance_max_file_size_mb",
+  "grievance_timeout_seconds",
+  "grievance_transfer_timeout_seconds",
   "sec_master_sync",
   "master_sync_username",
   "master_sync_password",
@@ -94,6 +98,34 @@
    "fieldname": "grievance_base_url",
    "fieldtype": "Data",
    "label": "Grievance Base URL"
+  },
+  {
+   "default": "10",
+   "description": "Maximum evidence files accepted in one grievance create or attachment upload request. The Grievance Service may still refuse a case that already carries files.",
+   "fieldname": "grievance_max_files",
+   "fieldtype": "Int",
+   "label": "Grievance Max Files Per Request"
+  },
+  {
+   "default": "10",
+   "description": "Maximum size of one evidence file, in MB, accepted by grievance create or attachment upload requests before they are sent to the Grievance Service.",
+   "fieldname": "grievance_max_file_size_mb",
+   "fieldtype": "Int",
+   "label": "Grievance Max File Size (MB)"
+  },
+  {
+   "default": "20",
+   "description": "Timeout in seconds for Grievance Service calls that do not move evidence files.",
+   "fieldname": "grievance_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Grievance Timeout (Seconds)"
+  },
+  {
+   "default": "120",
+   "description": "Timeout in seconds for Grievance Service calls that upload or download evidence files.",
+   "fieldname": "grievance_transfer_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Grievance Transfer Timeout (Seconds)"
   },
   {
    "fieldname": "farmer_registry_domain",
