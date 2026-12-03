@@ -358,6 +358,7 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 |---|---|---|
 | Supervisor card `{name, title, woreda, phone, email}` | `GET /my-team` → `supervisor` | Registry (Woreda supervisor) + our RBAC assignment |
 | Team table: `fullName, daId, kebele, specialisation, educationTier, farmerCount, activeStatus, phone, joinedAt` (same Woreda, not Separated, me first) | same → `members[]` | Registry projection (DA Agent Reference) |
+| Today's attendance per team member | `GET /agents/my-team` → each agent's `check_in` / `check_out` (`HH:MM:SS` or `null`; first Punch In / last Punch Out of the site day, joined on the agent's `user`) | ours: DA Attendance Punch |
 
 Read-only; no row links. Requires the Registry projection to carry `phone`, `specialisation`, `joined_at`,
 `farmer_count` (added to `DAReference` in DA-197; mock values until the registry contract lands).
@@ -522,6 +523,7 @@ Postman: `postman/AttendancePunches/`.
 | Today status / button | `GET /attendance-punches/today` → `next_action` | ours |
 | Punch In / Punch Out | `POST /attendance-punches {action, punched_date, punched_time, geo?, lat?, lng?}` | ours |
 | Team / self attendance list | `GET /attendance-punches?user=` (required) + `from_date`+`to_date` (omit both → today) + optional geo/`da_id` → `{user_name, kebele, status, check_in, check_out, hours_logged}` | ours |
+| My Team daily attendance | `GET /agents/my-team` → each agent's `check_in` / `check_out` for the site day (no date parameter; punch `da_id` is stamped from `User.username`) | ours: DA Attendance Punch |
 
 ### 2.19 Notifications
 

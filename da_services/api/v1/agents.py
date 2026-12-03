@@ -238,6 +238,8 @@ def list_my_team(
 	                    "full_name": "Abebe Kebede",
 	                    "woreda": "ET04-W01",
 	                    "kebele": "ET04-W01-K03",
+	                    "check_in": "08:51:00",
+	                    "check_out": null,
 	                    ...
 	                }
 	            ],
@@ -254,6 +256,10 @@ def list_my_team(
 	is the DA's own node; null for "none". areas: the Woreda codes for "woreda", the Kebele code
 	for "kebele", else []. reports_to is the caller's boss (their parent DA Hierarchy node, same
 	shape as root); null at the top of the tree or with no node.
+
+	Each agent also carries check_in / check_out for the site day (no date parameter): the first
+	Punch In and last Punch Out of today from DA Attendance Punch, joined on the agent's user;
+	"HH:MM:SS" or null when the DA has not punched today (or has no bound User).
 
 	active_status, education_tier and approval_status are left out of this list: not on each agent,
 	not in the facets, and not accepted as filters (GET /agents still has them).
