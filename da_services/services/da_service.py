@@ -3,7 +3,8 @@
 DA listing with filters, search, paging and filter facets:
 - list_agents / search_agents: every DA the registry returns
 - list_my_team / my_team_tree: the signed-in user's team from the DA Hierarchy (Admin: the
-  whole tree; a manager: their reports; a DA: their boss's reports)
+  whole tree; a manager: their reports; a DA: their boss's reports, read from the DA Hierarchy
+  alone)
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from frappe.utils import get_time, getdate
 
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
 from da_services.integrations.da_registry.client import get_client
+from da_services.integrations.da_registry.schemas import DAReference
 from da_services.services import constants as C
 from da_services.utils.permissions import granted_areas
 
@@ -202,8 +204,6 @@ TEAM_SELF = "self"
 TEAM_NONE = "none"
 # A Supervisor's list: the Development Agents posted to the Supervisor's Woreda(s).
 TEAM_WOREDA = "woreda"
-# A DA's list: the Development Agents posted to the DA's own Kebele.
-TEAM_KEBELE = "kebele"
 _NODE_FIELDS = [
 	"name",
 	"user",
@@ -283,7 +283,8 @@ def list_my_team(
 	caller's reports (every level) for someone with people under them, and the caller's boss's
 	reports (the caller included) for a DA. Each team member with a DA record
 	(User.username) is listed with that record from the DA Registry; an Admin gets every
-	DA the registry returns.
+	DA the registry returns. A DA's list is read from the DA Hierarchy alone (no registry
+	call): see _hierarchy_das.
 
 	Args:
 	    search: Search by DA-ID or full name (case-insensitive partial match)
@@ -299,18 +300,18 @@ def list_my_team(
 	the ``farmer_count`` of the agent's DA Hierarchy node (set daily by the hierarchy farmer
 	count sync), null when the agent has no bound User or no node.
 
-	Two roles get an area instead of a subtree:
-	- a Supervisor: every Development Agent posted to their Woreda (team "woreda"); the Woreda is
-	  the one on their DA Hierarchy node, else their DA Woreda User Permissions, else their own
-	  DA record
-	- a DA (nobody under them): every Development Agent posted to their own Kebele (team
-	  "kebele"), the DA included; the Kebele is the one on the DA's registry record, else the one
-	  on their DA Hierarchy node
+	A Supervisor gets an area instead of a subtree: every Development Agent posted to their
+	Woreda (team "woreda"); the Woreda is the one on their DA Hierarchy node, else their DA
+	Woreda User Permissions, else their own DA record.
+
+	A DA (nobody under them) gets their boss's Development Agents, the DA included (team
+	"peers"), or just themselves with no boss (team "self"): the DA Hierarchy nodes with their
+	Fayda ID and Specialisation fields (farmer_count as for every team, above).
 
 	Returns:
-	    {"team": "all" | "woreda" | "reports" | "kebele" | "none", "root": {node} | None,
+	    {"team": "all" | "woreda" | "reports" | "peers" | "self" | "none", "root": {node} | None,
 	     "areas": [codes], "agents": [...], "total": int, "facets": {...}}
-	    areas: the Woreda codes for "woreda", the Kebele code for "kebele", else [].
+	    areas: the Woreda codes for "woreda", else [].
 	    reports_to: the caller's boss in the DA Hierarchy (their parent node), None at the top.
 
 	Example:
@@ -323,8 +324,8 @@ def list_my_team(
 	# Step 1: The node whose subtree is the team
 	team, root = team_root(user)
 
-	# Step 2: The team's DAs: every registry DA for an Admin, the Supervisor's Woreda, the DA's
-	# Kebele, else the DA records of the subtree's users
+	# Step 2: The team's DAs: every registry DA for an Admin, the Supervisor's Woreda, a DA's
+	# team from the DA Hierarchy, else the DA records of the subtree's users
 	areas: list[str] = []
 	if team == TEAM_ALL:
 		team_das = registry_client.list_das()
@@ -335,12 +336,7 @@ def list_my_team(
 		team = TEAM_WOREDA
 		team_das = [da for da in all_das if da.woreda in areas]
 	elif team in (TEAM_PEERS, TEAM_SELF):
-		root = _own_node(user)
-		all_das = registry_client.list_das()
-		kebele = _own_kebele(user, all_das, root)
-		areas = [kebele] if kebele else []
-		team = TEAM_KEBELE
-		team_das = [da for da in all_das if kebele and da.kebele == kebele]
+		team_das = _hierarchy_das(root, team)
 	elif root:
 		members = [root.user] if team == TEAM_SELF else [n.user for n in _team_nodes(root)]
 		da_ids = set(_da_ids_of(members).values())
@@ -432,11 +428,42 @@ def _own_woredas(user: str, das: list, node: dict | None) -> list[str]:
 	return [record.woreda] if record and record.woreda else []
 
 
-def _own_kebele(user: str, das: list, node: dict | None) -> str | None:
-	"""The Kebele a DA is posted to: from their DA record, else from their DA Hierarchy node."""
-	da_id = _da_ids_of([user]).get(user)
-	record = next((da for da in das if da.da_id == da_id), None) if da_id else None
-	return (record and record.kebele) or (node and node.kebele) or None
+# The DA Record fields of a DA Hierarchy node, for a DA's My Teams list.
+_DA_RECORD_FIELDS = ["fayda_id", "specialisation"]
+
+
+def _hierarchy_das(root: dict, team: str) -> list[DAReference]:
+	"""A DA's team from the DA Hierarchy alone, as DAReference rows for _query.
+
+	"peers": the nodes under the DA's boss (``root``) with nobody under them, the DA included;
+	"self": the DA's own node. DA-ID is the node user's ``username`` (empty without one); Fayda
+	ID and Specialisation (a DA_SPECIALISATION code) are the node's DA Record fields, filled
+	from the DA Registry by services/da_registry_assignment_sync.py. farmer_count is added by
+	list_my_team from the same nodes.
+	"""
+	if team == TEAM_SELF:
+		filters = {"name": root.name}
+	else:
+		filters = {"lft": (">", root.lft), "rgt": ("<", root.rgt), "user": ("is", "set"), "is_group": 0}
+	nodes = frappe.get_all(
+		HIERARCHY, filters=filters, fields=[*_NODE_FIELDS, *_DA_RECORD_FIELDS], order_by="lft asc"
+	)
+	da_ids = _da_ids_of([n.user for n in nodes if n.user])
+	return [
+		DAReference(
+			da_id=da_ids.get(n.user) or "",
+			full_name=n.full_name or n.user or n.name,
+			active_status="",
+			approval_status="",
+			region=n.region,
+			zone=n.zone,
+			woreda=n.woreda,
+			kebele=n.kebele,
+			specialisation=n.specialisation,
+			fayda_id=n.fayda_id,
+		)
+		for n in nodes
+	]
 
 
 def my_team_tree(user: str | None = None) -> dict:
