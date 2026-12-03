@@ -492,14 +492,16 @@ Cash receipted), `notes`, `gateway_state` (Draft / Queued / Sent / Confirmed / F
 ### 5.13 DA Kebele Assignment *(added in DA-37/38, not in v1)*
 
 The Supervisor's FR-05 decision to post a DA to a Kebele, kept separately from the approved
-cross-Woreda transfer in 6.2 (which needs two approvers). The DA Registry remains the posting
-of record; this row is the decision, its geofence result and the push to the registry.
+cross-Woreda transfer in 6.2 (which needs two approvers). `GET /assignments` and
+`POST /assignments` (api-da-screens §2.20) read and write this doctype directly, without the
+DA Registry. The API creates rows as Effective / Automatic; `registry_sync_state` keeps its default (`Pending`), although nothing pushes it.
 
 | Field | Type | Notes |
 |---|---|---|
 | `name` | `DA-KAS-{YYYY}-{#######}` | |
+| `user` | Link User | the DA; `da_id` is fetched from `user.username` |
 | `da_id` | Data, indexed | |
-| `kebele` | Link DA Administrative Area | level Kebele; `region`/`zone`/`woreda` copied from its ancestors |
+| `kebele` | Link DA Kebele | `region`/`zone`/`woreda` copied from its ancestors |
 | `state` | Select: Proposed / Validated / Flagged / Effective / Superseded | portal vocabulary; one live row per DA |
 | `mode` | Select: Automatic / Manual | FSD 3.5 farmer association |
 | `effective_date`, `reason`, `assigned_by` | | |
@@ -507,6 +509,9 @@ of record; this row is the decision, its geofence result and the push to the reg
 | `supersedes`, `superseded_by` | Link self | history chain |
 | `registry_sync_state`, `registry_reference`, `registry_error` | | Pending / Accepted / Failed / Not sent (Flagged rows are not pushed) |
 | `client_op_id` | | idempotency |
+
+`after_insert` supersedes the rows this decision replaces, syncs User Permissions and sends the DA a
+`DA Notification` (`assignment_created` for Effective, `assignment_flagged` for Flagged).
 
 `DA Administrative Area` (4.1) gained `boundary_geojson` (JSON) so the geofence check can run
 before a GIS service exists; `boundary_ref` stays for the master's id/version.

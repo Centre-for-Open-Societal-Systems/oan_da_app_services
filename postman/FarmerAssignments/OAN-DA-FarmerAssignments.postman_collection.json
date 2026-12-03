@@ -1,0 +1,320 @@
+{
+ "info": {
+  "_postman_id": "oan-da-farmer-assignments",
+  "name": "OAN DA Farmer Assignments",
+  "description": "Assign Farmer form: a farmer assigned to a Development Agent posted to the farmer's Kebele (DocType Farmer Assignment).\n\nBase path: /api/v1/da-services\n\n## Routes\n- `POST /farmer-assignments` — assign (Supervisor / OAN Administrator)\n- `GET /farmer-assignments` — list, scoped by DocPerm + User Permissions\n\n## Run order\n0. Login → 1.1 → 1.2 → 1.3 → 2.1\n\nTokens, usr, and pwd stay empty in the committed environment.",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+ },
+ "auth": {
+  "type": "bearer",
+  "bearer": [
+   {
+    "key": "token",
+    "value": "{{access_token}}",
+    "type": "string"
+   }
+  ]
+ },
+ "variable": [
+  {
+   "key": "base_url",
+   "value": "http://127.0.0.1:8200"
+  },
+  {
+   "key": "usr",
+   "value": ""
+  },
+  {
+   "key": "pwd",
+   "value": ""
+  },
+  {
+   "key": "access_token",
+   "value": ""
+  },
+  {
+   "key": "refresh_token",
+   "value": ""
+  },
+  {
+   "key": "region",
+   "value": "ET04"
+  },
+  {
+   "key": "zone",
+   "value": "ET04-Z01"
+  },
+  {
+   "key": "woreda",
+   "value": "ET04-W01"
+  },
+  {
+   "key": "kebele",
+   "value": "ET04-W01-K03"
+  },
+  {
+   "key": "other_kebele",
+   "value": "ET04-W01-K01"
+  },
+  {
+   "key": "da_id",
+   "value": "DA-000001"
+  },
+  {
+   "key": "farmer_id",
+   "value": ""
+  },
+  {
+   "key": "farmer_name",
+   "value": ""
+  },
+  {
+   "key": "assignment_id",
+   "value": ""
+  }
+ ],
+ "item": [
+  {
+   "name": "0. Auth",
+   "item": [
+    {
+     "name": "Login",
+     "request": {
+      "auth": {
+       "type": "noauth"
+      },
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"usr\": \"{{usr}}\",\n  \"pwd\": \"{{pwd}}\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/auth/login",
+      "description": "Public login. Stores access_token. Set usr/pwd in the environment (a Supervisor or OAN Administrator to assign; any role with read to list)."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"Login returns 200\", function () { pm.response.to.have.status(200); });",
+         "const payload = (pm.response.json() || {}).data || {};",
+         "function save(key, value) {",
+         "    if (!value) return;",
+         "    pm.collectionVariables.set(key, value);",
+         "    if (pm.environment.name) pm.environment.set(key, value);",
+         "}",
+         "save(\"access_token\", payload.access_token);",
+         "save(\"refresh_token\", payload.refresh_token);"
+        ]
+       }
+      }
+     ],
+     "response": []
+    }
+   ]
+  },
+  {
+   "name": "1. Assign",
+   "item": [
+    {
+     "name": "1.1 Assign farmer",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"da_id\": \"{{da_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/da-services/farmer-assignments",
+      "description": "Assign Farmer form. region/zone/woreda/kebele must be one chain of the geo masters and inside the caller's User Permissions; the agent (da_id, or agent = User id) must have an Effective DA Kebele Assignment on the Kebele; farmer_id is the Farmer Registry internal_record_id (GET /farmers). 201 with the record; 409 when the farmer is already assigned to that agent."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('201 Created', function () { pm.expect(pm.response.code).to.equal(201); });",
+         "const d = (pm.response.json() || {}).data || {};",
+         "pm.test('returns the assignment', function () { pm.expect(d).to.include.keys(['id','da_id','farmer_id','kebele','assigned_by','assigned_at']); });",
+         "if (d.id) pm.collectionVariables.set('assignment_id', d.id);"
+        ]
+       }
+      }
+     ],
+     "response": []
+    },
+    {
+     "name": "1.2 Assign the same farmer again (409)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"da_id\": \"{{da_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/da-services/farmer-assignments",
+      "description": "Same agent and farmer as 1.1: 409 DUPLICATE_ENTRY."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('409 Duplicate', function () { pm.expect(pm.response.code).to.equal(409); pm.expect(pm.response.json().code).to.equal('DUPLICATE_ENTRY'); });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    },
+    {
+     "name": "1.3 Agent not posted to the Kebele (400)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{other_kebele}}\",\n  \"da_id\": \"{{da_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/da-services/farmer-assignments",
+      "description": "other_kebele: a Kebele of the same Woreda where da_id is not posted. 400 VALIDATION_ERROR."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('400 Validation', function () { pm.expect(pm.response.code).to.equal(400); });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    }
+   ]
+  },
+  {
+   "name": "2. List",
+   "item": [
+    {
+     "name": "2.1 List assignments",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/da-services/farmer-assignments?kebele={{kebele}}&search=&limit=50&start=0",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "da-services",
+        "farmer-assignments"
+       ],
+       "query": [
+        {
+         "key": "kebele",
+         "value": "{{kebele}}"
+        },
+        {
+         "key": "search",
+         "value": ""
+        },
+        {
+         "key": "limit",
+         "value": "50"
+        },
+        {
+         "key": "start",
+         "value": "0"
+        }
+       ]
+      },
+      "description": "The Farmer Assignments the caller may read (DocPerm read + User Permissions), newest first. Filters (exact): region, zone, woreda, kebele, agent, da_id, farmer_id; search: farmer name / ID, agent name or DA-ID; limit (default 50, max 500), start."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
+         "const d = (pm.response.json() || {}).data || {};",
+         "pm.test('assignments, total and page', function () { pm.expect(d).to.include.keys(['assignments','total','page']); });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    }
+   ]
+  }
+ ]
+}

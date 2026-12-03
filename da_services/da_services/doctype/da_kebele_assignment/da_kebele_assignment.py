@@ -60,6 +60,37 @@ class DAKebeleAssignment(Document):
 			)
 		for user in users:
 			sync_user_permissions(user)
+		self._notify_da()
+
+	def _notify_da(self):
+		"""Tell the DA about a new Effective or Flagged decision with a DA Notification.
+
+		Best effort: a failure is logged and never fails the assignment.
+		"""
+		if self.state not in ("Effective", "Flagged") or not self.user:
+			return
+		from da_services.services.notifications import notify
+
+		try:
+			kebele_name = frappe.db.get_value("DA Kebele", self.kebele, "kebele_name") or self.kebele
+			flagged = self.state == "Flagged"
+			notify(
+				self.user,
+				kind="Assignment",
+				title=(
+					_("Assignment to {0} flagged").format(kebele_name)
+					if flagged
+					else _("Assigned to {0}").format(kebele_name)
+				),
+				body=(self.geofence_reason if flagged else self.reason) or None,
+				href="/assignments",
+				event="assignment_flagged" if flagged else "assignment_created",
+				reference_doctype=self.doctype,
+				reference_name=self.name,
+				da_id=self.da_id,
+			)
+		except Exception:
+			frappe.log_error(title=f"DA Kebele Assignment {self.name}: notification failed")
 
 	def on_update(self):
 		if self.flags.in_insert:

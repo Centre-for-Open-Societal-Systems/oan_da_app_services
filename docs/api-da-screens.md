@@ -151,6 +151,7 @@ Filters: kebele, crop, status (`Verified, Pending, Enrolling, Inactive, Flagged`
 | Table + filters + facets + total | `GET /farmers?current_page&page_size&filter_by&search_text` → the registry's rows and page, unchanged; geo filters filled in or checked from User Permissions (see [da-farmer-registry.md](da-farmer-registry.md)) | Farmer Registry `search_in_a_register` |
 | Status hover reason | `status_reason` | Farmer Registry (verification state) |
 | Row → profile | `/farmers/{id}` | – |
+| Assign Farmer (modal: Region, Zone, Woreda, Kebele, Agent, Farmer) | `POST /farmer-assignments {region, zone, woreda, kebele, da_id \| agent, farmer_id, farmer_name?}`; list `GET /farmer-assignments?region&zone&woreda&kebele&agent&da_id&farmer_id&search&limit&start` (see [farmer-assignments-integration.md](farmer-assignments-integration.md)) | ours: Farmer Assignment |
 | Bulk "Add to segment" (shared with Beneficiaries) | §2.9 | ours |
 | Export CSV | client | – |
 
@@ -542,6 +543,70 @@ follows the first and adds `href`:
 `POST /notifications/read-all`. Source: ours (DA Notification, data-model 5.10). The UI team should merge the
 two types.
 
+### 2.20 Agent assignments (`/assignments`, Supervisor / Executive / Admin)
+
+Both endpoints read and write `DA Kebele Assignment` (data-model 5.13) directly. They do not call the DA
+Registry. Access is Role DocPerm + User Permissions on Region / Zone / Woreda / Kebele.
+
+**List** — `GET /api/v1/da-services/assignments?region=&zone=&woreda=&kebele=&limit=&start=`
+
+| Param | Notes |
+|---|---|
+| `region`, `zone`, `woreda`, `kebele` | Optional, multi-select: a list, a JSON array (`["ET04-W01","ET04-W02"]`) or comma-separated (`ET04-W01,ET04-W02`). Each becomes an `in` filter; filters combine with AND. |
+| `limit`, `start` | Page size (default 50) and offset. Rows are newest-modified first. |
+
+```json
+{
+  "data": [
+    {
+      "da_id": "DA-000001",
+      "agent": "Marta Bekele",
+      "region": "ET04",
+      "woreda": "ET04-W01",
+      "kebele": "ET04-W01-K03",
+      "farmers": 0,
+      "status": "Active",
+      "assignment_status": "Effective",
+      "assignment_id": "DA-KAS-2026-0000001",
+      "effective_date": "2026-12-03",
+      "geofence": "Not checked",
+      "geofence_reason": null,
+      "mode": "Automatic",
+      "assigned_by": "Abebe Kebede",
+      "flagged": null
+    }
+  ],
+  "meta": { "total": 42 }
+}
+```
+
+`agent` is the full name of the assignment's `user`, and `assigned_by` is the full name of its `owner`.
+`assignment_status` is `state`, and `geofence` is `geofence_result`. Four fields are fixed for now: `farmers` is 0,
+`status` is `Active`, `mode` is `Automatic`, and `geofence_reason` and `flagged` are null. `meta.total` counts every
+matching row, not just the current page.
+
+**Assign** — `POST /api/v1/da-services/assignments` → 201, `data` is one row in the list shape above.
+
+| Body field | Notes |
+|---|---|
+| `user` | Required. The DA's User; `da_id` is fetched from its `username`. |
+| `kebele` | Required. A `DA Kebele`. |
+| `region`, `zone`, `woreda` | Optional Links, checked to exist. On save they are always re-derived from the Kebele (Kebele → Woreda → Zone → Region). |
+| `effective_date` | Optional, defaults to today. |
+| `reason` | Optional. |
+| `client_op_id` | Optional, unique; a repeat is refused as a duplicate. |
+
+The row is created with `frappe.new_doc` as `state = Effective` and `mode = Automatic`, with the caller's
+permissions. Saving it marks the DA's earlier live rows `Superseded` and refreshes the DA's User Permissions.
+The DA then gets a `DA Notification` (kind `Assignment`, event `assignment_created`, title "Assigned to
+{Kebele name}", body = `reason`, href `/assignments`, referencing the assignment). This comes from the doctype's
+`after_insert`, so every new Effective row sends it, from any path (API, Desk, import). A Flagged row sends
+`assignment_flagged` ("Assignment to {Kebele name} flagged", body = `geofence_reason`) instead. Other states send
+nothing. If the notification fails, the error is logged and the assignment still succeeds. POST does no geofence check and makes no registry push.
+
+Errors: missing `user` / `kebele`, an unknown Link or an inactive Kebele → 400 `VALIDATION_ERROR`; no create
+permission or an out-of-scope Link → 403.
+
 ## 3. Changes this implies for `data-model.md`
 
 - **DA Visit**: add `farmer_response`, `observed`, `inputs_actions`, `next_action_type` (None / Follow-up visit /
@@ -587,7 +652,7 @@ two types.
 | 9 | `GET /visits`, `GET /visits/{id}`, `POST /visits`, `/reschedule`, `/start`, `/submit`, `/attachments` | visits | Nikky |
 | 10 | `GET /tasks`, `POST /tasks/{id}/done` | dashboard tasks | Nikky |
 | 11 | `GET /reports/activity`, `/export` | outcome page | Nikky |
-| 12 | `GET /assignments`, `GET /assignments/coverage` | assignments | Nikky |
+| 12 | `GET /assignments` (region/zone/woreda/kebele multi-select), `POST /assignments`, `GET /assignments/coverage` | assignments (§2.20) | Nikky |
 | 13 | `GET /beneficiaries/segments`, `GET /beneficiaries`, `POST /beneficiaries/link`, `POST /beneficiaries/{id}/remove` | beneficiaries | Nikky |
 | 14 | Grievances (list, detail, raise, sync-status, retry) | grievances | Pushkar (ticket written) |
 | 15 | `GET /my-team` | my teams | Nikky |
@@ -599,6 +664,7 @@ two types.
 | 21 | `GET /profile/my_profile`, change-requests, dependents, certificates, leave, leave-requests | profile | Nikky |
 | 22 | `GET /approvals`, `POST /approvals/{id}/decide` | supervisor approvals | Nikky |
 | 23 | `POST /files` | uploads | Frappe built-in |
+| 24 | `POST /farmer-assignments`, `GET /farmer-assignments` | Assign Farmer (§2.2) | ours |
 
 About 75 endpoints for the DA role's screens plus the Supervisor actions they trigger. Supervisor Programme
 Health is `GET /dashboard/summary` with a Supervisor token (DA-373). Executive / Admin / Comms dashboards, Agents registry,
