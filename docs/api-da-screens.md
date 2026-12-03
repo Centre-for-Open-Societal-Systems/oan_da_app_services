@@ -359,6 +359,7 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Supervisor card `{name, title, woreda, phone, email}` | `GET /my-team` → `supervisor` | Registry (Woreda supervisor) + our RBAC assignment |
 | Team table: `fullName, daId, kebele, specialisation, educationTier, farmerCount, activeStatus, phone, joinedAt` (same Woreda, not Separated, me first) | same → `members[]` | Registry projection (DA Agent Reference) |
 | Today's attendance per team member | `GET /agents/my-team` → each agent's `check_in` / `check_out` (`HH:MM:SS` or `null`; first Punch In / last Punch Out of the site day, joined on the agent's `user`) | ours: DA Attendance Punch |
+| Farmers per team member | `GET /agents/my-team` → each agent's `farmer_count` (the `farmer_count` of the agent's DA Hierarchy node, joined on `user`; `null` with no node or no bound User) | ours: DA Hierarchy, set daily from the Farmer Registry |
 
 Read-only; no row links. Requires the Registry projection to carry `phone`, `specialisation`, `joined_at`,
 `farmer_count` (added to `DAReference` in DA-197; mock values until the registry contract lands).

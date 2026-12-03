@@ -758,6 +758,16 @@ class TestMyTeamAPI(IntegrationTestCase):
 		)
 		self.assertEqual((by_id["DA-000004"]["check_in"], by_id["DA-000004"]["check_out"]), (None, None))
 
+	def test_agents_carry_farmer_count_of_their_hierarchy_node(self):
+		"""farmer_count of the agent's DA Hierarchy node, joined on the agent's User."""
+		frappe.set_user("Administrator")
+		frappe.db.set_value("DA Hierarchy", DA1, "farmer_count", 124, update_modified=False)
+		frappe.db.commit()
+
+		by_id = {a["da_id"]: a for a in self._team(SUP_W01)["agents"]}
+		self.assertEqual(by_id["DA-000001"]["farmer_count"], 124)
+		self.assertEqual(by_id["DA-000002"]["farmer_count"], 0)
+
 	def test_check_in_out_only_for_the_returned_page(self):
 		frappe.set_user("Administrator")
 		self._punch(DA1, "Punch In", "08:00:00")

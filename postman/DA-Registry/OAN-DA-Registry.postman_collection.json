@@ -1064,7 +1064,7 @@
                 }
               ]
             },
-            "description": "The signed-in user's team from the DA Hierarchy. Each agent also carries check_in / check_out for the site day (no date parameter): the first Punch In and last Punch Out of today from DA Attendance Punch, joined on the agent's user; HH:MM:SS or null when the DA has not punched today (or has no bound User)."
+            "description": "The signed-in user's team from the DA Hierarchy. Each agent also carries check_in / check_out for the site day (no date parameter): the first Punch In and last Punch Out of today from DA Attendance Punch, joined on the agent's user; and farmer_count, the farmer_count of the agent's DA Hierarchy node (null with no node); HH:MM:SS or null when the DA has not punched today (or has no bound User)."
           },
           "event": [
             {
@@ -1076,8 +1076,8 @@
                   "    pm.expect(pm.response.code).to.be.oneOf([200]);",
                   "});",
                   "const agents = (((pm.response.json() || {}).data || {}).agents) || [];",
-                  "pm.test('every agent carries check_in / check_out', function () {",
-                  "    agents.forEach(function (a) { pm.expect(a).to.include.keys(['check_in', 'check_out']); });",
+                  "pm.test('every agent carries check_in / check_out / farmer_count', function () {",
+                  "    agents.forEach(function (a) { pm.expect(a).to.include.keys(['check_in', 'check_out', 'farmer_count']); });",
                   "});"
                 ]
               }

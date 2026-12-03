@@ -240,6 +240,7 @@ def list_my_team(
 	                    "kebele": "ET04-W01-K03",
 	                    "check_in": "08:51:00",
 	                    "check_out": null,
+	                    "farmer_count": 124,
 	                    ...
 	                }
 	            ],
@@ -260,6 +261,10 @@ def list_my_team(
 	Each agent also carries check_in / check_out for the site day (no date parameter): the first
 	Punch In and last Punch Out of today from DA Attendance Punch, joined on the agent's user;
 	"HH:MM:SS" or null when the DA has not punched today (or has no bound User).
+
+	Each agent also carries farmer_count: the farmer_count of the agent's DA Hierarchy node (the
+	Farmer Registry's farmers at the node's location, set daily); null when the agent has no
+	bound User or no DA Hierarchy node.
 
 	active_status, education_tier and approval_status are left out of this list: not on each agent,
 	not in the facets, and not accepted as filters (GET /agents still has them).
