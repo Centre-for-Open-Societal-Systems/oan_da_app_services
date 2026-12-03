@@ -16,6 +16,7 @@ from da_services.tests.fixtures import (
 	ensure_da_user,
 	ensure_kebele_assignment,
 	set_da_registry_id,
+	set_username,
 )
 
 DA1 = "dash-da1@da.local"  # DA-000001, ET04 / ET04-W01
@@ -73,6 +74,7 @@ class TestDashboard(IntegrationTestCase):
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(EXEC, C.ROLE_EXECUTIVE, region_scope="ET03")
 		set_da_registry_id(DA1, DA_ID)
+		set_username(DA1, DA_ID)  # DA Gathering.da_id fetches User.username
 		admin = "Administrator"
 		t = today()
 		# 3 visits in range: 2 complete, 1 still open today; 1 outside range (40 days ago)
@@ -282,6 +284,7 @@ class TestWoredaHealth(IntegrationTestCase):
 		_grant(SUP2, C.ROLE_SUPERVISOR, region_scope="ET03", woreda_scope="ET03-W02")
 		_grant(EXEC, C.ROLE_EXECUTIVE, region_scope="ET03")
 		set_da_registry_id(DA1, "DA-000001")
+		set_username(DA1, "DA-000001")
 
 		frappe.get_doc(
 			{

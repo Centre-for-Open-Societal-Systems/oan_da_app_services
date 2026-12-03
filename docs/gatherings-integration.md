@@ -38,7 +38,7 @@ Required from the frontend:
 
 | Field | Notes |
 | --- | --- |
-| `user` | Frappe User Link for the assigned DA. **No** session fallback. Row `da_id` is `fetch_from: user.da_registry_id`. |
+| `user` | Frappe User Link for the assigned DA. **No** session fallback. Row `da_id` is `fetch_from: user.username`. |
 | `title` | Gathering title |
 | `scheduled_at` **or** `date` (+ optional `time`, default `09:00`) | Site-local datetime |
 | `location.name` | **Venue** (editable). Required. |
@@ -56,7 +56,7 @@ Also optional: `purpose`, `notify_farmers_sms` (default true), `client_op_id`,
 
 Product rules (service / DocType):
 
-- User must have `da_registry_id` and an Effective Kebele Assignment.
+- User must have `username` (the DA-ID) and an Effective Kebele Assignment.
 - Invitee snapshots come from the FE (`farmer_id` / `farmer_name` / `phone`). No
   DA Farmer Reference lookup and no server-side farmer-kebele re-check (FE picker
   is already kebele-scoped).
@@ -141,7 +141,7 @@ rejected by the status machine. v1 does not re-SMS on cancel.
 | Missing `user` / title / schedule / location / farmers | 400 ValidationError |
 | More than 20 farmers / duplicates | 400 ValidationError |
 | Farmer outside DA kebele | 400 ValidationError |
-| User has no `da_registry_id` | 400 ValidationError |
+| User has no `username` | 400 ValidationError |
 | Out-of-scope get/list | Frappe PermissionError / empty `get_list` |
 | Duplicate `client_op_id` on a different row | DuplicateEntryError |
 

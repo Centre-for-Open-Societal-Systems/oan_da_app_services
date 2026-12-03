@@ -17,7 +17,7 @@ class DATask(Document):
 
 	Row access is Role DocPerm + User Permissions on geo Links. ``user`` (User ID) is
 	the required assignee Link from the FE; ``da_id`` is optional via
-	``fetch_from: user.da_registry_id``. Geo stamps come from the client / masters /
+	``fetch_from: user.username``. Geo stamps come from the client / masters /
 	tests — not registry HTTP.
 	"""
 

@@ -16,6 +16,7 @@ from da_services.tests.fixtures import (
 	ensure_da_user,
 	ensure_geo_masters,
 	set_da_registry_id,
+	set_username,
 )
 from da_services.utils import geofence
 
@@ -118,7 +119,8 @@ class TestAssignments(IntegrationTestCase):
 		_user(SUP, [C.ROLE_SUPERVISOR])
 		_user(EXEC, [C.ROLE_EXECUTIVE])
 		_user(COMMS, [C.ROLE_COMMS])
-		set_da_registry_id(DA1, "DA-000001")  # assign() posts DA-000001 to this user
+		set_da_registry_id(DA1, "DA-000001")
+		set_username(DA1, "DA-000001")  # assign() posts DA-000001 to the User with this username
 		_grant(DA1, C.ROLE_DA, da_id="DA-000001", region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(EXEC, C.ROLE_EXECUTIVE, region_scope="ET04")
@@ -303,8 +305,8 @@ class TestAssignments(IntegrationTestCase):
 
 	def test_assign_needs_a_user_with_the_da_id(self):
 		frappe.set_user("Administrator")
-		frappe.db.set_value("User", DA1, "da_registry_id", None)
-		with self.assertRaisesRegex(frappe.ValidationError, "No user has DA Registry ID DA-000001"):
+		set_username(DA1, None)
+		with self.assertRaisesRegex(frappe.ValidationError, r"No user has username \(DA-ID\) DA-000001"):
 			with as_user("Administrator"):
 				svc.assign(da_id="DA-000001", kebele="ET04-W01-K03")
 		self.assertEqual(frappe.db.count("DA Kebele Assignment"), 0)

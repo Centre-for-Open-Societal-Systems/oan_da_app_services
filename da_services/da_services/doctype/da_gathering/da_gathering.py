@@ -41,7 +41,7 @@ class DAGathering(Document):
 		"""Stamp region/zone/woreda/kebele from Effective Kebele Assignment; compose address.
 
 		Editable location inputs are Venue (``location_name``), landmark, lat, lng only.
-		``da_id`` comes from meta ``fetch_from: user.da_registry_id`` (or the API service).
+		``da_id`` comes from meta ``fetch_from: user.username`` (or the API service).
 		"""
 		if not self.da_id:
 			return
@@ -74,7 +74,7 @@ class DAGathering(Document):
 		"""
 		# Desk may send user before fetch_from has written da_id into the in-memory doc.
 		if not self.da_id and self.user:
-			self.da_id = frappe.db.get_value("User", self.user, "da_registry_id")
+			self.da_id = frappe.db.get_value("User", self.user, "username")
 		self.stamp_scope_and_address()
 		return {
 			"region": self.region,

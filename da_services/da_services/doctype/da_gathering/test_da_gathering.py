@@ -14,6 +14,7 @@ from da_services.tests.fixtures import (
 	ensure_kebele_assignment,
 	live_geo,
 	set_da_registry_id,
+	set_username,
 )
 
 EXTRA_TEST_RECORD_DEPENDENCIES = []
@@ -100,6 +101,9 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 		_ensure_user(SUP, [C.ROLE_SUPERVISOR])
 		set_da_registry_id(DA1, "DA-000001")
 		set_da_registry_id(DA3, "DA-000003")
+		# DA Gathering.da_id fetches User.username
+		set_username(DA1, "DA-000001")
+		set_username(DA3, "DA-000003")
 		_grant_rbac(
 			DA1,
 			C.ROLE_DA,

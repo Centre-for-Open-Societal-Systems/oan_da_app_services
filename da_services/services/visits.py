@@ -24,6 +24,7 @@ from da_services.da_services.doctype.da_visit.da_visit import (
 	PLANNED_STATES,
 	RESCHEDULED,
 )
+from da_services.services import constants as C
 from da_services.services import visit_specializations as spec_svc
 
 # Open visits block another visit that covers the same specialization.
@@ -195,7 +196,7 @@ def plan_visit(
 	"""Plan one visit. ``user`` is required from the FE.
 
 	No role / scope / permission helpers here — Frappe DocType Role permissions + User Permissions own access.
-	``da_id`` is optional (DocType ``fetch_from: user.da_registry_id`` when present). Body ``da_id`` is
+	``da_id`` is optional (DocType ``fetch_from: user.username`` when present). Body ``da_id`` is
 	legacy/envelope only. ``farmer_name`` is an FE snapshot (required DocType field); no registry lookup.
 	"""
 	if not farmer_id:
@@ -215,9 +216,9 @@ def plan_visit(
 		if existing:
 			return serialize(frappe.get_doc("DA Visit", existing))
 
-	# ``da_id`` is optional — do not require / stamp from User.da_registry_id on plan.
-	# DocType fetch_from still fills when the User has da_registry_id.
-	# registry_da = frappe.db.get_value("User", user, "da_registry_id")
+	# ``da_id`` is optional — do not require / stamp from User.username on plan.
+	# DocType fetch_from still fills when the User has a username.
+	# registry_da = frappe.db.get_value("User", user, "username")
 	# if not registry_da:
 	# 	frappe.throw(_("user has no DA Registry ID."), frappe.ValidationError)
 	new_specializations = spec_svc.derive_visit_specializations(visit_type or "Crop Survey", "")
@@ -235,7 +236,7 @@ def plan_visit(
 		{
 			"doctype": "DA Visit",
 			"user": user,
-			# Optional: DocType fetch_from fills when User.da_registry_id is set.
+			# Optional: DocType fetch_from fills when User.username is set.
 			# "da_id": registry_da,
 			"farmer_id": farmer_id,
 			"farmer_name": farmer_name,
@@ -515,7 +516,12 @@ def _week_range(week: str | None) -> tuple[date, date, str]:
 
 def activity_report(*, week: str | None = None, da_id: str | None = None) -> dict:
 	"""Weekly activity report from DA Visit rows (one scoped get_list)."""
-	da_id = (da_id or "").strip() or frappe.db.get_value("User", frappe.session.user, "da_registry_id")
+	da_id = (da_id or "").strip()
+	# A DA reports on themselves by default. Every User has a username (Frappe fills it from
+	# the first name), so the fallback is for the Development Agent role only: an officer
+	# must name the DA.
+	if not da_id and C.ROLE_DA in frappe.get_roles():
+		da_id = frappe.db.get_value("User", frappe.session.user, "username")
 	if not da_id:
 		frappe.throw(_("da_id is required."), frappe.ValidationError)
 	start, end, label = _week_range(week)

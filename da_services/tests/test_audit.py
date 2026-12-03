@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
 from da_services.services import constants as C
+from da_services.tests.fixtures import ensure_geo_masters
 from da_services.utils import audit
 
 SUP = "test-sup-audit@da.local"
@@ -37,6 +38,7 @@ class TestAudit(IntegrationTestCase):
 		# The table is append-only (no delete permission, on_trash refuses), so test cleanup
 		# deletes straight from the database; same pattern as test_role_matrix.tearDown.
 		frappe.db.delete("DA Audit Event")
+		ensure_geo_masters()  # RBAC scope Links (ET04 / ET04-W01); test_geo_master_sync empties them
 		_user(SUP)
 		_user(NO_ROLE)
 

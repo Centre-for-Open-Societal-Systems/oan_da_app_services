@@ -106,7 +106,9 @@ class TestAgentsAPI(IntegrationTestCase):
 	def test_each_agent_has_its_portal_user(self):
 		"""user: the portal User bound to the DA record, null for a DA with none (survey assignees)."""
 		set_da_registry_id(DA1, "DA-000001")
+		set_username(DA1, "DA-000001")
 		frappe.db.set_value("User", {"da_registry_id": "DA-000003"}, "da_registry_id", None)
+		frappe.db.set_value("User", {"username": "DA-000003"}, "username", None)  # DA-000003: no User
 		frappe.db.commit()
 		try:
 			frappe.set_user(ADMIN)
@@ -117,6 +119,7 @@ class TestAgentsAPI(IntegrationTestCase):
 		finally:
 			frappe.set_user("Administrator")
 			frappe.db.set_value("User", DA1, "da_registry_id", None)
+			set_username(DA1, None)
 			frappe.db.commit()
 
 	def test_unrestricted_wins_over_development_agent_role(self):
@@ -515,7 +518,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 			(self.DA4, "DA-000004"),
 		):
 			set_da_registry_id(u, da_id)
-			set_username(u, da_id.lower())
+			set_username(u, da_id)
 
 		frappe.db.delete("DA Attendance Punch", {"user": ("in", self.NODES)})
 		ensure_root()
@@ -541,7 +544,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 		# Free the DA-IDs again: they are unique, and the local demo users hold them
 		for u in (DA1, DA2, self.DA3, self.DA4, self.LONE, SUP_W01):
 			frappe.db.set_value("User", u, "da_registry_id", None)
-		for u in (DA1, DA2, self.DA3, self.DA4):
+		for u in (DA1, DA2, self.DA3, self.DA4, self.LONE, SUP_W01):
 			set_username(u, None)
 		frappe.db.commit()
 		MockDARegistryClient.reset()
@@ -626,6 +629,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 		frappe.db.set_value("DA Hierarchy", {"user": SUP_W01}, "woreda", None)
 		self._drop_woreda_permissions(SUP_W01)
 		set_da_registry_id(SUP_W01, "DA-000003")
+		set_username(SUP_W01, "DA-000003")
 		frappe.db.commit()
 		data = self._team(SUP_W01)
 		self.assertEqual((data["areas"], data["ids"]), (["ET03-W02"], {"DA-000003", "DA-000004"}))
@@ -663,6 +667,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 	def test_da_without_boss_sees_their_kebele(self):
 		"""Straight under the root: still their Kebele, never the whole tree."""
 		set_da_registry_id(self.LONE, "DA-000004")
+		set_username(self.LONE, "DA-000004")
 		frappe.db.commit()
 		data = self._team(self.LONE)
 		self.assertEqual((data["team"], data["root"]["user"]), ("kebele", self.LONE))

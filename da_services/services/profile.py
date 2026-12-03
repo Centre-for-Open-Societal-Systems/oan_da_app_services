@@ -1544,7 +1544,7 @@ def _move_da_grant(doc, new: dict) -> None:
 	Woreda codes today, so the new Woreda's Supervisor sees the DA from now on.
 	Safe to repeat: a grant already on the new codes is left alone.
 
-	A grant takes its DA-ID from the User's ``da_registry_id`` and its scope must name
+	A grant takes its DA-ID from the User's ``username`` and its scope must name
 	DA Region / Zone / Woreda master rows: when either is missing the move fails, the
 	request is flagged and the Administrator repeats it once the data is in place.
 	"""
@@ -1558,10 +1558,10 @@ def _move_da_grant(doc, new: dict) -> None:
 			new["woreda"],
 		):
 			continue
-		if frappe.db.get_value("User", old.user, "da_registry_id") != doc.da_id:
+		if frappe.db.get_value("User", old.user, "username") != doc.da_id:
 			frappe.throw(
 				_(
-					"User {0} is not bound to DA-ID {1} (User.da_registry_id), so their new assignment "
+					"User {0} is not bound to DA-ID {1} (User.username), so their new assignment "
 					"cannot be created. Set it, then repeat the local update."
 				).format(old.user, doc.da_id),
 				frappe.ValidationError,

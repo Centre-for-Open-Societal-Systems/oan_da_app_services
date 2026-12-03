@@ -8,6 +8,7 @@ from da_services.services import constants as C
 from da_services.services import kebele_user_permissions as kup
 from da_services.services import rbac_user_permissions as rup
 from da_services.setup.install import seed_not_assigned_kebele
+from da_services.tests.fixtures import set_username
 
 USER = "rbac-up-test@example.com"
 DA_ID = "DA-RUP-TEST"
@@ -79,6 +80,7 @@ class TestRBACUserPermissions(IntegrationTestCase):
 				{"doctype": "User", "email": USER, "first_name": "RBAC UP", "send_welcome_email": 0}
 			).insert(ignore_permissions=True)
 		frappe.db.set_value("User", USER, "da_registry_id", DA_ID)  # a DA's DA-ID comes from the user
+		set_username(USER, DA_ID)  # DA RBAC Assignment.da_id fetches User.username
 		seed_not_assigned_kebele()
 		for doctype, values in GEO:
 			code = next(v for k, v in values.items() if k.endswith("_code"))

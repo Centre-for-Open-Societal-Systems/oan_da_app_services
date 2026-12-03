@@ -13,6 +13,7 @@ from da_services.api.v1 import me as me_api
 from da_services.api.v1 import rbac as rbac_api
 from da_services.services import constants as C
 from da_services.services.da_lookup import get_da_reference
+from da_services.tests.fixtures import ensure_geo_masters, set_username
 
 USERS = {
 	C.ROLE_DA: "matrix-da@da.local",
@@ -49,8 +50,12 @@ class TestRoleMatrix(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		frappe.db.delete("DA RBAC Assignment")
+		ensure_geo_masters()  # create_assignment validates scope Links; test_geo_master_sync empties them
 		for e in [*USERS.values(), OTHER_DA]:
 			_user(e)
+		# DA RBAC Assignment.da_id is fetched from User.username
+		set_username(USERS[C.ROLE_DA], "DA-000001")
+		set_username(OTHER_DA, "DA-000002")
 		_grant(USERS[C.ROLE_DA], C.ROLE_DA, da_id="DA-000001", region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(OTHER_DA, C.ROLE_DA, da_id="DA-000002", region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(USERS[C.ROLE_SUPERVISOR], C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")

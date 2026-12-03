@@ -266,7 +266,7 @@ def _sync_assignments(doc, users) -> None:
 	"""Open a DA Task for each newly assigned User and cancel the ones taken off.
 
 	``users`` must come from the FE (User Link emails). ``da_id`` is optional on the
-	marker Task and is filled by DocType ``fetch_from: user.da_registry_id`` when set.
+	marker Task and is filled by DocType ``fetch_from: user.username`` when set.
 	"""
 	wanted = {str(u).strip() for u in (users or []) if str(u).strip()}
 	rule = _assignment_rule(doc.name)
@@ -400,7 +400,7 @@ def _notify_published(doc, users: list[str] | None) -> int:
 			event="survey.published",
 			reference_doctype=TEMPLATE_DOCTYPE,
 			reference_name=doc.name,
-			da_id=frappe.db.get_value("User", user, "da_registry_id"),
+			da_id=frappe.db.get_value("User", user, "username"),
 			source="Surveys",
 		)
 	return len(recipients)
@@ -570,10 +570,10 @@ def create_response(
 	kebele=None,
 ) -> None:
 	"""Insert one response for the survey, collected by ``da_id``: when not sent, the caller's
-	own DA-ID (User.da_registry_id), so a DA does not have to name themselves."""
+	own DA-ID (User.username), so a DA does not have to name themselves."""
 	survey = frappe.get_doc(TEMPLATE_DOCTYPE, survey_id)
 	_require_assigned_to_caller(survey_id)
-	da_id = (da_id or "").strip() or frappe.db.get_value("User", frappe.session.user, "da_registry_id")
+	da_id = (da_id or "").strip() or frappe.db.get_value("User", frappe.session.user, "username")
 	frappe.get_doc(
 		{
 			"doctype": RESPONSE_DOCTYPE,

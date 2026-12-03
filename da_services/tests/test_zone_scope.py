@@ -16,6 +16,7 @@ from da_services.tests.fixtures import (
 	ensure_doctype_schema,
 	ensure_geo_masters,
 	set_da_registry_id,
+	set_username,
 )
 
 DA1 = "zone-da1@da.local"  # DA-000001: ET04 / ET04-Z01 / ET04-W01
@@ -69,7 +70,8 @@ def _grant(user, role, **kw):
 	doc.role = role
 	doc.effective_from = today()
 	if kw.get("da_id"):
-		set_da_registry_id(user, kw["da_id"])  # da_id is fetched from the user's DA Registry ID
+		set_da_registry_id(user, kw["da_id"])
+		set_username(user, kw["da_id"])  # da_id is fetched from the user's username
 	for k, v in kw.items():
 		setattr(doc, k, v)
 	doc.insert(ignore_permissions=True)
@@ -100,6 +102,7 @@ class TestZoneScope(IntegrationTestCase):
 		_grant(MIXED_EXEC, C.ROLE_EXECUTIVE, region_scope="ET04", zone_scope="ET04-Z02")
 		_grant(REGION_EXEC, C.ROLE_EXECUTIVE, region_scope="ET04")
 		set_da_registry_id(DA1, "DA-000001")
+		set_username(DA1, "DA-000001")
 
 		frappe.set_user(DA1)
 		self.v1 = visits.plan_visit(
