@@ -235,6 +235,61 @@
             },
             "description": "Required user + from_date/to_date range (both required)."
           }
+        },
+        {
+          "name": "GET list export XLSX",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date();",
+                  "const pad = (n) => String(n).padStart(2, \"0\");",
+                  "const date = d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate());",
+                  "pm.collectionVariables.set(\"from_date\", date);",
+                  "pm.collectionVariables.set(\"to_date\", date);",
+                  "pm.environment.set(\"from_date\", date);",
+                  "pm.environment.set(\"to_date\", date);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"GET list export returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"export is an xlsx attachment\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Disposition\") || \"\").to.include(\"attachment\");",
+                  "  pm.expect(pm.response.headers.get(\"Content-Disposition\") || \"\").to.include(\".xlsx\");",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\") || \"\").to.include(\"spreadsheetml.sheet\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/attendance-punches?user={{user}}&from_date={{from_date}}&to_date={{to_date}}&export=xlsx",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "da-services", "attendance-punches"],
+              "query": [
+                { "key": "user", "value": "{{user}}" },
+                { "key": "from_date", "value": "{{from_date}}" },
+                { "key": "to_date", "value": "{{to_date}}" },
+                { "key": "export", "value": "xlsx" },
+                { "key": "da_id", "value": "", "disabled": true },
+                { "key": "region", "value": "{{region}}", "disabled": true },
+                { "key": "zone", "value": "{{zone}}", "disabled": true },
+                { "key": "woreda", "value": "{{woreda}}", "disabled": true },
+                { "key": "kebele", "value": "{{kebele}}", "disabled": true }
+              ]
+            },
+            "description": "Same list filters + export=xlsx → Excel download of ALL filtered daily rows (limit/start ignored). Columns mirror the JSON list. export=pdf/csv → 400. Empty result → headers-only workbook."
+          }
         }
       ]
     },

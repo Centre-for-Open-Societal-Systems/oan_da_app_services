@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import io
+
 import frappe
 from frappe.permissions import add_user_permission
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, now_datetime, today
+from openpyxl import load_workbook
 
+from da_services.api.v1 import attendance_punches as api
 from da_services.services import attendance_punches as svc
 from da_services.services import constants as C
 from da_services.tests.fixtures import live_geo, set_username
@@ -362,3 +366,85 @@ class TestAttendancePunches(IntegrationTestCase):
 			svc.list_attendance(user=DA_USER, from_date=today())
 		with self.assertRaises(frappe.ValidationError):
 			svc.list_attendance(user=DA_USER, to_date=today())
+
+	def test_export_workbook_matches_list_row(self):
+		frappe.set_user(DA_USER)
+		day = today()
+		geo = dict(
+			region=self.geo["region"],
+			zone=self.geo["zone"],
+			woreda=self.geo["woreda"],
+			kebele=self.geo["kebele"],
+		)
+		svc.create_punch(action="Punch In", punched_date=day, punched_time="09:00:00", **geo)
+		svc.create_punch(action="Punch Out", punched_date=day, punched_time="13:27:00", **geo)
+
+		filename, content = svc.export_attendance(user=DA_USER, from_date=day, to_date=day)
+		self.assertEqual(filename, f"attendance-{day}-to-{day}.xlsx")
+		workbook = load_workbook(filename=io.BytesIO(content))
+		self.assertEqual(workbook.sheetnames, [svc.EXPORT_SHEET])
+		rows = list(workbook[svc.EXPORT_SHEET].iter_rows(values_only=True))
+		self.assertEqual(rows[0], tuple(label for _key, label in svc.EXPORT_COLUMNS))
+		self.assertEqual(
+			rows[1],
+			(
+				DA_USER,
+				"Tadesse Alemu",
+				DA_ID,
+				self.geo["kebele"],
+				str(day),
+				"Checked In",
+				"09:00:00",
+				"13:27:00",
+				"4h 27m",
+			),
+		)
+		self.assertEqual(len(rows), 2)
+
+	def test_export_respects_filters_and_empty_is_headers_only(self):
+		frappe.set_user(DA_USER)
+		day = today()
+		yesterday = add_days(day, -1)
+		svc.create_punch(
+			action="Punch In", punched_date=yesterday, punched_time="09:00:00", kebele=self.geo["kebele"]
+		)
+		svc.create_punch(
+			action="Punch In", punched_date=day, punched_time="10:00:00", kebele=self.geo["kebele"]
+		)
+
+		# Date filter excludes yesterday; both days together export unpaginated.
+		_filename, content = svc.export_attendance(user=DA_USER, from_date=day, to_date=day)
+		sheet = load_workbook(filename=io.BytesIO(content))[svc.EXPORT_SHEET]
+		self.assertEqual(sheet.max_row, 2)
+		self.assertEqual(sheet.cell(row=2, column=5).value, str(day))
+
+		_filename, content = svc.export_attendance(user=DA_USER, from_date=yesterday, to_date=day)
+		sheet = load_workbook(filename=io.BytesIO(content))[svc.EXPORT_SHEET]
+		self.assertEqual(sheet.max_row, 3)
+
+		empty_day = add_days(day, -30)
+		_filename, content = svc.export_attendance(user=DA_USER, from_date=empty_day, to_date=empty_day)
+		sheet = load_workbook(filename=io.BytesIO(content))[svc.EXPORT_SHEET]
+		self.assertEqual(sheet.max_row, 1)
+		self.assertEqual(sheet.cell(row=1, column=1).value, "User")
+
+	def test_export_route_download_and_unsupported_format(self):
+		frappe.set_user(DA_USER)
+		day = today()
+		svc.create_punch(
+			action="Punch In", punched_date=day, punched_time="09:00:00", kebele=self.geo["kebele"]
+		)
+		frappe.response.clear()
+		try:
+			api.list_attendance(user=DA_USER, from_date=str(day), to_date=str(day), export="xlsx")
+			self.assertEqual(frappe.response.get("type"), "download")
+			self.assertEqual(frappe.response.get("filename"), f"attendance-{day}-to-{day}.xlsx")
+			self.assertEqual(frappe.response.get("content_type"), api.XLSX_MIME)
+			self.assertTrue(frappe.response.get("filecontent"))
+		finally:
+			frappe.response.clear()
+
+		out = api.list_attendance(user=DA_USER, export="pdf")
+		self.assertEqual(out["status"], "error")
+		self.assertEqual(frappe.response.get("http_status_code"), 400)
+		frappe.response.pop("http_status_code", None)

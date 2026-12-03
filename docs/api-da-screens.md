@@ -523,6 +523,7 @@ Postman: `postman/AttendancePunches/`.
 | Today status / button | `GET /attendance-punches/today` → `next_action` | ours |
 | Punch In / Punch Out | `POST /attendance-punches {action, punched_date, punched_time, geo?, lat?, lng?}` | ours |
 | Team / self attendance list | `GET /attendance-punches?user=` (required) + `from_date`+`to_date` (omit both → today) + optional geo/`da_id` → `{user_name, kebele, status, check_in, check_out, hours_logged}` | ours |
+| Export attendance sheet | `GET /attendance-punches?user=` (required, single agent) + `export=xlsx` (only value; `pdf`/`csv` → 400) + same `from_date`+`to_date`/geo/`da_id` filters, `limit`/`start` ignored → Excel download of all filtered daily rows (headers-only when no punches) | ours: DA Attendance Punch |
 | My Team daily attendance | `GET /agents/my-team` → each agent's `check_in` / `check_out` for the site day (no date parameter; punch `da_id` is stamped from `User.username`) | ours: DA Attendance Punch |
 
 ### 2.19 Notifications
