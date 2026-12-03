@@ -151,6 +151,7 @@ Filters: kebele, crop, status (`Verified, Pending, Enrolling, Inactive, Flagged`
 | Table + filters + facets + total | `GET /farmers?current_page&page_size&filter_by&search_text` → the registry's rows and page, unchanged; geo filters filled in or checked from User Permissions (see [da-farmer-registry.md](da-farmer-registry.md)) | Farmer Registry `search_in_a_register` |
 | Status hover reason | `status_reason` | Farmer Registry (verification state) |
 | Row → profile | `/farmers/{id}` | – |
+| Assign Farmer (modal: Region, Zone, Woreda, Kebele, Agent, Farmer) | `POST /farmer-assignments {region, zone, woreda, kebele, da_id \| agent, farmer_id, farmer_name?}`; list `GET /farmer-assignments?region&zone&woreda&kebele&agent&da_id&farmer_id&search&limit&start` (see [farmer-assignments-integration.md](farmer-assignments-integration.md)) | ours: Farmer Assignment |
 | Bulk "Add to segment" (shared with Beneficiaries) | §2.9 | ours |
 | Export CSV | client | – |
 
@@ -663,6 +664,7 @@ permission or an out-of-scope Link → 403.
 | 21 | `GET /profile/my_profile`, change-requests, dependents, certificates, leave, leave-requests | profile | Nikky |
 | 22 | `GET /approvals`, `POST /approvals/{id}/decide` | supervisor approvals | Nikky |
 | 23 | `POST /files` | uploads | Frappe built-in |
+| 24 | `POST /farmer-assignments`, `GET /farmer-assignments` | Assign Farmer (§2.2) | ours |
 
 About 75 endpoints for the DA role's screens plus the Supervisor actions they trigger. Supervisor Programme
 Health is `GET /dashboard/summary` with a Supervisor token (DA-373). Executive / Admin / Comms dashboards, Agents registry,

@@ -78,6 +78,7 @@ def _register() -> None:
 		da,
 		dashboard,
 		experts,
+		farmer_assignments,
 		farmer_links,
 		farmers,
 		farmers_update,

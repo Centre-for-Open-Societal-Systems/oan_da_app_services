@@ -431,6 +431,7 @@ services:
     - /v1/da-services/dashboard/summary
     - /v1/da-services/dashboard/today
     - /v1/da-services/experts
+    - /v1/da-services/farmer-assignments
     - /v1/da-services/farmer-beneficiaries
     - /v1/da-services/farmer-links
     - /v1/da-services/farmers
@@ -550,6 +551,7 @@ services:
     - /v1/da-services/assignments
     - /v1/da-services/attendance-punches
     - /v1/da-services/beneficiary-segments
+    - /v1/da-services/farmer-assignments
     - /v1/da-services/farmer-beneficiaries
     - /v1/da-services/farmer-links
     - /v1/da-services/farmers
