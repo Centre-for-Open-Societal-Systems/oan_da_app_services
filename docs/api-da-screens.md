@@ -166,7 +166,7 @@ The API returns the Farmer Registry's own state and the UI maps it.
 | Crop history | Crop Sown rows (`source` split); GPS in section/tabs when staff returns it | `GET /farmers/{id}/crops?source=submission\|register` (required; one staff search each); `?submission_id=` for one draft; `?internal_record_id=&tab_id=` for one register tab (one `get_tab_records`); intake via `GET /crop-sown/intake-form?form=` (required). Staff host + CropSown `register_id` from DA Services Settings (`crop_registry_domain`, `crop_registry_form_register_id`) | Crop Sown staff |
 | Visit history | `Visit {title, summary, date, time}` | `GET /visits?farmer_id=&status=Completed` | ours: DA Visit |
 | Advisory (questions and answers) | one row per question `{question, answer, creation, modified}`, newest first | `GET /farmers/{id}/advisory?limit&start` (all of the farmer's Advisory Q&A, no permission filter; saved by `POST /visits`, answered by `POST /visits/{id}/submit`) | ours: DA Visit + `DA Visit Advisory QA` |
-| Documents | `FarmerDocument {name, uploadedAt, size}` + download | `GET /farmers/{id}/documents`, file URL | Farmer Registry (files) |
+| Documents | Upstream farmer-document rows as sent `{attachment, ticket_number, file_name, mime_type, size_bytes, document_type, scan_status, uploaded_on, view_url}` + open/download | `GET /farmers/{id}/documents?page&page_size&document_type&scan_status&from_date&to_date` → `{items, pagination}`; open via `GET /farmers/{id}/documents/{attachment}/view[?download=1]` (404 if not this farmer's document; not-Clean files unavailable, `view_url` null) | Grievance Service (documents across all grievances filed with this `farmer_id`, STG-530) |
 | Advisory notes | `AdvisoryNote {date, author, text}`; Add note modal | `GET/POST /farmers/{id}/advisory-notes` | ours: new child of DA Farmer Link (`DA Advisory Note`, see §3) |
 | Action strip: Plan visit | §2.6 | | |
 | Action strip: Services | `/farmers/{id}/services` (§2.5) | | |
@@ -317,15 +317,17 @@ status bucket, priority, region. Case detail `GrievanceCase {thread[] (submissio
 status-change | internal-note), submitter {name, kind, faydaId, kebele, channel, submittedOn}, sla
 {consumedPct, submittedOn, dueOn}}`. Raise modal: `forWhom (farmer | me), farmer, category, subject (≥3),
 description (≥10), attachments[]`; offline → "QUEUED — case ID assigned on sync".
+**Contract change (STG-530):** all `/grievances` responses now carry the Grievance Service's field names as sent (`submitter_name`, `creation`, `attachment`, …) inside the DA envelope — FE maps from upstream names, not the former DA renames (`complainant_name`, `created_at`, `attachment_id`).
 
 | Element | API | Source |
 |---|---|---|
-| List + stats + facets | `GET /grievances?raised_by&category&status&priority&q` → records + `stats` | Grievance Service via adapter; DA Grievance Link for raised_by / farmer link |
-| Detail + thread + SLA | `GET /grievances/{ticket_id}` | Grievance Service |
-| Raise | `POST /grievances` JSON **or** multipart with the same fields (`submitter_type` required) + optional `files`/`file` (JPG/PNG/PDF/MP3; `client_op_id` required with files, reused on retry) → `{ticket_id, ticket_number, sync_state, attachments[]}` | Grievance Service via adapter; ours: local Settings limits (default 10 files/request, 10 MB/file) |
-| Upload evidence (after filing) | `POST /grievances/{ticket_id}/attachments` multipart `files`, `document_type` → `[{attachment_id, file_name, mime_type, size_bytes, document_type, scan_status, scanned_at, uploaded_at}]` | Grievance Service; ours: same local Settings limits |
-| Evidence list in the detail | `GET /grievances/{ticket_id}/attachments` → the same rows; `scan_status` Pending / Clean / Infected | Grievance Service |
+| List + stats + facets | `GET /grievances?…&farmer_id=` → upstream `{items, pagination}` as sent (each row carries `farmer_id`, null when not filed with one) | Grievance Service via adapter; DA Grievance Link for raised_by / farmer link |
+| Detail + thread + SLA | `GET /grievances/{ticket_id}` → upstream timeline envelope as sent, incl. `submitter {name, submitter_type, farmer_id, is_anonymous}` | Grievance Service |
+| Raise | `POST /grievances` JSON **or** multipart with the same fields (`submitter_type` required, `farmer_id` + farmer's name as `submitter_name` when raised for a farmer) + optional `files`/`file` (JPG/PNG/PDF/MP3; `client_op_id` required with files, reused on retry) → upstream response `data` as sent (201) | Grievance Service via adapter; ours: local Settings limits (default 10 files/request, 10 MB/file) |
+| Upload evidence (after filing) | `POST /grievances/{ticket_id}/attachments` multipart `files`, `document_type` → upstream rows as sent `[{attachment, file_name, mime_type, size_bytes, document_type, scan_status, scanned_at, creation, timeline_entry}]` | Grievance Service; ours: same local Settings limits |
+| Evidence list in the detail | `GET /grievances/{ticket_id}/attachments` → the same upstream rows (id named `name`); `scan_status` Pending / Clean / Infected | Grievance Service |
 | Open / download evidence | `GET /grievances/{ticket_id}/attachments/{attachment_id}/view[?download=1]` → the file | Grievance Service; ours: the attachment must be on that ticket |
+| Farmer documents (profile Documents tab) | `GET /farmers/{farmer_id}/documents` → upstream `{items, pagination}` as sent; `GET /farmers/{farmer_id}/documents/{attachment}/view?page&page_size[&download=1]` → the file | Grievance Service; ours: the attachment must be on the passed page of that farmer's documents (same `page`/`page_size` as the list call; no scan across pages) |
 | Service status banner | `GET /grievances/sync-status` | ours |
 | Retry failed push | `POST /grievances/sync/retry` | ours |
 

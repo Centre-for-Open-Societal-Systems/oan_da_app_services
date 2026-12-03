@@ -13,6 +13,14 @@ the Grievance Service portal. After filing:
 POST /api/v1/da-services/grievances/<ticket_id>/attachments                       upload
 GET  /api/v1/da-services/grievances/<ticket_id>/attachments                       list
 GET  /api/v1/da-services/grievances/<ticket_id>/attachments/<attachment_id>/view  open / download
+
+Farmer documents (Farmer Profile Documents tab, across all of a farmer's grievances):
+
+GET  /api/v1/da-services/farmers/<farmer_id>/documents                            list
+GET  /api/v1/da-services/farmers/<farmer_id>/documents/<attachment_id>/view       open / download
+
+Success responses are the Grievance Service's ``data`` payload as it arrives,
+inside the DA success envelope: no field is renamed, dropped, or synthesized.
 """
 
 from __future__ import annotations
@@ -53,6 +61,15 @@ _LIST_FILTERS = (
 	"from_date",
 	"to_date",
 	"search",
+	"farmer_id",
+)
+
+# The only filters the farmer documents endpoint accepts upstream.
+_FARMER_DOCUMENT_FILTERS = (
+	"document_type",
+	"scan_status",
+	"from_date",
+	"to_date",
 )
 
 
@@ -122,11 +139,7 @@ def list_grievances():
 
 	try:
 		client = get_client()
-		items, total = client.list_grievances(**kwargs)
-		return success_response(
-			data=[g.to_dict() for g in items],
-			meta={"page": page, "page_size": page_size, "total": total},
-		)
+		return success_response(data=client.list_grievances(**kwargs))
 	except GrievanceRejected as exc:
 		frappe.throw(str(exc), frappe.ValidationError)
 	except GrievanceServiceUnavailable:
@@ -222,15 +235,7 @@ def submit_grievance():
 		client = get_client()
 		result = client.submit_grievance(submission)
 		frappe.response["http_status_code"] = 201
-		return success_response(
-			data={
-				"ticket_id": result.ticket_id,
-				"ticket_number": result.ticket_number or result.ticket_id,
-				"sync_state": "synced",
-				"message": result.message,
-				"attachments": result.attachments,
-			},
-		)
+		return success_response(data=result)
 	except GrievanceRejected as exc:
 		frappe.throw(str(exc), frappe.ValidationError)
 	except GrievanceServiceUnavailable:
@@ -264,7 +269,7 @@ def get_grievance(ticket_id: str):
 	try:
 		client = get_client()
 		detail = client.get_grievance(ticket_id)
-		return success_response(data=detail.to_dict())
+		return success_response(data=detail)
 	except GrievanceNotFound:
 		frappe.throw(_("Grievance {0} not found.").format(ticket_id), frappe.DoesNotExistError)
 	except GrievanceRejected as exc:
@@ -282,8 +287,7 @@ def get_grievance(ticket_id: str):
 def get_timeline(ticket_id: str):
 	try:
 		client = get_client()
-		entries = client.get_timeline(ticket_id)
-		return success_response(data=entries)
+		return success_response(data=client.get_timeline(ticket_id))
 	except GrievanceNotFound:
 		frappe.throw(_("Grievance {0} not found.").format(ticket_id), frappe.DoesNotExistError)
 	except GrievanceRejected as exc:
@@ -367,8 +371,9 @@ def upload_attachments(ticket_id: str):
 	nothing. Each stored file is scan_status "Pending" until the service's virus scan
 	finishes.
 
-	Returns 201: {"data": [{"attachment_id", "file_name", "mime_type", "size_bytes",
-	"document_type", "scan_status", "scanned_at", "uploaded_at", "timeline_entry"}]}
+	Returns 201 with the Grievance Service's rows as sent (``attachment``,
+	``file_name``, ``mime_type``, ``size_bytes``, ``document_type``, ``scan_status``,
+	``scanned_at``, ``creation``, ``timeline_entry``).
 	"""
 	files = _read_uploads()
 	if not files:
@@ -414,6 +419,28 @@ def list_attachments(ticket_id: str):
 		return _upstream_error()
 
 
+# Upstream accepts only these evidence types; anything else is a download, never
+# rendered inline on this origin.
+_INLINE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "application/pdf", "audio/mpeg"})
+
+
+def _file_response(row: dict, content: bytes) -> Response:
+	"""The file itself, not JSON. Inline by default; ``?download=1`` for Save As."""
+	mime_type = row.get("mime_type") or "application/octet-stream"
+	response = Response(content, mimetype=mime_type)
+	disposition = (
+		"inline"
+		if mime_type in _INLINE_MIME_TYPES and not cint(frappe.form_dict.get("download"))
+		else "attachment"
+	)
+	response.headers.add("Content-Disposition", disposition, filename=row.get("file_name") or "document")
+	response.headers["Cache-Control"] = "private, no-store"
+	response.headers["X-Content-Type-Options"] = "nosniff"
+	# Tells handle_api_errors to hand the Response back as it is, not inside the JSON envelope.
+	frappe.response["type"] = "download"
+	return response
+
+
 @grievance_route(
 	"/grievances/<ticket_id>/attachments/<attachment_id>/view",
 	methods=("GET",),
@@ -422,9 +449,7 @@ def list_attachments(ticket_id: str):
 @frappe.whitelist()
 @handle_api_errors
 def view_attachment(ticket_id: str, attachment_id: str):
-	"""The file itself, not JSON. Inline by default; ``?download=1`` for Save As.
-
-	404 when the attachment is not on this ticket. The Grievance Service refuses a file
+	"""404 when the attachment is not on this ticket. The Grievance Service refuses a file
 	whose virus scan is not Clean; that comes back as a 400 with its message.
 	"""
 	try:
@@ -439,11 +464,85 @@ def view_attachment(ticket_id: str, attachment_id: str):
 	except GrievanceServiceError:
 		return _upstream_error()
 
-	response = Response(content, mimetype=row["mime_type"])
-	disposition = "attachment" if cint(frappe.form_dict.get("download")) else "inline"
-	response.headers.add("Content-Disposition", disposition, filename=row["file_name"])
-	response.headers["Cache-Control"] = "private, no-store"
-	response.headers["X-Content-Type-Options"] = "nosniff"
-	# Tells handle_api_errors to hand the Response back as it is, not inside the JSON envelope.
-	frappe.response["type"] = "download"
-	return response
+	return _file_response(row, content)
+
+
+# ---------------------------------------------------------------------------
+# Farmer documents (Farmer Profile Documents tab)
+# ---------------------------------------------------------------------------
+
+
+@grievance_route(
+	"/farmers/<farmer_id>/documents",
+	methods=("GET",),
+	summary="List a farmer's documents across all their grievances",
+)
+@frappe.whitelist()
+@handle_api_errors
+def list_farmer_documents(farmer_id: str):
+	"""Every document on any grievance filed with this farmer_id, newest first.
+
+	The Grievance Service's ``{items, pagination}`` payload is returned as sent.
+	A farmer with no documents the caller may see is a 200 with an empty list.
+	Only ``page``, ``page_size``, ``document_type``, ``scan_status``, ``from_date``
+	and ``to_date`` are forwarded; the service refuses anything else.
+	"""
+	farmer_id = (farmer_id or "").strip()
+	if not farmer_id:
+		frappe.throw(_("farmer_id is required."), frappe.ValidationError)
+	page = int(frappe.form_dict.get("page", 1) or 1)
+	page_size = int(frappe.form_dict.get("page_size", 20) or 20)
+
+	kwargs: dict = {"page": page, "page_size": page_size}
+	for name in _FARMER_DOCUMENT_FILTERS:
+		value = frappe.form_dict.get(name)
+		if value is None or value == "":
+			continue
+		kwargs[name] = value
+
+	try:
+		return success_response(data=get_client().list_farmer_documents(farmer_id, **kwargs))
+	except GrievanceRejected as exc:
+		frappe.throw(str(exc), frappe.ValidationError)
+	except GrievanceServiceUnavailable:
+		frappe.response["http_status_code"] = 503
+		return error_response(str(_UNAVAILABLE_MSG), "SERVICE_UNAVAILABLE")
+	except GrievanceServiceError:
+		return _upstream_error()
+
+
+@grievance_route(
+	"/farmers/<farmer_id>/documents/<attachment_id>/view",
+	methods=("GET",),
+	summary="Open or download one of a farmer's grievance documents",
+)
+@frappe.whitelist()
+@handle_api_errors
+def view_farmer_document(farmer_id: str, attachment_id: str):
+	"""404 when the attachment is not one of this farmer's documents. The Grievance
+	Service refuses a file whose virus scan is not Clean; that comes back as a 400.
+
+	Membership is checked on the caller's current documents page: pass the same
+	``page`` / ``page_size`` as the list call the document was opened from
+	(defaults 1 and 20). There is no scan across pages.
+	"""
+	farmer_id = (farmer_id or "").strip()
+	if not farmer_id:
+		frappe.throw(_("farmer_id is required."), frappe.ValidationError)
+	page = int(frappe.form_dict.get("page", 1) or 1)
+	page_size = int(frappe.form_dict.get("page_size", 20) or 20)
+	try:
+		row, content = grievance_evidence.read_farmer_attachment(
+			farmer_id, attachment_id, page=page, page_size=page_size
+		)
+	except GrievanceNotFound:
+		frappe.throw(_("Document {0} not found.").format(attachment_id), frappe.DoesNotExistError)
+	except GrievanceRejected as exc:
+		frappe.throw(str(exc), frappe.ValidationError)
+	except GrievanceServiceUnavailable:
+		frappe.response["http_status_code"] = 503
+		return error_response(str(_UNAVAILABLE_MSG), "SERVICE_UNAVAILABLE")
+	except GrievanceServiceError:
+		return _upstream_error()
+
+	return _file_response(row, content)

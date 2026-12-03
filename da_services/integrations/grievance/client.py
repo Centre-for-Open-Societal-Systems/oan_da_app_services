@@ -11,7 +11,6 @@ The base URL is ``grievance_base_url`` on DA Services Settings. See
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import replace
 
 import frappe
 import requests
@@ -21,25 +20,15 @@ from da_services.services.utils import SETTINGS_DOCTYPE, StaffAPIError, base_url
 
 from .mapper import (
 	error_text,
-	normalize_case,
-	normalize_event,
-	normalize_summary,
 	ticket_from_duplicate,
-	to_attachment,
-	to_grievance_detail,
 	to_grievance_result,
-	to_grievance_summary,
-	to_options,
-	to_timeline_entry,
 	to_upstream_submission,
 )
 from .schemas import (
 	EvidenceFile,
 	GrievanceAction,
-	GrievanceDetail,
 	GrievanceResult,
 	GrievanceSubmission,
-	GrievanceSummary,
 )
 
 
@@ -70,9 +59,14 @@ class GrievanceAlreadyFiled(GrievanceServiceError):
 
 
 class GrievanceClient(ABC):
+	"""Upstream payloads are returned as they arrive (the ``data`` of the envelope).
+
+	The DA routes pass them on untouched; nothing here renames or drops fields.
+	"""
+
 	@abstractmethod
-	def submit_grievance(self, submission: GrievanceSubmission) -> GrievanceResult:
-		"""Create a grievance (draft → submit). Returns the ticket reference."""
+	def submit_grievance(self, submission: GrievanceSubmission) -> dict:
+		"""Create a grievance. Returns the upstream response data."""
 
 	@abstractmethod
 	def list_grievances(
@@ -90,25 +84,26 @@ class GrievanceClient(ABC):
 		administrative_area: str | None = None,
 		from_date: str | None = None,
 		to_date: str | None = None,
+		farmer_id: str | None = None,
 		**filters,
-	) -> tuple[list[GrievanceSummary], int]:
-		"""Scoped grievance list. Returns (items, total_count).
+	) -> dict:
+		"""Scoped grievance list: the upstream ``{items, pagination}`` data.
 
 		``filters`` carries the rest of the upstream list query: category, type,
 		department, zone, kebele, channel, escalated, submitter, sort, and limit.
 		"""
 
 	@abstractmethod
-	def get_grievance(self, ticket_id: str) -> GrievanceDetail:
-		"""Fetch full grievance detail. Raises GrievanceNotFound."""
+	def get_grievance(self, ticket_id: str) -> dict:
+		"""Fetch full grievance detail (the timeline envelope). Raises GrievanceNotFound."""
 
 	@abstractmethod
 	def take_action(self, action: GrievanceAction) -> GrievanceResult:
 		"""Resolve, escalate, reassign, or add a note."""
 
 	@abstractmethod
-	def get_timeline(self, ticket_id: str) -> list[dict]:
-		"""Fetch the timeline of events for a ticket."""
+	def get_timeline(self, ticket_id: str) -> dict:
+		"""Fetch the timeline envelope for a ticket."""
 
 	@abstractmethod
 	def get_options(self, **params) -> dict:
@@ -122,7 +117,7 @@ class GrievanceClient(ABC):
 	def upload_attachments(
 		self, ticket_id: str, files: list[EvidenceFile], *, document_type: str | None = None
 	) -> list[dict]:
-		"""Attach evidence to a filed grievance. Returns the new rows (mapper.to_attachment).
+		"""Attach evidence to a filed grievance. Returns the upstream rows as sent.
 
 		The service owns the rules (file type, 10 MB a file, 10 files a case) and applies
 		them to the whole call: one refused file refuses them all. Raises GrievanceNotFound
@@ -132,6 +127,20 @@ class GrievanceClient(ABC):
 	@abstractmethod
 	def list_attachments(self, ticket_id: str) -> list[dict]:
 		"""Evidence on a grievance, oldest first, each with its scan status."""
+
+	@abstractmethod
+	def list_farmer_documents(
+		self,
+		farmer_id: str,
+		*,
+		page: int = 1,
+		page_size: int = 20,
+		document_type: str | None = None,
+		scan_status: str | None = None,
+		from_date: str | None = None,
+		to_date: str | None = None,
+	) -> dict:
+		"""Every document on any grievance filed with this farmer_id: upstream ``{items, pagination}``."""
 
 	@abstractmethod
 	def get_attachment_content(self, attachment_id: str) -> bytes:
@@ -242,7 +251,7 @@ class HttpGrievanceClient(GrievanceClient):
 			data = body
 		return data if data is not None else {}
 
-	def submit_grievance(self, submission: GrievanceSubmission) -> GrievanceResult:
+	def submit_grievance(self, submission: GrievanceSubmission) -> dict:
 		"""POST /v1/grievances. JSON when there are no files; multipart when there are."""
 		body = to_upstream_submission(submission)
 		kwargs = (
@@ -257,23 +266,14 @@ class HttpGrievanceClient(GrievanceClient):
 		try:
 			data = self._handle_response(self._send("POST", "/v1/grievances", **kwargs))
 		except GrievanceAlreadyFiled as exc:
-			result = to_grievance_result(
-				{
-					"accepted": True,
-					"ticket_id": exc.ticket_number,
-					"ticket_number": exc.ticket_number,
-					"message": "Already submitted",
-				}
-			)
+			# Upstream answers a replay with an error body, not a success payload;
+			# the original ticket number is all that can be passed on. Evidence
+			# already filed with it is listed with its real upstream rows.
+			result = {"ticket_number": exc.ticket_number}
 			if submission.files:
-				# The evidence is already on the original ticket; say so with its real
-				# rows. list_attachments returns mapped rows, so attach them on a copy
-				# of the result instead of mapping them a second time.
-				return replace(result, attachments=self.list_attachments(exc.ticket_number))
+				result["attachments"] = self.list_attachments(exc.ticket_number)
 			return result
-		if not isinstance(data, dict):
-			data = {}
-		return to_grievance_result({"accepted": True, "message": "Grievance submitted", **data})
+		return data if isinstance(data, dict) else {}
 
 	def list_grievances(
 		self,
@@ -290,8 +290,9 @@ class HttpGrievanceClient(GrievanceClient):
 		administrative_area: str | None = None,
 		from_date: str | None = None,
 		to_date: str | None = None,
+		farmer_id: str | None = None,
 		**filters,
-	) -> tuple[list[GrievanceSummary], int]:
+	) -> dict:
 		# complainant_id is a DA Registry id. The FE bearer scopes the upstream list.
 		del complainant_id
 		params: dict = {"page": page, "page_size": page_size}
@@ -305,6 +306,7 @@ class HttpGrievanceClient(GrievanceClient):
 			"administrative_area": administrative_area,
 			"from_date": from_date,
 			"to_date": to_date,
+			"farmer_id": farmer_id,
 			**filters,
 		}
 		params["sort_order"] = _query_param(named.pop("sort_order", None)) or "desc"
@@ -313,20 +315,14 @@ class HttpGrievanceClient(GrievanceClient):
 			if encoded is not None:
 				params[key] = encoded
 		data = self._request("GET", "/v1/grievances", params=params)
-		if not isinstance(data, dict):
-			data = {}
-		rows = data.get("grievances") or data.get("items") or data.get("results") or []
-		items = [to_grievance_summary(normalize_summary(row)) for row in rows]
-		pagination = data.get("pagination") or {}
-		total = int(pagination.get("total_count", pagination.get("total", data.get("total", len(items)))))
-		return items, total
+		return data if isinstance(data, dict) else {}
 
-	def get_grievance(self, ticket_id: str) -> GrievanceDetail:
+	def get_grievance(self, ticket_id: str) -> dict:
 		"""The case is the timeline envelope. There is no ticket GET."""
 		data = self._request("GET", f"/v1/grievances/{ticket_id}/timeline")
 		if not isinstance(data, dict):
 			raise GrievanceNotFound(ticket_id)
-		return to_grievance_detail(normalize_case(data))
+		return data
 
 	def take_action(self, action: GrievanceAction) -> GrievanceResult:
 		"""Officer action. Not exposed on the DA routes. Body matches collection K11/K13."""
@@ -342,16 +338,9 @@ class HttpGrievanceClient(GrievanceClient):
 			data = {}
 		return to_grievance_result({"accepted": True, "ticket_id": action.ticket_id, **data})
 
-	def get_timeline(self, ticket_id: str) -> list[dict]:
+	def get_timeline(self, ticket_id: str) -> dict:
 		data = self._request("GET", f"/v1/grievances/{ticket_id}/timeline")
-		entries = data.get("timeline") if isinstance(data, dict) else data
-		if not isinstance(entries, list):
-			entries = []
-		return [
-			to_timeline_entry(normalize_event(entry)).to_dict()
-			for entry in entries
-			if isinstance(entry, dict)
-		]
+		return data if isinstance(data, dict) else {}
 
 	def get_options(self, **params) -> dict:
 		"""Intake lists are public. Queue statuses come from the authenticated options route."""
@@ -372,13 +361,14 @@ class HttpGrievanceClient(GrievanceClient):
 			if encoded is not None:
 				staff_params[name] = encoded
 		staff = self._request("GET", "/v1/grievances/options", params=staff_params or None)
+		# Two upstream payloads, merged as sent: no field is renamed or rebuilt.
 		if isinstance(staff, dict):
 			if staff.get("statuses"):
 				intake["statuses"] = staff["statuses"]
 			for key in ("departments", "submission_channels", "officers"):
 				if key in staff:
 					intake[key] = staff[key]
-		return to_options(intake)
+		return intake
 
 	def get_summary(self) -> dict:
 		"""GET /v1/grievances/summary. A 200 body with an error is refused, not forwarded."""
@@ -400,11 +390,37 @@ class HttpGrievanceClient(GrievanceClient):
 			form={"document_type": document_type} if document_type else None,
 			timeout=self.transfer_timeout,
 		)
-		return [to_attachment(row) for row in self._handle_response(response)]
+		data = self._handle_response(response)
+		return data if isinstance(data, list) else []
 
 	def list_attachments(self, ticket_id: str) -> list[dict]:
 		data = self._request("GET", f"/v1/grievances/{ticket_id}/attachments")
-		return [to_attachment(row) for row in data]
+		return data if isinstance(data, list) else []
+
+	def list_farmer_documents(
+		self,
+		farmer_id: str,
+		*,
+		page: int = 1,
+		page_size: int = 20,
+		document_type: str | None = None,
+		scan_status: str | None = None,
+		from_date: str | None = None,
+		to_date: str | None = None,
+	) -> dict:
+		"""GET /v1/farmers/{farmer_id}/documents. Only the documented filters are sent."""
+		params: dict = {"page": page, "page_size": page_size}
+		for key, value in {
+			"document_type": document_type,
+			"scan_status": scan_status,
+			"from_date": from_date,
+			"to_date": to_date,
+		}.items():
+			encoded = _query_param(value)
+			if encoded is not None:
+				params[key] = encoded
+		data = self._request("GET", f"/v1/farmers/{farmer_id}/documents", params=params)
+		return data if isinstance(data, dict) else {}
 
 	def get_attachment_content(self, attachment_id: str) -> bytes:
 		"""GET /v1/attachments/{id}/view. Success is the file itself, a failure the JSON envelope."""

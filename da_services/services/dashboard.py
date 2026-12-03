@@ -345,8 +345,9 @@ def _open_grievance_count(woreda: str) -> int:
 		client = get_client()
 		open_total = 0
 		for status in OPEN_GRIEVANCE_STATUSES:
-			_items, total = client.list_grievances(woreda=woreda, status=status, page=1, page_size=1)
-			open_total += int(total or 0)
+			data = client.list_grievances(woreda=woreda, status=status, page=1, page_size=1)
+			pagination = data.get("pagination") if isinstance(data, dict) else {}
+			open_total += int((pagination or {}).get("total_count") or 0)
 		return open_total
 	except GrievanceServiceUnavailable, GrievanceServiceError:
 		return 0
