@@ -12,7 +12,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, now_datetime, today
 
 from da_services.api.v1 import profile_self as api
-from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
+from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
 from da_services.services import constants as C
 from da_services.services import profile as svc
 from da_services.services import profile_fields
@@ -330,6 +330,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 
 	def test_reports_to_comes_from_the_da_hierarchy_without_a_registry_call(self):
 		MockDARegistryClient.shared()._records["DA-000001"]["reports_to"] = "DA-000004"
+		ensure_root()  # a fresh site has no root yet, and a node needs a group to sit under
 		frappe.get_doc(
 			{
 				"doctype": "DA Hierarchy",
