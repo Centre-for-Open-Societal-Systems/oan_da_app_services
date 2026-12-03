@@ -21,11 +21,12 @@ import uuid
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, get_fullname
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 from werkzeug.wrappers import Response
 
+from da_services.api.v1.common import truthy
 from da_services.integrations.grievance.client import (
 	GrievanceNotFound,
 	GrievanceRejected,
@@ -36,6 +37,7 @@ from da_services.integrations.grievance.client import (
 from da_services.integrations.grievance.queue import retry_failed
 from da_services.integrations.grievance.schemas import EvidenceFile, GrievanceSubmission
 from da_services.services import grievance_evidence
+from da_services.services.utils import SETTINGS_DOCTYPE
 
 grievance_route = prefixed("/api/v1/da-services")
 
@@ -59,6 +61,49 @@ def _upstream_error() -> dict:
 	frappe.log_error(title="Grievance Service request failed", message=frappe.get_traceback())
 	frappe.response["http_status_code"] = 502
 	return error_response(str(_UPSTREAM_MSG), "BAD_GATEWAY")
+
+
+_UPLOAD_KEYS = ("files", "file")
+_DEFAULT_MAX_FILES = 10
+_DEFAULT_MAX_FILE_SIZE_MB = 10
+
+
+def _read_uploads() -> list[EvidenceFile]:
+	"""Evidence parts of the current multipart request, checked against the Settings limits.
+
+	An empty browser file input still sends a part with no filename; it is not a file.
+	The Grievance Service still owns file type and the total files on a case.
+	"""
+	uploads = [
+		upload
+		for key in _UPLOAD_KEYS
+		for upload in frappe.request.files.getlist(key)
+		if upload and upload.filename
+	]
+	if not uploads:
+		return []
+
+	settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
+	max_files = cint(settings.get("grievance_max_files")) or _DEFAULT_MAX_FILES
+	max_size_mb = cint(settings.get("grievance_max_file_size_mb")) or _DEFAULT_MAX_FILE_SIZE_MB
+	max_bytes = max_size_mb * 1024 * 1024
+
+	if len(uploads) > max_files:
+		frappe.throw(
+			_("At most {0} files may be sent in one request.").format(max_files),
+			frappe.ValidationError,
+		)
+
+	files = []
+	for upload in uploads:
+		content = upload.read()
+		if len(content) > max_bytes:
+			frappe.throw(
+				_("{0} is larger than the {1} MB limit for one file.").format(upload.filename, max_size_mb),
+				frappe.ValidationError,
+			)
+		files.append(EvidenceFile(upload.filename, content, upload.mimetype))
+	return files
 
 
 @grievance_route("/grievances", methods=("GET",), summary="List grievances")
@@ -92,24 +137,24 @@ def list_grievances():
 
 
 @grievance_route("/grievances", methods=("POST",), summary="Submit a new grievance")
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def submit_grievance():
 	"""File a grievance. JSON when there are no files; multipart when evidence is included.
 
 	multipart/form-data uses the same field names as the JSON body, plus one or more
-	files under ``files`` (``file`` is accepted too). Upstream owns MIME/size/count rules
-	(JPG, PNG, PDF, MP3). A refused file aborts the whole create.
+	files under ``files`` (``file`` is accepted too). Attaching files requires
+	``client_op_id`` so a retry after a timeout cannot file a second ticket; reuse the
+	same value on the retry. Local Settings limits bound the request; upstream still
+	owns MIME type rules (JPG, PNG, PDF, MP3). A refused file aborts the whole create.
 	"""
-	uploads = [u for key in ("files", "file") for u in frappe.request.files.getlist(key)]
-	files = [EvidenceFile(u.filename, u.read(), u.mimetype) for u in uploads]
-	body = dict(frappe.form_dict) if files else (frappe.request.get_json(silent=True) or {})
+	body = dict(frappe.form_dict or {})
 
 	subject = (body.get("subject") or "").strip()
 	description = (body.get("description") or "").strip()
 	category = (body.get("category") or "").strip()
 	subcategory = (body.get("subcategory") or "").strip()
-	raised_for = (body.get("raised_for") or "Self").strip() or "Self"
+	raised_for = (body.get("raised_for") or "").strip() or "Self"
 	farmer_id = (body.get("farmer_id") or "").strip() or None
 	client_op_id = (body.get("client_op_id") or "").strip() or None
 	submitter_name = (body.get("submitter_name") or "").strip() or None
@@ -119,20 +164,35 @@ def submit_grievance():
 	service_category = (body.get("service_category") or "").strip() or None
 	grievance_type = (body.get("grievance_type") or "").strip() or None
 	desired_outcome = (body.get("desired_outcome") or "").strip() or None
-	submitter_type = (body.get("submitter_type") or "").strip() or "Individual Farmer"
-	consent_given = body.get("consent_given", 1) not in (0, "0", False, "false")
-	is_anonymous = body.get("is_anonymous") in (1, "1", True, "true")
+	submitter_type = (body.get("submitter_type") or "").strip()
+	# Multipart values are always strings; the shared truthy() reads them, and an
+	# absent field keeps its default (consent given, not anonymous).
+	consent_raw = body.get("consent_given")
+	consent_given = True if consent_raw in (None, "") else truthy(consent_raw)
+	anonymous_raw = body.get("is_anonymous")
+	is_anonymous = False if anonymous_raw in (None, "") else truthy(anonymous_raw)
 
 	if not subject:
 		frappe.throw(_("Subject is required."), frappe.ValidationError)
 
+	if not submitter_type:
+		frappe.throw(_("submitter_type is required."), frappe.ValidationError)
+
 	if raised_for == "Farmer" and not farmer_id:
 		frappe.throw(_("farmer_id is required when raised_for is Farmer."), frappe.ValidationError)
+
+	# Scalar rules pass before any file bytes are read into memory.
+	files = _read_uploads()
+	if files and not client_op_id:
+		frappe.throw(
+			_("client_op_id is required when attaching evidence. Reuse the same value when retrying."),
+			frappe.ValidationError,
+		)
 
 	# Local display / submitter_name fallback only — not sent as complainant_id upstream.
 	# Identity and authorization are the FE bearer on the Grievance Service.
 	user = frappe.session.user
-	session_name = frappe.get_value("User", user, "full_name") or user
+	session_name = get_fullname(user) or user
 
 	submission = GrievanceSubmission(
 		complainant_id=user,
@@ -301,18 +361,18 @@ def upload_attachments(ticket_id: str):
 	    files          one or more files (the key ``file`` is accepted too)
 	    document_type  optional label, for example "Receipt" or "Photo"
 
-	The Grievance Service owns the rules and its refusal comes back as a 400 with its
-	message: JPG, PNG, PDF or MP3, 10 MB a file, 10 files a grievance in total. One
-	request is all or nothing. Each stored file is scan_status "Pending" until the
-	service's virus scan finishes.
+	Local Settings limits bound what one request may carry; the Grievance Service owns
+	the remaining rules and its refusal comes back as a 400 with its message: JPG, PNG,
+	PDF or MP3, and a limit on files per grievance in total. One request is all or
+	nothing. Each stored file is scan_status "Pending" until the service's virus scan
+	finishes.
 
 	Returns 201: {"data": [{"attachment_id", "file_name", "mime_type", "size_bytes",
 	"document_type", "scan_status", "scanned_at", "uploaded_at", "timeline_entry"}]}
 	"""
-	uploads = [u for key in ("files", "file") for u in frappe.request.files.getlist(key)]
-	if not uploads:
+	files = _read_uploads()
+	if not files:
 		frappe.throw(_("files is required (multipart/form-data)."), frappe.ValidationError)
-	files = [EvidenceFile(u.filename, u.read(), u.mimetype) for u in uploads]
 
 	try:
 		rows = get_client().upload_attachments(

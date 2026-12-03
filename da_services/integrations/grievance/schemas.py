@@ -37,7 +37,7 @@ class GrievanceSubmission:
 	farmer_id: str | None = None
 	files: list[EvidenceFile] = field(default_factory=list)
 	client_submission_uuid: str | None = None
-	submitter_type: str = "Individual Farmer"
+	submitter_type: str = ""
 	submitter_name: str | None = None
 	contact_mobile: str | None = None
 	administrative_area: str | None = None

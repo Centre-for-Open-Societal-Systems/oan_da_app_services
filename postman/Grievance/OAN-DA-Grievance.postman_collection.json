@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-grievances",
     "name": "OAN DA Grievances",
-    "description": "DA Services grievance routes. Autorunnable Collection Runner path.\n\n## Run order\n1. **SSO Login** — `POST /v1/da-services/sso/login` stores `access_token` (and `csrf_token`). All later requests inherit collection bearer auth.\n2. Options → Summary → List\n3. Create grievance (JSON) → optional Create with evidence (multipart) → Get → Timeline\n4. Upload / List / View evidence (CLI uses `postman/Grievance/fixtures/evidence.png`)\n\n## Auth\nUse SSO only. Grievance upstream calls forward the same FE `Authorization` bearer. Set `usr`, `pwd`, and `sso_key` (IAM login key, e.g. `agent`) in the environment.\n\n## Settings\nLive calls need **Grievance Base URL** on DA Services Settings (gateway host, no `/api`).\n\n## CLI\n```\npostman collection run postman/Grievance/OAN-DA-Grievance.postman_collection.json -e postman/Grievance/OAN-DA-Grievance.postman_environment.json\n```\nSkip evidence with `-i \"0. Auth\" -i \"1. Read\" -i \"2. Submit\"` if no fixture path is available.",
+    "description": "DA Services grievance routes. Autorunnable Collection Runner path.\n\n## Run order\n1. **SSO Login** — `POST /v1/da-services/sso/login` stores `access_token` (and `csrf_token`). All later requests inherit collection bearer auth.\n2. Options → Summary → List\n3. Create grievance (JSON) → optional Create with evidence (multipart) → Get → Timeline\n4. Upload / List / View evidence (CLI uses `postman/Grievance/fixtures/evidence.png`)\n\n## Auth\nUse SSO only. Grievance upstream calls forward the same FE `Authorization` bearer. Set `usr`, `pwd`, and `sso_key` (IAM login key, e.g. `agent`) in the environment.\n\n## Settings\nLive calls need **Grievance Base URL** on DA Services Settings (gateway host, no `/api`). Evidence create/upload requests are bounded by **Grievance Max Files Per Request** and **Grievance Max File Size (MB)** on the same Settings page (both default 10).\n\n## CLI\n```\npostman collection run postman/Grievance/OAN-DA-Grievance.postman_collection.json -e postman/Grievance/OAN-DA-Grievance.postman_environment.json\n```\nSkip evidence with `-i \"0. Auth\" -i \"1. Read\" -i \"2. Submit\"` if no fixture path is available.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -220,7 +220,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{base_url}}/v1/da-services/grievances",
-            "description": "Creates a grievance. Pre-request sets a unique client_op_id. Stores ticket_id / ticket_number for later requests."
+            "description": "Creates a grievance (submitter_type is required). Pre-request sets a unique client_op_id. Stores ticket_id / ticket_number for later requests."
           },
           "event": [
             {
@@ -295,7 +295,7 @@
               ]
             },
             "url": "{{base_url}}/v1/da-services/grievances",
-            "description": "Same create fields as JSON, plus multipart files. Upstream validates evidence before inserting the case. Stores ticket_id and optional attachment_id."
+            "description": "Same create fields as JSON (submitter_type is required), plus multipart files. client_op_id is required when files are attached; reuse the same value on a retry so a timeout cannot file a second ticket (pre-request generates one). Requests are bounded locally by Grievance Max Files Per Request / Grievance Max File Size (MB) on DA Services Settings (default 10 / 10 MB). Upstream validates evidence before inserting the case. Stores ticket_id and optional attachment_id."
           },
           "event": [
             {
@@ -338,6 +338,45 @@
                   "    if (pm.environment.name) pm.environment.set(key, value);",
                   "}",
                   "save('ticket_id_with_evidence', data.ticket_id || data.ticket_number);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create grievance with evidence without client_op_id (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "subject", "type": "text", "value": "{{subject}}" },
+                { "key": "description", "type": "text", "value": "{{description}}" },
+                { "key": "submitter_type", "type": "text", "value": "{{submitter_type}}" },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/evidence.png",
+                  "description": "Evidence without client_op_id must be refused with 400; no ticket is created."
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances",
+            "description": "Negative case: attaching evidence without client_op_id returns 400 before anything is sent upstream."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Evidence without client_op_id returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test('Refusal names client_op_id', function () {",
+                  "    pm.expect(pm.response.text()).to.include('client_op_id');",
+                  "});"
                 ]
               }
             }

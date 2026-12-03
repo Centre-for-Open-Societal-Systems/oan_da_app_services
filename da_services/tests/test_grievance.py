@@ -1,12 +1,13 @@
 """Grievance API: thin proxy over a stubbed Grievance client (HTTP-only in production)."""
 
 import json
-from unittest.mock import Mock, patch
+from unittest.mock import create_autospec, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from da_services.integrations.grievance.client import (
+	GrievanceClient,
 	GrievanceNotFound,
 	GrievanceServiceError,
 	GrievanceServiceUnavailable,
@@ -64,7 +65,7 @@ class TestGrievanceAPI(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
-		self.client = Mock()
+		self.client = create_autospec(GrievanceClient, instance=True)
 		self._get_client_patch = patch("da_services.api.v1.grievance.get_client", return_value=self.client)
 		self._get_client_patch.start()
 		_user(SUPERVISOR, [C.ROLE_SUPERVISOR])
@@ -158,15 +159,30 @@ class TestGrievanceAPI(IntegrationTestCase):
 				"description": "Test via API",
 				"category": "Supply Chain",
 				"subcategory": "Input Delivery",
+				"submitter_type": "Individual Farmer",
 			},
 			user=SUPERVISOR,
 		)
-		self.assertIn(res.status_code, (200, 201))
+		self.assertEqual(res.status_code, 201)
 		body = json.loads(res.get_data(as_text=True))
 		self.assertEqual(body["data"]["sync_state"], "synced")
 		self.assertEqual(body["data"]["ticket_id"], "GRV-100001")
 		self.assertEqual(body["data"]["attachments"], [])
 		self.client.submit_grievance.assert_called_once()
+		# JSON creates may omit client_op_id; the server generates the upstream UUID.
+		submission = self.client.submit_grievance.call_args.args[0]
+		self.assertTrue(submission.client_submission_uuid)
+		self.assertEqual(submission.files, [])
+
+	def test_submit_grievance_requires_submitter_type(self):
+		res = self._request(
+			"/api/v1/da-services/grievances",
+			method="POST",
+			data={"subject": "No submitter type", "description": "Missing the mandatory type"},
+			user=SUPERVISOR,
+		)
+		self.assertEqual(res.status_code, 400)
+		self.client.submit_grievance.assert_not_called()
 
 	def test_submit_grievance_requires_subject(self):
 		res = self._request(
@@ -228,10 +244,14 @@ class TestGrievanceAPI(IntegrationTestCase):
 		res = self._request(
 			"/api/v1/da-services/grievances",
 			method="POST",
-			data={"subject": "DA own ticket test", "category": "Supply Chain"},
+			data={
+				"subject": "DA own ticket test",
+				"category": "Supply Chain",
+				"submitter_type": "Individual Farmer",
+			},
 			user=DA_USER,
 		)
-		self.assertIn(res.status_code, (200, 201))
+		self.assertEqual(res.status_code, 201)
 
 		res = self._request("/api/v1/da-services/grievances", user=DA_USER)
 		self.assertEqual(res.status_code, 200)
@@ -261,10 +281,11 @@ class TestGrievanceAPI(IntegrationTestCase):
 				"subject": "Spoofed identity test",
 				"complainant_id": "DA-FAKE-999",
 				"complainant_name": "Evil Actor",
+				"submitter_type": "Individual Farmer",
 			},
 			user=DA_USER,
 		)
-		self.assertIn(res.status_code, (200, 201))
+		self.assertEqual(res.status_code, 201)
 		submission = self.client.submit_grievance.call_args.args[0]
 		self.assertEqual(submission.complainant_id, DA_USER)
 		self.assertNotEqual(submission.complainant_name, "Evil Actor")
@@ -279,7 +300,7 @@ class TestGrievanceAPI(IntegrationTestCase):
 		res = self._request(
 			"/api/v1/da-services/grievances",
 			method="POST",
-			data={"subject": "Unavailable fallback test"},
+			data={"subject": "Unavailable fallback test", "submitter_type": "Individual Farmer"},
 			user=DA_USER,
 		)
 		self.assertEqual(res.status_code, 503)

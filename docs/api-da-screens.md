@@ -312,8 +312,8 @@ description (≥10), attachments[]`; offline → "QUEUED — case ID assigned on
 |---|---|---|
 | List + stats + facets | `GET /grievances?raised_by&category&status&priority&q` → records + `stats` | Grievance Service via adapter; DA Grievance Link for raised_by / farmer link |
 | Detail + thread + SLA | `GET /grievances/{ticket_id}` | Grievance Service |
-| Raise | `POST /grievances` JSON **or** multipart with the same fields + optional `files`/`file` (JPG/PNG/PDF/MP3) → `{ticket_id, ticket_number, sync_state, attachments[]}` | Grievance Service via adapter |
-| Upload evidence (after filing) | `POST /grievances/{ticket_id}/attachments` multipart `files`, `document_type` → `[{attachment_id, file_name, mime_type, size_bytes, document_type, scan_status, scanned_at, uploaded_at}]` | Grievance Service |
+| Raise | `POST /grievances` JSON **or** multipart with the same fields (`submitter_type` required) + optional `files`/`file` (JPG/PNG/PDF/MP3; `client_op_id` required with files, reused on retry) → `{ticket_id, ticket_number, sync_state, attachments[]}` | Grievance Service via adapter; ours: local Settings limits (default 10 files/request, 10 MB/file) |
+| Upload evidence (after filing) | `POST /grievances/{ticket_id}/attachments` multipart `files`, `document_type` → `[{attachment_id, file_name, mime_type, size_bytes, document_type, scan_status, scanned_at, uploaded_at}]` | Grievance Service; ours: same local Settings limits |
 | Evidence list in the detail | `GET /grievances/{ticket_id}/attachments` → the same rows; `scan_status` Pending / Clean / Infected | Grievance Service |
 | Open / download evidence | `GET /grievances/{ticket_id}/attachments/{attachment_id}/view[?download=1]` → the file | Grievance Service; ours: the attachment must be on that ticket |
 | Service status banner | `GET /grievances/sync-status` | ours |

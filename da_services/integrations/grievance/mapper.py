@@ -47,7 +47,7 @@ def to_upstream_submission(submission: GrievanceSubmission) -> dict:
 	body = {
 		"client_submission_uuid": submission.client_submission_uuid,
 		"submission_channel": SUBMISSION_CHANNEL,
-		"submitter_type": submission.submitter_type or "Individual Farmer",
+		"submitter_type": submission.submitter_type,
 		"submitter_name": submission.submitter_name or submission.complainant_name,
 		"contact_mobile": submission.contact_mobile,
 		"administrative_area": submission.administrative_area,

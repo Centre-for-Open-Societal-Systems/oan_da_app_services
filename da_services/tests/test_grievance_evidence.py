@@ -3,7 +3,7 @@
 import io
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import create_autospec, patch
 
 import frappe
 import frappe.api
@@ -13,6 +13,7 @@ from werkzeug.wrappers import Request
 
 from da_services.api.router import ensure_routes_registered
 from da_services.integrations.grievance.client import (
+	GrievanceClient,
 	GrievanceNotFound,
 	GrievanceRejected,
 	GrievanceServiceError,
@@ -152,6 +153,13 @@ class TestHttpEvidenceClient(unittest.TestCase):
 		self.assertGreaterEqual(call.kwargs["timeout"], 120)
 
 	@patch("da_services.integrations.grievance.client.requests.request")
+	def test_upload_uses_the_configured_transfer_timeout(self, request):
+		request.return_value = _Response(200, {"status": "success", "data": []})
+		client = HttpGrievanceClient(self.BASE, timeout=5, transfer_timeout=9)
+		client.upload_attachments(self.TICKET, [EvidenceFile("a.pdf", PDF)])
+		self.assertEqual(request.call_args.kwargs["timeout"], 9)
+
+	@patch("da_services.integrations.grievance.client.requests.request")
 	def test_create_with_evidence_sends_multipart_to_grievances(self, request):
 		request.return_value = _Response(
 			200,
@@ -211,6 +219,49 @@ class TestHttpEvidenceClient(unittest.TestCase):
 		self.assertIsNotNone(call.kwargs["json"])
 		self.assertIsNone(call.kwargs["files"])
 		self.assertEqual(call.kwargs["headers"]["Content-Type"], "application/json")
+
+	@patch("da_services.integrations.grievance.client.requests.request")
+	def test_create_duplicate_with_files_returns_the_existing_attachments(self, request):
+		request.side_effect = [
+			_Response(
+				417,
+				{
+					"status": "error",
+					"message": "This submission has already been filed as B-014-0007-6.",
+				},
+			),
+			_Response(
+				200,
+				{
+					"status": "success",
+					"data": [
+						{
+							"name": "GAT-00001",
+							"file_name": "a.pdf",
+							"scan_status": "Clean",
+							"creation": "2026-11-15 09:59:00",
+						}
+					],
+				},
+			),
+		]
+		result = self._client().submit_grievance(
+			GrievanceSubmission(
+				complainant_id="da@example.com",
+				complainant_name="DA",
+				complainant_role="",
+				subject="Canal silted",
+				client_submission_uuid="create-duplicate-1",
+				files=[EvidenceFile("a.pdf", PDF, "application/pdf")],
+			)
+		)
+		self.assertEqual(result.ticket_number, "B-014-0007-6")
+		self.assertEqual(len(result.attachments), 1)
+		self.assertEqual(result.attachments[0]["attachment_id"], "GAT-00001")
+		self.assertEqual(result.attachments[0]["uploaded_at"], "2026-11-15 09:59:00")
+		list_call = request.call_args_list[1]
+		self.assertEqual(list_call.args[0], "GET")
+		self.assertEqual(list_call.args[1], f"{self.BASE}/v1/grievances/B-014-0007-6/attachments")
 
 	@patch("da_services.integrations.grievance.client.requests.request")
 	def test_upload_without_a_document_type_sends_no_form_field(self, request):
@@ -318,7 +369,7 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
-		self.client = Mock()
+		self.client = create_autospec(GrievanceClient, instance=True)
 		self._api_client_patch = patch("da_services.api.v1.grievance.get_client", return_value=self.client)
 		self._svc_client_patch = patch(
 			"da_services.services.grievance_evidence.get_client", return_value=self.client
@@ -365,6 +416,8 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 		return self._request(f"{self.BASE}/{ticket}/attachments/{attachment_id}/view{query}", user=user)
 
 	def _create(self, *, files=None, form=None, user=DA_USER):
+		# submitter_type is mandatory from the FE, so creates send it unless a test overrides it.
+		form = {"submitter_type": "Individual Farmer", **(form or {})}
 		return self._request(self.BASE, "POST", files=files, form=form, user=user)
 
 	@staticmethod
@@ -406,11 +459,15 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 		body = self._json(res)
 		self.assertEqual(body["data"]["ticket_id"], "GRV-CREATE-1")
 		self.assertEqual([r["file_name"] for r in body["data"]["attachments"]], ["receipt.pdf", "voice.mp3"])
-		self.assertEqual(rows[1]["mime_type"], "audio/mpeg")
+		self.assertEqual(
+			[r["mime_type"] for r in body["data"]["attachments"]], ["application/pdf", "audio/mpeg"]
+		)
 		listed = self._json(self._list(ticket="GRV-CREATE-1"))["data"]
 		self.assertEqual([r["file_name"] for r in listed], ["receipt.pdf", "voice.mp3"])
 		submission = self.client.submit_grievance.call_args.args[0]
 		self.assertEqual([f.file_name for f in submission.files], ["receipt.pdf", "voice.mp3"])
+		self.assertEqual([f.content for f in submission.files], [PDF, MP3])
+		self.assertEqual(submission.client_submission_uuid, "evd-create-ok-1")
 
 	def test_create_with_a_bad_file_is_refused(self):
 		self.client.submit_grievance.side_effect = GrievanceRejected(
@@ -426,6 +483,91 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 		)
 		self.assertEqual(res.status_code, 400)
 		self.assertIn("notes.docx is not a file type we recognise", self._json(res)["message"])
+
+	def test_create_multipart_without_files_succeeds_as_a_plain_create(self):
+		self.client.submit_grievance.return_value = GrievanceResult(
+			accepted=True, ticket_id="GRV-CREATE-NOFILE", ticket_number="GRV-CREATE-NOFILE", message="ok"
+		)
+		res = self._create(
+			files=[],
+			form={"subject": "Canal silted up near kebele office", "description": "No evidence attached."},
+		)
+		self.assertEqual(res.status_code, 201)
+		submission = self.client.submit_grievance.call_args.args[0]
+		self.assertEqual(submission.files, [])
+		self.assertEqual(submission.subject, "Canal silted up near kebele office")
+
+	def test_create_with_an_empty_file_part_is_a_plain_create(self):
+		self.client.submit_grievance.return_value = GrievanceResult(
+			accepted=True, ticket_id="GRV-CREATE-EMPTY", ticket_number="GRV-CREATE-EMPTY", message="ok"
+		)
+		res = self._create(files=[("files", "", PDF)], form={"subject": "Canal silted up"})
+		self.assertEqual(res.status_code, 201)
+		submission = self.client.submit_grievance.call_args.args[0]
+		self.assertEqual(submission.files, [])
+
+	def test_upload_with_only_an_empty_file_part_is_refused(self):
+		res = self._upload([("files", "", PDF)])
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("files is required", self._json(res)["message"])
+		self.client.upload_attachments.assert_not_called()
+
+	def test_create_with_evidence_without_client_op_id_is_refused(self):
+		res = self._create(
+			files=[("files", "receipt.pdf", PDF)],
+			form={"subject": "Canal silted up near kebele office"},
+		)
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("client_op_id is required", self._json(res)["message"])
+		self.client.submit_grievance.assert_not_called()
+
+	def test_create_consent_given_false_strings_are_not_consent(self):
+		self.client.submit_grievance.return_value = GrievanceResult(
+			accepted=True, ticket_id="GRV-CONSENT", ticket_number="GRV-CONSENT", message="ok"
+		)
+		for value in ("False", "FALSE", "0", "no"):
+			with self.subTest(consent_given=value):
+				res = self._create(
+					files=[("files", "receipt.pdf", PDF)],
+					form={
+						"subject": "Canal silted up",
+						"client_op_id": f"evd-consent-{value}",
+						"consent_given": value,
+					},
+				)
+				self.assertEqual(res.status_code, 201)
+				submission = self.client.submit_grievance.call_args.args[0]
+				self.assertIs(submission.consent_given, False)
+
+	def test_create_over_the_local_file_count_is_refused_before_the_client(self):
+		settings = frappe._dict({"grievance_max_files": 1, "grievance_max_file_size_mb": 10})
+		with patch("frappe.get_cached_doc", return_value=settings):
+			res = self._create(
+				files=[("files", "receipt.pdf", PDF), ("files", "photo.png", PNG)],
+				form={"subject": "Canal silted up", "client_op_id": "evd-too-many-1"},
+			)
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("At most 1 files", self._json(res)["message"])
+		self.client.submit_grievance.assert_not_called()
+
+	def test_create_over_the_local_file_size_is_refused_before_the_client(self):
+		settings = frappe._dict({"grievance_max_files": 10, "grievance_max_file_size_mb": 1})
+		with patch("frappe.get_cached_doc", return_value=settings):
+			res = self._create(
+				files=[("files", "receipt.pdf", b"x" * (1024 * 1024 + 1))],
+				form={"subject": "Canal silted up", "client_op_id": "evd-too-big-1"},
+			)
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("larger than", self._json(res)["message"])
+		self.client.submit_grievance.assert_not_called()
+
+	def test_upload_over_the_local_file_count_is_refused_before_the_client(self):
+		settings = frappe._dict({"grievance_max_files": 1, "grievance_max_file_size_mb": 10})
+		with patch("frappe.get_cached_doc", return_value=settings):
+			res = self._upload([("files", "receipt.pdf", PDF), ("files", "photo.png", PNG)])
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("At most 1 files", self._json(res)["message"])
+		self.client.upload_attachments.assert_not_called()
 
 	def test_upload_one_document(self):
 		self.client.upload_attachments.return_value = [

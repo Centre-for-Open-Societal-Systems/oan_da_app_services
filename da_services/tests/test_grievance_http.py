@@ -8,12 +8,15 @@ import json
 import unittest
 from unittest.mock import patch
 
+import frappe
+
 from da_services.integrations.grievance.client import (
 	GrievanceNotFound,
 	GrievanceRejected,
 	GrievanceServiceError,
 	GrievanceServiceUnavailable,
 	HttpGrievanceClient,
+	get_client,
 )
 from da_services.integrations.grievance.mapper import (
 	location_text,
@@ -52,6 +55,7 @@ def _submission(**overrides) -> GrievanceSubmission:
 		category="Inputs",
 		subcategory="Fertilizer Shortage",
 		client_submission_uuid="uuid-1",
+		submitter_type="Individual Farmer",
 		submitter_name="Agent Walk-in Farmer",
 		contact_mobile="+251911887766",
 		administrative_area="kebele-ET140108101008",
@@ -109,6 +113,20 @@ class TestHttpClient(unittest.TestCase):
 
 	def _client(self):
 		return HttpGrievanceClient(BASE, timeout=5)
+
+	def test_get_client_reads_timeouts_and_base_url_from_settings(self):
+		settings = frappe._dict(
+			{
+				"grievance_base_url": "grievance.example",
+				"grievance_timeout_seconds": 3,
+				"grievance_transfer_timeout_seconds": 9,
+			}
+		)
+		with patch("frappe.get_cached_doc", return_value=settings):
+			client = get_client()
+		self.assertEqual(client.base_url, BASE)
+		self.assertEqual(client.timeout, 3)
+		self.assertEqual(client.transfer_timeout, 9)
 
 	@patch("da_services.integrations.grievance.client.requests.request")
 	def test_forwards_fe_authorization_bearer(self, request):
