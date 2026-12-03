@@ -642,6 +642,14 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 		self.assertEqual(res.status_code, 200)
 		self.assertTrue(res.headers["Content-Disposition"].startswith("attachment"))
 
+	def test_view_of_an_unsafe_mime_type_is_a_download_not_inline(self):
+		row = _evidence_row(file_name="page.html", mime_type="text/html", scan_status="Clean")
+		self.client.list_attachments.return_value = [row]
+		self.client.get_attachment_content.return_value = b"<html></html>"
+		res = self._view(row["attachment"])
+		self.assertEqual(res.status_code, 200)
+		self.assertTrue(res.headers["Content-Disposition"].startswith("attachment"))
+
 	def test_view_through_another_grievance_is_404(self):
 		self.client.list_attachments.return_value = []
 		res = self._view("GAT-00001", ticket=OTHER_TICKET)

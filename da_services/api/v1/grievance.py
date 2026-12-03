@@ -419,10 +419,20 @@ def list_attachments(ticket_id: str):
 		return _upstream_error()
 
 
+# Upstream accepts only these evidence types; anything else is a download, never
+# rendered inline on this origin.
+_INLINE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "application/pdf", "audio/mpeg"})
+
+
 def _file_response(row: dict, content: bytes) -> Response:
 	"""The file itself, not JSON. Inline by default; ``?download=1`` for Save As."""
-	response = Response(content, mimetype=row.get("mime_type") or "application/octet-stream")
-	disposition = "attachment" if cint(frappe.form_dict.get("download")) else "inline"
+	mime_type = row.get("mime_type") or "application/octet-stream"
+	response = Response(content, mimetype=mime_type)
+	disposition = (
+		"inline"
+		if mime_type in _INLINE_MIME_TYPES and not cint(frappe.form_dict.get("download"))
+		else "attachment"
+	)
 	response.headers.add("Content-Disposition", disposition, filename=row.get("file_name") or "document")
 	response.headers["Cache-Control"] = "private, no-store"
 	response.headers["X-Content-Type-Options"] = "nosniff"
