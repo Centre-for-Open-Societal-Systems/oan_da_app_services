@@ -127,10 +127,11 @@ def list_assignments(**kwargs):
 		limit_start=start,
 		limit_page_length=limit,
 	)
-	# Same permission-aware query as the page, counted rather than fetched.
-	total = frappe.get_list("DA Kebele Assignment", filters=filters, fields=[{"COUNT": "*", "as": "total"}])[
-		0
-	].total
+	# Same permission-aware query as the page, counted rather than fetched. order_by="" drops the
+	# DocType's default ORDER BY effective_date, which PostgreSQL refuses next to COUNT(*).
+	total = frappe.get_list(
+		"DA Kebele Assignment", filters=filters, fields=[{"COUNT": "*", "as": "total"}], order_by=""
+	)[0].total
 
 	names = _full_names({r.user for r in rows} | {r.owner for r in rows})
 	data = [_to_row(r, names) for r in rows]
