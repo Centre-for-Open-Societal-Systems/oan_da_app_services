@@ -114,7 +114,7 @@ def list_agents(
 	- limit: Page size (default 50, max 500)
 	- start: Offset for pagination (default 0)
 
-	Each agent has "user": the portal User bound to the DA record (User.da_registry_id), or null.
+	Each agent has "user": the portal User bound to the DA record (User.username), or null.
 	Survey templates in Selected mode take these as assignedUsers.
 
 	Every filter takes one value or several, comma-separated ("ET04-W01,ET03-W02"); a DA matches
@@ -214,7 +214,7 @@ def list_my_team(
 	  the Kebele comes from the DA's registry record, else their DA Hierarchy node
 	- no DA Hierarchy node: an empty list ("none")
 
-	Each team member bound to a DA record (User.da_registry_id) is listed with that record.
+	Each team member bound to a DA record (User.username) is listed with that record.
 
 	Query parameters (each filter: one value or several, comma-separated; a DA matches any of them):
 	- region / woreda / kebele: Narrow within the team (codes; "unassigned" = no area at that level)

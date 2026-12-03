@@ -63,7 +63,7 @@ def create_task(
 	"""Create one task. ``user`` is required from the FE.
 
 	No role / scope / permission helpers here — Frappe DocType Role permissions + User Permissions own access.
-	``da_id`` is optional (DocType ``fetch_from: user.da_registry_id`` when present). Body ``da_id`` is
+	``da_id`` is optional (DocType ``fetch_from: user.username`` when present). Body ``da_id`` is
 	legacy/envelope only. Optional geo stamps come from the caller / masters / tests.
 	"""
 	if not (title or "").strip():
@@ -72,8 +72,8 @@ def create_task(
 	if not user:
 		frappe.throw(_("user is required."), frappe.ValidationError)
 	# ``da_id`` kept for API/envelope compatibility; optional on the row.
-	# Do not require / stamp from User.da_registry_id — DocType fetch_from fills when set.
-	# registry_da = frappe.db.get_value("User", user, "da_registry_id")
+	# Do not require / stamp from User.username — DocType fetch_from fills when set.
+	# registry_da = frappe.db.get_value("User", user, "username")
 	# if not registry_da:
 	# 	frappe.throw(_("user has no DA Registry ID."), frappe.ValidationError)
 
@@ -87,7 +87,7 @@ def create_task(
 		{
 			"doctype": "DA Task",
 			"user": user,
-			# Optional: DocType fetch_from fills when User.da_registry_id is set.
+			# Optional: DocType fetch_from fills when User.username is set.
 			# "da_id": registry_da,
 			"task_type": task_type or "Custom",
 			"title": title.strip(),

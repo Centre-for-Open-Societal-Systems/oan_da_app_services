@@ -12,6 +12,7 @@ from da_services.tests.fixtures import (
 	ensure_kebele_assignment,
 	live_geo,
 	set_da_registry_id,
+	set_username,
 	stamp_visit_geo,
 )
 
@@ -65,7 +66,9 @@ class TestDAVisit(IntegrationTestCase):
 		_user(EXEC, [C.ROLE_EXECUTIVE])
 		_user(COMMS, [C.ROLE_COMMS])
 		set_da_registry_id(DA1, "DA-000001")
+		set_username(DA1, "DA-000001")
 		set_da_registry_id(DA3, "DA-000003")
+		set_username(DA3, "DA-000003")
 		_grant(
 			DA1,
 			C.ROLE_DA,

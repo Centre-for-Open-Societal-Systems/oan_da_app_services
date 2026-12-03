@@ -9,7 +9,7 @@ from frappe.tests import IntegrationTestCase
 
 from da_services.services import visit_specializations as spec_svc
 from da_services.services import visits as svc
-from da_services.tests.fixtures import cleanup_test_rows, set_da_registry_id
+from da_services.tests.fixtures import cleanup_test_rows, set_da_registry_id, set_username
 
 
 class TestScheduleBlocking(IntegrationTestCase):
@@ -40,6 +40,7 @@ class TestScheduleBlocking(IntegrationTestCase):
 					}
 				).insert(ignore_permissions=True)
 			set_da_registry_id(email, da_id)
+			set_username(email, da_id)
 
 	def tearDown(self):
 		"""Clean up test data."""
@@ -317,6 +318,7 @@ class TestScheduleBlocking(IntegrationTestCase):
 				{"doctype": "User", "email": other_user, "first_name": "other", "send_welcome_email": 0}
 			).insert(ignore_permissions=True)
 		set_da_registry_id(other_user, "DA-OTHER-CROP")
+		set_username(other_user, "DA-OTHER-CROP")
 
 		with self.assertRaises(frappe.ValidationError) as cm:
 			svc.plan_visit(

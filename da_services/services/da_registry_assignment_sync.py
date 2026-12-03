@@ -217,7 +217,7 @@ def _ensure_kebele_assignment(user: str, record: dict) -> str | None:
 		return None
 	# Same Kebele under the User's current DA-ID; a row under an old DA-ID is replaced, or a
 	# later Effective row for the new DA-ID would not supersede it.
-	da_id = frappe.db.get_value("User", user, "da_registry_id")
+	da_id = frappe.db.get_value("User", user, "username")  # DA Kebele Assignment.da_id fetches it
 	if frappe.db.exists(
 		KEBELE_ASSIGNMENT, {"user": user, "kebele": kebele, "state": "Effective", "da_id": da_id}
 	):

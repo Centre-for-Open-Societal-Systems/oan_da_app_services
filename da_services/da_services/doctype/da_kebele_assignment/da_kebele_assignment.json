@@ -40,7 +40,7 @@
  ],
  "fields": [
   {
-   "fetch_from": "user.da_registry_id",
+   "fetch_from": "user.username",
    "fieldname": "da_id",
    "fieldtype": "Read Only",
    "in_list_view": 1,
@@ -238,7 +238,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-21 11:00:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Kebele Assignment",

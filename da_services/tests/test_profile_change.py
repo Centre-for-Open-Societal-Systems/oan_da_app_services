@@ -16,7 +16,13 @@ from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
 from da_services.services import profile as svc
 from da_services.services import profile_fields
-from da_services.tests.fixtures import as_user, ensure_doctype_schema, ensure_geo_masters, set_da_registry_id
+from da_services.tests.fixtures import (
+	as_user,
+	ensure_doctype_schema,
+	ensure_geo_masters,
+	set_da_registry_id,
+	set_username,
+)
 
 
 def _pdf() -> bytes:
@@ -136,7 +142,9 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		# Woreda masters: the transfer creates a grant the normal way and needs both.
 		ensure_geo_masters()
 		set_da_registry_id(DA1, "DA-000001")
+		set_username(DA1, "DA-000001")
 		set_da_registry_id(DA3, "DA-000004")
+		set_username(DA3, "DA-000004")
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
 		self.sup_other_grant = _grant(
 			SUP_OTHER, C.ROLE_SUPERVISOR, region_scope="ET03", woreda_scope="ET03-W02"

@@ -103,6 +103,7 @@ class TestUserHook(IntegrationTestCase):
 				"first_name": f"{TAG}{n}",
 				"send_welcome_email": 0,
 				"da_registry_id": da_id,
+				"username": da_id,  # DA Kebele Assignment.da_id fetches it
 			}
 		)
 		doc.insert(ignore_permissions=True)

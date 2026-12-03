@@ -83,7 +83,7 @@ The list and detail payloads use the same camelCase names the UI already types:
 | `estMinutes` | `estMinutes` |
 | `assignmentMode` | `Woreda` \| `Selected` |
 | `assignedUsers` | Active User Links from assignment marker Tasks; present on template list/detail |
-| `assignedDaIds` | Echo of marker Task `da_id` when `fetch_from: user.da_registry_id` filled it (may be empty) |
+| `assignedDaIds` | Echo of marker Task `da_id` when `fetch_from: user.username` filled it (may be empty) |
 | `parameters[]` | `id`, `order`, `prompt`, `type`, `required`, `options?`, `helper?`, `prefill?`, `translations?`, `condition?`. `translations` maps `Amharic` / `Afaan Oromoo` to text; `prompt` is English. |
 
 Filters on the list: `status`, `type`, `language`, `woreda`, `q`. List/detail scope is Role DocPerm + User Permissions (Woreda); a DA sees a Selected-mode survey only when they are one of its `assignedUsers` (Supervisors and above see all). Agent rows (`GET /agents`, `GET /agents/my-team`) carry `user`, the DA's portal User, to send as `assignedUsers`.
