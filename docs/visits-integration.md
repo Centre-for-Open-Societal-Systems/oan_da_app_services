@@ -26,14 +26,14 @@ Required from the frontend:
 
 | Field | Notes |
 | --- | --- |
-| `user` | Frappe User Link for the assigned DA. **No** `ctx.user` / session fallback. `da_id` is `fetch_from: user.da_registry_id`. |
+| `user` | Frappe User Link for the assigned DA. **No** `ctx.user` / session fallback. `da_id` is `fetch_from: user.username`. |
 | `farmer_id` | Farmer id |
 | `farmer_name` | Farmer display name snapshot from the FE (required DocType field; no registry lookup) |
 | `scheduled_at` **or** `date` (+ optional `time`, default `09:00`) | Site-local datetime |
 
 Optional: `visit_type`, `purpose`, `duration_min`, `priority`, `priority_reason`,
 `location {lat,lng}`, `notify_farmer_sms`, `advisory_qa[]`, `client_op_id`, `da_id`
-(legacy/envelope only — row `da_id` always comes from `user.da_registry_id`).
+(legacy/envelope only — row `da_id` always comes from `user.username`).
 When the session user differs from plan `user`, `assigned_by` is the session user.
 
 Response: one serialized visit (`physical_status: Planned`). Idempotent on

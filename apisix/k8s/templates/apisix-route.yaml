@@ -701,6 +701,8 @@ spec:
 {{- end }}
 {{- end }}
       paths:
+      - /v1/da-services/password/forgot
+      - /v1/da-services/password/verify
       - /v1/da-services/sso/login
       methods:
       - POST
@@ -773,12 +775,15 @@ spec:
       - /v1/da-services/dashboard/summary
       - /v1/da-services/dashboard/today
       - /v1/da-services/experts
+      - /v1/da-services/farmer-assignments
       - /v1/da-services/farmer-beneficiaries
       - /v1/da-services/farmer-links
       - /v1/da-services/farmers
       - /v1/da-services/farmers/:farmer_id/advisory
       - /v1/da-services/farmers/:farmer_id/change-requests
       - /v1/da-services/farmers/:farmer_id/crops
+      - /v1/da-services/farmers/:farmer_id/documents
+      - /v1/da-services/farmers/:farmer_id/documents/:attachment_id/view
       - /v1/da-services/farmers/:farmer_id/livestock
       - /v1/da-services/farmers/:farmer_id/permissions
       - /v1/da-services/farmers/:farmer_id/photo
@@ -948,6 +953,7 @@ spec:
       - /v1/da-services/assignments
       - /v1/da-services/attendance-punches
       - /v1/da-services/beneficiary-segments
+      - /v1/da-services/farmer-assignments
       - /v1/da-services/farmer-beneficiaries
       - /v1/da-services/farmer-links
       - /v1/da-services/farmers
@@ -969,6 +975,8 @@ spec:
       - /v1/da-services/notifications/:notification_id/read
       - /v1/da-services/notifications/broadcast
       - /v1/da-services/notifications/read-all
+      - /v1/da-services/password/change
+      - /v1/da-services/password/change/verify
       - /v1/da-services/profile/certificates
       - /v1/da-services/profile/certificates/remove
       - /v1/da-services/profile/change-requests

@@ -9,14 +9,21 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import today
+from frappe.utils import add_to_date, now_datetime, today
 
 from da_services.api.v1 import profile_self as api
-from da_services.integrations.da_registry.mock import MockDARegistryClient
+from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
 from da_services.services import constants as C
 from da_services.services import profile as svc
 from da_services.services import profile_fields
-from da_services.tests.fixtures import as_user, ensure_doctype_schema, ensure_geo_masters, set_da_registry_id
+from da_services.tests.da_registry_mock import MockDARegistryClient
+from da_services.tests.fixtures import (
+	as_user,
+	ensure_doctype_schema,
+	ensure_geo_masters,
+	set_da_registry_id,
+	set_username,
+)
 
 
 def _pdf() -> bytes:
@@ -136,7 +143,9 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		# Woreda masters: the transfer creates a grant the normal way and needs both.
 		ensure_geo_masters()
 		set_da_registry_id(DA1, "DA-000001")
+		set_username(DA1, "DA-000001")
 		set_da_registry_id(DA3, "DA-000004")
+		set_username(DA3, "DA-000004")
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
 		self.sup_other_grant = _grant(
 			SUP_OTHER, C.ROLE_SUPERVISOR, region_scope="ET03", woreda_scope="ET03-W02"
@@ -257,16 +266,102 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		frappe.db.commit()  # nosemgrep
 		self._error(api.cancel(r["name"]), 403)  # not the DA's to withdraw
 		d = self._decide(ADMIN1, r["name"])["data"]
-		self.assertEqual(d["status"], "Applied")
+		self.assertEqual(d["status"], "Sent to registry")
 		self.assertEqual([w[0] for w in self.writers], [ADMIN1])
-		self.assertEqual(MockDARegistryClient.shared().get_da("DA-000001").position, "Senior DA")
+		self.assertEqual(api.get_request(r["name"])["data"]["status"], "Applied")
+		self.assertEqual(MockDARegistryClient.shared().get_da("DA-000001").position, "SENIOR_DA")
+
+	# -- the registry's answer ---------------------------------------------------------------
+
+	def _sent_request(self) -> str:
+		"""A change of DA-000001 approved at both levels: created in the registry, not yet read back."""
+		frappe.set_user(SUP)
+		name = api.submit(changes={"position": "SENIOR_DA"}, reason="Promoted", da_id="DA-000001")["data"][
+			"name"
+		]
+		frappe.db.commit()  # nosemgrep
+		self.assertEqual(self._decide(ADMIN1, name)["data"]["status"], "Sent to registry")
+		return name
+
+	def _status_reads(self, answer: str) -> list:
+		"""Every change request the registry is asked about from here on; it answers ``answer``."""
+		reads = []
+
+		def status(client, reference):
+			reads.append(reference)
+			return answer
+
+		patcher = patch.object(MockDARegistryClient, "change_request_status", status)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		return reads
+
+	def test_an_approval_answers_at_once_and_the_outcome_is_read_when_the_request_is_opened(self):
+		reads = self._status_reads("Approved")
+		name = self._sent_request()
+		self.assertEqual(reads, [])  # the approval did not wait for the registry's decision
+		self.assertIsNone(frappe.db.get_value(PCR, name, "last_checked_at"))
+		out = api.get_request(name)["data"]
+		self.assertEqual((out["status"], len(reads)), ("Applied", 1))
+		self.assertTrue(out["last_checked_at"])
+
+	def test_a_profile_view_asks_the_registry_about_a_sent_change_once_a_minute(self):
+		reads = self._status_reads("Pending")
+		name = self._sent_request()
+		frappe.set_user(SUP)
+		api.agent_profile("DA-000001")
+		api.agent_profile("DA-000001")
+		self.assertEqual(len(reads), 1)
+		frappe.db.set_value(
+			PCR, name, "last_checked_at", add_to_date(now_datetime(), seconds=-61), update_modified=False
+		)
+		frappe.db.commit()  # nosemgrep
+		api.agent_profile("DA-000001")
+		self.assertEqual(len(reads), 2)
+		# opening the request itself always asks
+		frappe.set_user(ADMIN1)
+		self.assertEqual(api.get_request(name)["data"]["status"], "Sent to registry")
+		self.assertEqual(len(reads), 3)
+
+	def _delete_node(self, user):
+		frappe.set_user("Administrator")
+		for name in frappe.get_all("DA Hierarchy", filters={"user": user}, pluck="name"):
+			frappe.delete_doc("DA Hierarchy", name, ignore_permissions=True, force=True)
+
+	def test_reports_to_comes_from_the_da_hierarchy_without_a_registry_call(self):
+		MockDARegistryClient.shared()._records["DA-000001"]["reports_to"] = "DA-000004"
+		ensure_root()  # a fresh site has no root yet, and a node needs a group to sit under
+		frappe.get_doc(
+			{
+				"doctype": "DA Hierarchy",
+				"user": DA3,  # the user bound to DA-000004
+				"full_name": "Hana Girma",
+				"designation": "SUPERVISOR",
+				"parent_da_hierarchy": ROOT,
+			}
+		).insert(ignore_permissions=True, ignore_links=True)
+		self.addCleanup(self._delete_node, DA3)
+		frappe.db.commit()  # nosemgrep
+		frappe.set_user(SUP)
+		with patch.object(
+			MockDARegistryClient, "get_da", side_effect=MockDARegistryClient.get_da, autospec=True
+		) as get_da:
+			p = api.agent_profile("DA-000001")["data"]
+		self.assertEqual([call.args[1] for call in get_da.call_args_list], ["DA-000001"])
+		self.assertEqual(
+			(
+				p["profile"]["reports_to"],
+				p["profile"]["reports_to_name"],
+				p["profile"]["reports_to_position"],
+			),
+			("DA-000004", "Hana Girma", "SUPERVISOR"),
+		)
+		self.assertEqual(p["fields"]["reports_to"]["current_label"], "Hana Girma")
 
 	def test_a_supervisor_cannot_request_outside_their_woreda(self):
 		frappe.set_user(SUP)
 		self._error(api.submit(changes={"mobile": "+251911999777"}, da_id="DA-000004"), 403)
 		self._error(api.submit(changes={"mobile": "+251911999777"}), 400)  # no DA named
-
-	# -- the registry's answer ---------------------------------------------------------------
 
 	def test_bulk_decide_is_routed(self):
 		from da_services.api.router import ensure_routes_registered
@@ -316,20 +411,30 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		with as_user(EXEC):
 			self.assertEqual(len(svc.list_certificates("DA-000001")), 2)
 
-	def test_coded_fields_carry_their_options_and_the_current_code(self):
+	def test_coded_fields_carry_codes_and_the_profile_reads_no_master_data(self):
 		frappe.set_user(SUP)
-		d = api.agent_profile("DA-000001")["data"]
+		with patch.object(MockDARegistryClient, "attribute_values") as master_data:
+			d = api.agent_profile("DA-000001")["data"]
+		master_data.assert_not_called()
 		spec = d["fields"]["specialisation"]
-		self.assertIn({"code": "LIVESTOCK", "label": "Livestock"}, spec["options"])
-		self.assertEqual(len(spec["options"]), 3)
-		# the DA's own value by code, so the screen can mark it in the list
-		self.assertEqual((spec["current"], spec["current_label"]), ("CROP_PRODUCTION", "Crop production"))
+		# the list is named, its options are read by the screen from Master Data
+		self.assertEqual(spec["master_data_list"], "DA_SPECIALISATION")
+		self.assertNotIn("options", spec)
+		self.assertNotIn("current_label", spec)
+		self.assertEqual(spec["current"], "CROP_PRODUCTION")
+		self.assertEqual(
+			(d["profile"]["specialisation"], d["profile"]["position"]),
+			("CROP_PRODUCTION", "DEVELOPMENT_AGENT"),
+		)
 		# the education level is read only: it follows the main education record
 		self.assertNotIn("education_tier", d["fields"])
-		self.assertEqual((d["profile"]["education_tier"], d["profile"]["passout_year"]), ("Diploma", 2011))
-		self.assertNotIn("options", d["fields"]["mobile"])  # free text, checked by format
+		self.assertEqual((d["profile"]["education_tier"], d["profile"]["passout_year"]), ("DIPLOMA", 2011))
+		# the forms' fixed limits stay; the code lists are not served here
+		self.assertEqual(set(d["list_options"]), {"passout_year", "certificate", "photo"})
 		self.assertEqual(d["fields"]["mobile"]["current"], "+251911000001")
-		self.assertEqual(d["fields"]["woreda"]["current"], "ET04-W01")
+		self.assertEqual(
+			(d["fields"]["woreda"]["current"], d["fields"]["woreda"]["current_label"]), ("ET04-W01", None)
+		)
 		# where the profile shows the field under another name
 		keys = {name: f["profile_key"] for name, f in d["fields"].items()}
 		self.assertEqual(
@@ -362,11 +467,3 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		}
 		for day, year in cases.items():
 			self.assertEqual(profile_fields.ethiopian_year(day), year, day)
-
-
-class TestRegistryReadBackWithUserTokens(IntegrationTestCase):
-	def test_the_scheduled_read_back_is_skipped_without_a_service_identity(self):
-		saved = frappe.conf.get("da_registry_auth")
-		frappe.conf.da_registry_auth = "user"
-		self.addCleanup(frappe.conf.__setitem__, "da_registry_auth", saved)
-		self.assertEqual(svc.sync_registry_approvals(), 0)

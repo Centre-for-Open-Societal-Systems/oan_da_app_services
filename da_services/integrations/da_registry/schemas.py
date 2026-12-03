@@ -41,8 +41,9 @@ class DAReference:
 	qualifications: list[dict] = field(default_factory=list)
 	dependents: list[dict] = field(default_factory=list)
 	# Identity and posting detail for the My Profile screen: the DA register's
-	# da_details_tab, coded values shown with their Master Data labels and the
-	# location by name as well as by code.
+	# da_details_tab. education_tier, specialisation, salutation, gender, marital_status
+	# and position hold Master Data codes (DA_EDUCATION_LEVEL, DA_SPECIALISATION, PREFIX,
+	# GENDER, MARITAL_STATUS, DA_POSITION); the location is by name as well as by code.
 	salutation: str | None = None
 	first_name: str | None = None
 	father_name: str | None = None
@@ -56,8 +57,8 @@ class DAReference:
 	telegram_number: str | None = None
 	alternate_number: str | None = None
 	home_address: str | None = None  # where the DA lives (one line); the location is where they work
-	position: str | None = None  # label (Master Data DA_POSITION)
-	position_code: str | None = None  # DEVELOPMENT_AGENT, SENIOR_DA, SUPERVISOR, ADMIN, ...
+	position: str | None = None  # DEVELOPMENT_AGENT, SENIOR_DA, SUPERVISOR, ADMIN, ...
+	position_code: str | None = None  # the same code; the earlier name of the field
 	# The DA-ID of the person this DA reports to (Position and reporting); none for ADMIN.
 	reports_to: str | None = None
 	# The main education record's passout year, copied onto the DA record by the registry.

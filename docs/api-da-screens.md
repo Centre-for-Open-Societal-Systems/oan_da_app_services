@@ -60,7 +60,17 @@ The prototype matches `DEMO_ACCOUNTS` in the browser. Real flow:
 `POST /api/v1/da-services/sso/login` with `username`, `password`, `key` (IAM login key) →
 `access_token` (+ `csrf_token` for staff/registry routes) →
 `GET /api/v1/da-services/me` (or auth whoami with `profiles.da_services`).
-Logout clears drafts client-side. Password reset and Fayda sign-in are not in the prototype.
+Logout clears drafts client-side. Fayda sign-in is not in the prototype.
+
+Password reset ([password-reset-integration.md](password-reset-integration.md)). Each flow sends an OTP to
+the user's mobile, and the new password is set in Keycloak:
+
+| Screen | Call | Body |
+|--------|------|------|
+| Login → Forgot password | `POST /api/v1/da-services/password/forgot` | `username` |
+| | `POST /api/v1/da-services/password/verify` | `username`, `otp`, `new_password` |
+| Profile menu → Change password (Bearer) | `POST /api/v1/da-services/password/change` | `old_password`, `new_password` |
+| | `POST /api/v1/da-services/password/change/verify` | `otp` |
 
 ### 1.3 Lists, filters, search, export
 
@@ -141,6 +151,7 @@ Filters: kebele, crop, status (`Verified, Pending, Enrolling, Inactive, Flagged`
 | Table + filters + facets + total | `GET /farmers?current_page&page_size&filter_by&search_text` → the registry's rows and page, unchanged; geo filters filled in or checked from User Permissions (see [da-farmer-registry.md](da-farmer-registry.md)) | Farmer Registry `search_in_a_register` |
 | Status hover reason | `status_reason` | Farmer Registry (verification state) |
 | Row → profile | `/farmers/{id}` | – |
+| Assign Farmer (modal: Region, Zone, Woreda, Kebele, Agent, Farmer) | `POST /farmer-assignments {region, zone, woreda, kebele, da_id \| agent, farmer_id, farmer_name?}`; list `GET /farmer-assignments?region&zone&woreda&kebele&agent&da_id&farmer_id&search&limit&start` (see [farmer-assignments-integration.md](farmer-assignments-integration.md)) | ours: Farmer Assignment |
 | Bulk "Add to segment" (shared with Beneficiaries) | §2.9 | ours |
 | Export CSV | client | – |
 
@@ -156,7 +167,7 @@ The API returns the Farmer Registry's own state and the UI maps it.
 | Crop history | Crop Sown rows (`source` split); GPS in section/tabs when staff returns it | `GET /farmers/{id}/crops?source=submission\|register` (required; one staff search each); `?submission_id=` for one draft; `?internal_record_id=&tab_id=` for one register tab (one `get_tab_records`); intake via `GET /crop-sown/intake-form?form=` (required). Staff host + CropSown `register_id` from DA Services Settings (`crop_registry_domain`, `crop_registry_form_register_id`) | Crop Sown staff |
 | Visit history | `Visit {title, summary, date, time}` | `GET /visits?farmer_id=&status=Completed` | ours: DA Visit |
 | Advisory (questions and answers) | one row per question `{question, answer, creation, modified}`, newest first | `GET /farmers/{id}/advisory?limit&start` (all of the farmer's Advisory Q&A, no permission filter; saved by `POST /visits`, answered by `POST /visits/{id}/submit`) | ours: DA Visit + `DA Visit Advisory QA` |
-| Documents | `FarmerDocument {name, uploadedAt, size}` + download | `GET /farmers/{id}/documents`, file URL | Farmer Registry (files) |
+| Documents | Upstream farmer-document rows as sent `{attachment, ticket_number, file_name, mime_type, size_bytes, document_type, scan_status, uploaded_on, view_url}` + open/download | `GET /farmers/{id}/documents?page&page_size&document_type&scan_status&from_date&to_date` → `{items, pagination}`; open via `GET /farmers/{id}/documents/{attachment}/view[?download=1]` (404 if not this farmer's document; not-Clean files unavailable, `view_url` null) | Grievance Service (documents across all grievances filed with this `farmer_id`, STG-530) |
 | Advisory notes | `AdvisoryNote {date, author, text}`; Add note modal | `GET/POST /farmers/{id}/advisory-notes` | ours: new child of DA Farmer Link (`DA Advisory Note`, see §3) |
 | Action strip: Plan visit | §2.6 | | |
 | Action strip: Services | `/farmers/{id}/services` (§2.5) | | |
@@ -307,15 +318,17 @@ status bucket, priority, region. Case detail `GrievanceCase {thread[] (submissio
 status-change | internal-note), submitter {name, kind, faydaId, kebele, channel, submittedOn}, sla
 {consumedPct, submittedOn, dueOn}}`. Raise modal: `forWhom (farmer | me), farmer, category, subject (≥3),
 description (≥10), attachments[]`; offline → "QUEUED — case ID assigned on sync".
+**Contract change (STG-530):** all `/grievances` responses now carry the Grievance Service's field names as sent (`submitter_name`, `creation`, `attachment`, …) inside the DA envelope — FE maps from upstream names, not the former DA renames (`complainant_name`, `created_at`, `attachment_id`).
 
 | Element | API | Source |
 |---|---|---|
-| List + stats + facets | `GET /grievances?raised_by&category&status&priority&q` → records + `stats` | Grievance Service via adapter; DA Grievance Link for raised_by / farmer link |
-| Detail + thread + SLA | `GET /grievances/{ticket_id}` | Grievance Service |
-| Raise | `POST /grievances {raised_for: Self/Farmer, farmer_id, category, subject, description, attachments[], client_op_id}` → `{link_id, external_case_id | null, api_sync_state}` | ours: DA Grievance Link → Grievance Service |
-| Upload evidence (list row, Visits header) | `POST /grievances/{ticket_id}/attachments` multipart `files`, `document_type` → `[{attachment_id, file_name, mime_type, size_bytes, document_type, scan_status, scanned_at, uploaded_at}]` | Grievance Service |
-| Evidence list in the detail | `GET /grievances/{ticket_id}/attachments` → the same rows; `scan_status` Pending / Clean / Infected | Grievance Service |
+| List + stats + facets | `GET /grievances?…&farmer_id=` → upstream `{items, pagination}` as sent (each row carries `farmer_id`, null when not filed with one) | Grievance Service via adapter; DA Grievance Link for raised_by / farmer link |
+| Detail + thread + SLA | `GET /grievances/{ticket_id}` → upstream timeline envelope as sent, incl. `submitter {name, submitter_type, farmer_id, is_anonymous}` | Grievance Service |
+| Raise | `POST /grievances` JSON **or** multipart with the same fields (`submitter_type` required, `farmer_id` + farmer's name as `submitter_name` when raised for a farmer) + optional `files`/`file` (JPG/PNG/PDF/MP3; `client_op_id` required with files, reused on retry) → upstream response `data` as sent (201) | Grievance Service via adapter; ours: local Settings limits (default 10 files/request, 10 MB/file) |
+| Upload evidence (after filing) | `POST /grievances/{ticket_id}/attachments` multipart `files`, `document_type` → upstream rows as sent `[{attachment, file_name, mime_type, size_bytes, document_type, scan_status, scanned_at, creation, timeline_entry}]` | Grievance Service; ours: same local Settings limits |
+| Evidence list in the detail | `GET /grievances/{ticket_id}/attachments` → the same upstream rows (id named `name`); `scan_status` Pending / Clean / Infected | Grievance Service |
 | Open / download evidence | `GET /grievances/{ticket_id}/attachments/{attachment_id}/view[?download=1]` → the file | Grievance Service; ours: the attachment must be on that ticket |
+| Farmer documents (profile Documents tab) | `GET /farmers/{farmer_id}/documents` → upstream `{items, pagination}` as sent; `GET /farmers/{farmer_id}/documents/{attachment}/view?page&page_size[&download=1]` → the file | Grievance Service; ours: the attachment must be on the passed page of that farmer's documents (same `page`/`page_size` as the list call; no scan across pages) |
 | Service status banner | `GET /grievances/sync-status` | ours |
 | Retry failed push | `POST /grievances/sync/retry` | ours |
 
@@ -348,6 +361,8 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 |---|---|---|
 | Supervisor card `{name, title, woreda, phone, email}` | `GET /my-team` → `supervisor` | Registry (Woreda supervisor) + our RBAC assignment |
 | Team table: `fullName, daId, kebele, specialisation, educationTier, farmerCount, activeStatus, phone, joinedAt` (same Woreda, not Separated, me first) | same → `members[]` | Registry projection (DA Agent Reference) |
+| Today's attendance per team member | `GET /agents/my-team` → each agent's `check_in` / `check_out` (`HH:MM:SS` or `null`; first Punch In / last Punch Out of the site day, joined on the agent's `user`) | ours: DA Attendance Punch |
+| Farmers per team member | `GET /agents/my-team` → each agent's `farmer_count` (the `farmer_count` of the agent's DA Hierarchy node, joined on `user`; `null` with no node or no bound User) | ours: DA Hierarchy, set daily from the Farmer Registry |
 
 Read-only; no row links. Requires the Registry projection to carry `phone`, `specialisation`, `joined_at`,
 `farmer_count` (added to `DAReference` in DA-197; mock values until the registry contract lands).
@@ -469,6 +484,8 @@ application → Credit service (**no contract**); Plot boundary → Land Registr
 
 ### 2.18 Profile (`/profile`)
 
+Coded fields of a DA record (`salutation`, `gender`, `marital_status`, `education_tier`, `specialisation`, `position`, `qualifications[].education_level`, `family_members[].relationship`) are Master Data codes in every answer below and in `GET /me`, `GET /agents`, `GET /agents/my-team` and `GET /experts`. The screen reads each list with `GET /get_master_data?data_type=attribute&field_name=<LIST>`, caches it for a day and shows the code when a list cannot be read (`docs/da-registry-integration.md`, Codes and labels).
+
 `AGENT_PROFILE {name, role, agentId, location, email, phone, joinedOn, status}`; `AGENT_STATS {yearsOfService,
 serviceSince, kebelesAssigned, kebeles, certifications, certificationsPending}`; `LEARNING_SUMMARY {completed,
 assigned, certificationsCurrent, note, agrilearnUrl}` (read-only from Agrilearn). Demographics: locked
@@ -512,6 +529,8 @@ Postman: `postman/AttendancePunches/`.
 | Today status / button | `GET /attendance-punches/today` → `next_action` | ours |
 | Punch In / Punch Out | `POST /attendance-punches {action, punched_date, punched_time, geo?, lat?, lng?}` | ours |
 | Team / self attendance list | `GET /attendance-punches?user=` (required) + `from_date`+`to_date` (omit both → today) + optional geo/`da_id` → `{user_name, kebele, status, check_in, check_out, hours_logged}` | ours |
+| Export attendance sheet | `GET /attendance-punches?user=` (required, single agent) + `export=xlsx` (only value; `pdf`/`csv` → 400) + same `from_date`+`to_date`/geo/`da_id` filters, `limit`/`start` ignored → Excel download of all filtered daily rows (headers-only when no punches) | ours: DA Attendance Punch |
+| My Team daily attendance | `GET /agents/my-team` → each agent's `check_in` / `check_out` for the site day (no date parameter; punch `da_id` is stamped from `User.username`) | ours: DA Attendance Punch |
 
 ### 2.19 Notifications
 
@@ -523,6 +542,70 @@ follows the first and adds `href`:
 `GET /notifications?unread=1&limit=` → `{id, kind, title, body, at, read, href}`; `POST /notifications/{id}/read`;
 `POST /notifications/read-all`. Source: ours (DA Notification, data-model 5.10). The UI team should merge the
 two types.
+
+### 2.20 Agent assignments (`/assignments`, Supervisor / Executive / Admin)
+
+Both endpoints read and write `DA Kebele Assignment` (data-model 5.13) directly. They do not call the DA
+Registry. Access is Role DocPerm + User Permissions on Region / Zone / Woreda / Kebele.
+
+**List** — `GET /api/v1/da-services/assignments?region=&zone=&woreda=&kebele=&limit=&start=`
+
+| Param | Notes |
+|---|---|
+| `region`, `zone`, `woreda`, `kebele` | Optional, multi-select: a list, a JSON array (`["ET04-W01","ET04-W02"]`) or comma-separated (`ET04-W01,ET04-W02`). Each becomes an `in` filter; filters combine with AND. |
+| `limit`, `start` | Page size (default 50) and offset. Rows are newest-modified first. |
+
+```json
+{
+  "data": [
+    {
+      "da_id": "DA-000001",
+      "agent": "Marta Bekele",
+      "region": "ET04",
+      "woreda": "ET04-W01",
+      "kebele": "ET04-W01-K03",
+      "farmers": 0,
+      "status": "Active",
+      "assignment_status": "Effective",
+      "assignment_id": "DA-KAS-2026-0000001",
+      "effective_date": "2026-12-03",
+      "geofence": "Not checked",
+      "geofence_reason": null,
+      "mode": "Automatic",
+      "assigned_by": "Abebe Kebede",
+      "flagged": null
+    }
+  ],
+  "meta": { "total": 42 }
+}
+```
+
+`agent` is the full name of the assignment's `user`, and `assigned_by` is the full name of its `owner`.
+`assignment_status` is `state`, and `geofence` is `geofence_result`. Four fields are fixed for now: `farmers` is 0,
+`status` is `Active`, `mode` is `Automatic`, and `geofence_reason` and `flagged` are null. `meta.total` counts every
+matching row, not just the current page.
+
+**Assign** — `POST /api/v1/da-services/assignments` → 201, `data` is one row in the list shape above.
+
+| Body field | Notes |
+|---|---|
+| `user` | Required. The DA's User; `da_id` is fetched from its `username`. |
+| `kebele` | Required. A `DA Kebele`. |
+| `region`, `zone`, `woreda` | Optional Links, checked to exist. On save they are always re-derived from the Kebele (Kebele → Woreda → Zone → Region). |
+| `effective_date` | Optional, defaults to today. |
+| `reason` | Optional. |
+| `client_op_id` | Optional, unique; a repeat is refused as a duplicate. |
+
+The row is created with `frappe.new_doc` as `state = Effective` and `mode = Automatic`, with the caller's
+permissions. Saving it marks the DA's earlier live rows `Superseded` and refreshes the DA's User Permissions.
+The DA then gets a `DA Notification` (kind `Assignment`, event `assignment_created`, title "Assigned to
+{Kebele name}", body = `reason`, href `/assignments`, referencing the assignment). This comes from the doctype's
+`after_insert`, so every new Effective row sends it, from any path (API, Desk, import). A Flagged row sends
+`assignment_flagged` ("Assignment to {Kebele name} flagged", body = `geofence_reason`) instead. Other states send
+nothing. If the notification fails, the error is logged and the assignment still succeeds. POST does no geofence check and makes no registry push.
+
+Errors: missing `user` / `kebele`, an unknown Link or an inactive Kebele → 400 `VALIDATION_ERROR`; no create
+permission or an out-of-scope Link → 403.
 
 ## 3. Changes this implies for `data-model.md`
 
@@ -569,7 +652,7 @@ two types.
 | 9 | `GET /visits`, `GET /visits/{id}`, `POST /visits`, `/reschedule`, `/start`, `/submit`, `/attachments` | visits | Nikky |
 | 10 | `GET /tasks`, `POST /tasks/{id}/done` | dashboard tasks | Nikky |
 | 11 | `GET /reports/activity`, `/export` | outcome page | Nikky |
-| 12 | `GET /assignments`, `GET /assignments/coverage` | assignments | Nikky |
+| 12 | `GET /assignments` (region/zone/woreda/kebele multi-select), `POST /assignments`, `GET /assignments/coverage` | assignments (§2.20) | Nikky |
 | 13 | `GET /beneficiaries/segments`, `GET /beneficiaries`, `POST /beneficiaries/link`, `POST /beneficiaries/{id}/remove` | beneficiaries | Nikky |
 | 14 | Grievances (list, detail, raise, sync-status, retry) | grievances | Pushkar (ticket written) |
 | 15 | `GET /my-team` | my teams | Nikky |
@@ -581,6 +664,7 @@ two types.
 | 21 | `GET /profile/my_profile`, change-requests, dependents, certificates, leave, leave-requests | profile | Nikky |
 | 22 | `GET /approvals`, `POST /approvals/{id}/decide` | supervisor approvals | Nikky |
 | 23 | `POST /files` | uploads | Frappe built-in |
+| 24 | `POST /farmer-assignments`, `GET /farmer-assignments` | Assign Farmer (§2.2) | ours |
 
 About 75 endpoints for the DA role's screens plus the Supervisor actions they trigger. Supervisor Programme
 Health is `GET /dashboard/summary` with a Supervisor token (DA-373). Executive / Admin / Comms dashboards, Agents registry,

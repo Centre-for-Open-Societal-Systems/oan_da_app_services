@@ -27,6 +27,7 @@ from da_services.tests.fixtures import (
 	ensure_da_user,
 	live_geo,
 	set_da_registry_id,
+	set_username,
 	stamp_visit_geo,
 )
 
@@ -90,6 +91,7 @@ class TestChartsVisits(IntegrationTestCase):
 		cleanup_test_rows(users=(DA_USER,), da_ids=(DA_ID, DA_ID_2), farmer_ids=(FARMER_A, FARMER_B))
 		_user(DA_USER, [C.ROLE_DA])
 		set_da_registry_id(DA_USER, DA_ID)
+		set_username(DA_USER, DA_ID)
 		ensure_da_user(DA_ID_2)
 		self._seed()
 

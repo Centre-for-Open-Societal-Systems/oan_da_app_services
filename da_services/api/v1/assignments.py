@@ -1,16 +1,19 @@
 """v1 agent assignments (docs/api-da-screens.md 1.1, 2.2; DA-37, DA-38).
 
-GET  /api/v1/da-services/assignments?woreda=&status=&assignment_status=&q=&limit=&start=
+GET  /api/v1/da-services/assignments?region=&zone=&woreda=&kebele=&limit=&start=
 GET  /api/v1/da-services/assignments/coverage?woreda=
-POST /api/v1/da-services/assignments  {da_id, kebele, effective_date, reason, mode, da_location {lat, lng}, client_op_id}
+POST /api/v1/da-services/assignments  {user, kebele, region, zone, woreda, effective_date, reason, client_op_id}
 
 A Supervisor lists and assigns within their Woreda; an Executive reads their Region.
 """
 
 from __future__ import annotations
 
+import json
+
 import frappe
 from frappe import _
+from frappe.utils import getdate
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 
 from da_services.api.router import route
@@ -32,28 +35,107 @@ def _registry_unavailable(exc: Exception):
 	)
 
 
-@route("/assignments", methods=("GET",), summary="Agent assignment list for a Woreda")
+def _multi(value) -> list[str]:
+	"""A multi-select filter: a list, a JSON array string, or a comma-separated string."""
+	if value in (None, ""):
+		return []
+	if isinstance(value, str):
+		value = value.strip()
+		if value.startswith("["):
+			try:
+				value = json.loads(value)
+			except ValueError:
+				frappe.throw(
+					_("Filter must be a JSON array or a comma-separated list."), frappe.ValidationError
+				)
+		else:
+			value = value.split(",")
+	if not isinstance(value, (list, tuple)):
+		value = [value]
+	return [str(v).strip() for v in value if v not in (None, "") and str(v).strip()]
+
+
+def _full_names(users: set[str]) -> dict[str, str]:
+	users = {u for u in users if u}
+	if not users:
+		return {}
+	return {
+		u.name: u.full_name or u.name
+		for u in frappe.get_all("User", filters={"name": ("in", list(users))}, fields=["name", "full_name"])
+	}
+
+
+_ROW_FIELDS = [
+	"name",
+	"da_id",
+	"user",
+	"region",
+	"woreda",
+	"kebele",
+	"state",
+	"effective_date",
+	"geofence_result",
+	"owner",
+]
+
+
+def _to_row(r, names: dict[str, str]) -> dict:
+	"""One DA Kebele Assignment in the shape both GET and POST return."""
+	return {
+		"da_id": r.da_id,
+		"agent": names.get(r.user),
+		"region": r.region,
+		"woreda": r.woreda,
+		"kebele": r.kebele,
+		"farmers": 0,
+		"status": "Active",
+		"assignment_status": r.state,
+		"assignment_id": r.name,
+		"effective_date": r.effective_date,
+		"geofence": r.geofence_result,
+		"geofence_reason": None,
+		"mode": "Automatic",
+		"assigned_by": names.get(r.owner),
+		"flagged": None,
+	}
+
+
+@route("/assignments", methods=("GET",), summary="Agent assignment list")
 @frappe.whitelist()
 @handle_api_errors
 def list_assignments(**kwargs):
+	"""GET /assignments?region=&zone=&woreda=&kebele=&limit=&start=
+
+	Each area filter is optional and multi-select (list, JSON array or comma-separated).
+	"""
 	require_permission("DA Kebele Assignment", "read")
-	q = request_fields(kwargs, "woreda", "status", "assignment_status", "q", "limit", "start")
+	q = request_fields(kwargs, "region", "zone", "woreda", "kebele", "limit", "start")
 	limit = int(q.get("limit") or 50)
 	start = int(q.get("start") or 0)
-	try:
-		rows, total, summary = svc.list_assignments(
-			woreda=q.get("woreda"),
-			status=q.get("status"),
-			assignment_status=q.get("assignment_status"),
-			q=q.get("q"),
-			limit=limit,
-			start=start,
-		)
-	except _REGISTRY_DOWN as exc:
-		return _registry_unavailable(exc)
-	return success_response(
-		data=rows, meta={"total": total, "limit": limit, "start": start, "summary": summary}
+
+	filters = {}
+	for field in ("region", "zone", "woreda", "kebele"):
+		values = _multi(q.get(field))
+		if values:
+			filters[field] = ("in", values)
+
+	rows = frappe.get_list(
+		"DA Kebele Assignment",
+		filters=filters,
+		fields=_ROW_FIELDS,
+		order_by="modified desc",
+		limit_start=start,
+		limit_page_length=limit,
 	)
+	# Same permission-aware query as the page, counted rather than fetched. order_by="" drops the
+	# DocType's default ORDER BY effective_date, which PostgreSQL refuses next to COUNT(*).
+	total = frappe.get_list(
+		"DA Kebele Assignment", filters=filters, fields=[{"COUNT": "*", "as": "total"}], order_by=""
+	)[0].total
+
+	names = _full_names({r.user for r in rows} | {r.owner for r in rows})
+	data = [_to_row(r, names) for r in rows]
+	return success_response(data=data, meta={"total": total})
 
 
 @route("/assignments/coverage", methods=("GET",), summary="Kebele coverage for a Woreda")
@@ -75,26 +157,30 @@ def assign(**kwargs):
 	require_permission("DA Kebele Assignment", "create")
 	b = request_fields(
 		kwargs,
-		"da_id",
+		"user",
 		"kebele",
+		"region",
+		"zone",
+		"woreda",
 		"effective_date",
 		"reason",
-		"mode",
-		"da_location",
 		"client_op_id",
-		json_keys=("da_location",),
 	)
-	try:
-		out = svc.assign(
-			da_id=(b.get("da_id") or "").strip(),
-			kebele=(b.get("kebele") or "").strip().upper(),
-			effective_date=b.get("effective_date"),
-			reason=b.get("reason"),
-			mode=b.get("mode") or "Automatic",
-			da_location=b.get("da_location") or None,
-			client_op_id=b.get("client_op_id") or None,
-		)
-	except _REGISTRY_DOWN as exc:  # the DA lookup needs the registry; the push itself never raises
-		return _registry_unavailable(exc)
-	msg = "Assignment flagged (out-of-bounds)" if out["state"] == "Flagged" else "Assignment effective"
-	return success_response(data=out, message=msg)
+	if not b.get("user") or not b.get("kebele"):
+		frappe.throw(_("user and kebele are required."), frappe.ValidationError)
+
+	doc = frappe.new_doc("DA Kebele Assignment")
+	doc.user = b.get("user")
+	doc.kebele = b.get("kebele")
+	doc.state = "Effective"
+	doc.mode = "Automatic"
+	doc.region = b.get("region")
+	doc.zone = b.get("zone")
+	doc.woreda = b.get("woreda")
+	doc.effective_date = getdate(b.get("effective_date")) if b.get("effective_date") else getdate()
+	doc.reason = b.get("reason")
+	doc.client_op_id = b.get("client_op_id")
+	doc.insert()
+
+	data = _to_row(doc, _full_names({doc.user, doc.owner}))
+	return success_response(data=data, message="Assignment effective")

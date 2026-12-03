@@ -8,7 +8,7 @@ from da_services.api.v1 import notifications as api
 from da_services.services import constants as C
 from da_services.services import notifications as svc
 from da_services.services import visits
-from da_services.tests.fixtures import as_user, set_da_registry_id
+from da_services.tests.fixtures import as_user, set_da_registry_id, set_username
 
 DA1 = "ntf-da1@da.local"  # DA-000001
 DA2 = "ntf-da2@da.local"  # DA-000002
@@ -52,7 +52,9 @@ class TestDANotification(IntegrationTestCase):
 		_grant(DA2, C.ROLE_DA, da_id="DA-000002", region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(COMMS, C.ROLE_COMMS)
 		set_da_registry_id(DA1, "DA-000001")
+		set_username(DA1, "DA-000001")
 		set_da_registry_id(DA2, "DA-000002")
+		set_username(DA2, "DA-000002")
 		self.n1 = svc.notify(
 			DA1,
 			kind="Task",

@@ -120,7 +120,7 @@ Matches the Create Template modal (`TemplateInput`):
 | `questions` | yes | ≥ 1; each `prompt`, `type` (rating\|single\|multi\|text), `options` (comma string or list; ≥ 2 for choice types), `required`, optional `translations` object keyed by non-English language |
 | `woreda` | Supervisor / Admin | required unless the creator has exactly one active Woreda scope. Resolved from `DA Administrative Area`; the server derives Zone and Region. |
 | `assignmentMode` | no | `Woreda` (default) or `Selected`. |
-| `assignedUsers` | when `Selected` | Non-empty Frappe User Link list (emails). FE must send users; `da_id` on marker Tasks comes from `fetch_from: user.da_registry_id` when set. Duplicates are removed. |
+| `assignedUsers` | when `Selected` | Non-empty Frappe User Link list (emails). FE must send users; `da_id` on marker Tasks comes from `fetch_from: user.username` when set. Duplicates are removed. |
 | `region`, `zone` | no | optional consistency checks for Admin (Supervisor values are derived). A code that does not exist or does not match the Woreda hierarchy is rejected with 400. |
 | `client_op_id` | no | idempotent create; see below. |
 

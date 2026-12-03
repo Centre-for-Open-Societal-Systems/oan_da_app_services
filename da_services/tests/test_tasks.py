@@ -11,6 +11,7 @@ from da_services.tests.fixtures import (
 	ensure_doctype_schema,
 	ensure_geo_masters,
 	set_da_registry_id,
+	set_username,
 	stamp_task_geo,
 )
 
@@ -82,8 +83,11 @@ class TestDATask(IntegrationTestCase):
 		_user(EXEC, [C.ROLE_EXECUTIVE])
 		_user(COMMS, [C.ROLE_COMMS])
 		set_da_registry_id(DA1, "DA-000001")
+		set_username(DA1, "DA-000001")
 		set_da_registry_id(DA2, "DA-000002")
+		set_username(DA2, "DA-000002")
 		set_da_registry_id(DA3, "DA-000003")
+		set_username(DA3, "DA-000003")
 		_grant(DA1, C.ROLE_DA, da_id="DA-000001", region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(DA2, C.ROLE_DA, da_id="DA-000002", region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(DA3, C.ROLE_DA, da_id="DA-000003", region_scope="ET03", woreda_scope="ET03-W02")

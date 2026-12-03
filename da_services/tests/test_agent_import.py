@@ -12,9 +12,9 @@ from werkzeug.wrappers import Request
 
 from da_services.api.v1 import agent_import as api
 from da_services.integrations.da_registry.client import DARegistryUnavailable
-from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import agent_import as svc
 from da_services.services import constants as C
+from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import ensure_doctype_schema
 
 DA_USER = "import-da@da.local"

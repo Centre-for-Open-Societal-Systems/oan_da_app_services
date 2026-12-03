@@ -15,7 +15,10 @@ Anything else is refused here, before a row is stored. The registry checks forma
 Master Data codes and duplicate Fayda IDs again, but never who asked or for which DA, so
 this allow-list and the approval in services/profile.py are the guard.
 
-Coded fields are checked against the Master Data list and stored as codes. A location
+Coded fields are held as Master Data codes everywhere: the DA's record gives the code, a
+request is checked against the Master Data list when it is sent (one call per list in the
+request) and stores the code. The screens read the labels from Master Data themselves
+(GET /get_master_data?data_type=attribute&field_name=<list>). A location
 change is sent as the Kebele's id plus the whole geo chain from the country down, built
 from Master Data (never hard-coded); the registry derives the names and flat codes.
 """
@@ -35,6 +38,7 @@ from da_services.integrations.da_registry.client import (
 	DANotFound,
 	DARegistryClient,
 	DARegistryError,
+	DARegistryNotConfigured,
 	DARegistryUnavailable,
 )
 from da_services.integrations.da_registry.schemas import DAReference
@@ -117,14 +121,13 @@ PROFILE_KEYS = {
 }
 
 
-def catalog(ref: DAReference | None = None, client: DARegistryClient | None = None) -> dict[str, dict]:
+def catalog(ref: DAReference | None = None) -> dict[str, dict]:
 	"""What the portal may offer, per field: section, kind, Master Data list, note rule.
 
-	With ``client``, a coded field also carries ``options`` ([{code, label}], the Master
-	Data list), or None when the list cannot be read now: the value is still checked
-	when the request is sent. With ``ref``, each field carries ``current``, the DA's
-	value as a change request would send it (the code of a coded field), and
-	``current_label`` where the value has a display name.
+	Nothing is read from the registry or Master Data here. ``master_data_list`` names the
+	list of a coded field; the screen reads its options from Master Data. With ``ref``,
+	each field carries ``current``, the DA's value as a change request would send it (the
+	code of a coded field), and a location level also ``current_label``, its name.
 	"""
 	out = {}
 	for name, f in FIELDS.items():
@@ -135,25 +138,10 @@ def catalog(ref: DAReference | None = None, client: DARegistryClient | None = No
 			"note_required": f.note_required,
 			"profile_key": PROFILE_KEYS.get(name, name),
 		}
-		values = _values(client, f.attribute) if client and f.kind == "code" else None
-		if client and f.kind == "code":
-			entry["options"] = (
-				None
-				if values is None
-				else [
-					{"code": code, "label": label}
-					for code, label in sorted(values.items(), key=lambda item: str(item[1]).casefold())
-				]
-			)
 		if ref is not None:
-			current = f.current(ref)
-			if f.kind == "code":
-				entry["current"] = _code_of(values, current) if values is not None else None
-				entry["current_label"] = current or None
-			else:
-				entry["current"] = current
-				if f.kind == "geo":
-					entry["current_label"] = getattr(ref, f"{name}_name", None)
+			entry["current"] = f.current(ref)
+			if f.kind == "geo":
+				entry["current_label"] = getattr(ref, f"{name}_name", None)
 		out[name] = entry
 	return out
 
@@ -199,14 +187,21 @@ def _registry_down() -> None:
 	frappe.throw(_("The DA Registry is unavailable. Try again shortly."), frappe.ValidationError)
 
 
-def _code(client: DARegistryClient, attribute: str, value: str, field: str) -> tuple[str, str]:
-	"""(code, label) of a Master Data value given as its code or its label."""
+def _list(client: DARegistryClient, attribute: str, field: str) -> dict[str, str]:
+	"""{code: label} of the Master Data list a coded field is checked against, or a 400."""
 	try:
-		values = client.attribute_values(attribute)
+		return client.attribute_values(attribute)
 	except DARegistryUnavailable:
 		_registry_down()
+	except DARegistryNotConfigured:
+		raise
 	except DARegistryError:
 		_fail(_("The {0} list cannot be read from Master Data.").format(field))
+
+
+def _code(client: DARegistryClient, attribute: str, value: str, field: str) -> tuple[str, str]:
+	"""(code, label) of a Master Data value given as its code or its label."""
+	values = _list(client, attribute, field)
 	if value in values:
 		return value, values[value]
 	wanted = value.casefold()
@@ -214,33 +209,6 @@ def _code(client: DARegistryClient, attribute: str, value: str, field: str) -> t
 		if str(label).casefold() == wanted or code.casefold() == wanted:
 			return code, label
 	_fail(_("{0} must be one of {1}.").format(field, ", ".join(sorted(values.values()))))
-
-
-def _values(client: DARegistryClient, attribute: str) -> dict[str, str] | None:
-	"""{code: label} of a Master Data list, or None when it cannot be read now."""
-	try:
-		return client.attribute_values(attribute)
-	except DARegistryError:
-		return None
-
-
-def _code_of(values: dict[str, str], current) -> str | None:
-	"""The code behind the label the profile shows (DAReference holds labels)."""
-	current = _text(current)
-	if not current:
-		return None
-	if current in values:
-		return current
-	for code, label in values.items():
-		if str(label).casefold() == current.casefold():
-			return code
-	return current
-
-
-def _current_code(client: DARegistryClient, attribute: str, current) -> str | None:
-	"""The DA's current code of a coded field; the label itself when the list cannot be read."""
-	values = _values(client, attribute)
-	return _code_of(values, current) if values is not None else (_text(current) or None)
 
 
 def _check_value(
@@ -325,7 +293,8 @@ def validate_changes(
 	"""Check a requested change against the DA's current record; return (section, diff).
 
 	``diff`` is {field: {"from", "to"[, "from_label", "to_label"]}} with only the fields
-	that change; the labels are the display names of coded and location values.
+	that change; ``from`` and ``to`` of a coded field are codes, and the labels are the
+	display names of coded and location values as Master Data gave them for this request.
 	``as_supervisor``: the DA's Supervisor asks (a DA may not change whom they report to).
 	"""
 	if not isinstance(changes, dict) or not changes:
@@ -355,16 +324,12 @@ def validate_changes(
 				exc.field = exc.field or field  # the screen shows the message under this field
 				raise
 			current = spec.current(ref)
-			if spec.kind == "code":
-				# The record shows the label; the request keeps the code, with both labels.
-				code_now = _current_code(client, spec.attribute, current)
-				if _same(code_now, new):
-					continue
-				entry = {"from": code_now, "from_label": current or None, "to": new}
-			elif _same(current, new):
+			if _same(current, new):
 				continue
-			else:
-				entry = {"from": current, "to": new}
+			entry = {"from": current, "to": new}
+			if spec.kind == "code" and current:
+				# The list was read to check the new code: the request keeps both labels.
+				entry["from_label"] = _list(client, spec.attribute, field).get(current)
 			if label:
 				entry["to_label"] = label
 			diff[field] = entry
@@ -398,7 +363,7 @@ def _check_position_rules(
 
 
 def _check_reports_to(value, ref: DAReference, client: DARegistryClient) -> tuple[str, str]:
-	"""(DA-ID, "name (position)") of the person a DA is to report to, or a 400.
+	"""(DA-ID, name) of the person a DA is to report to, or a 400.
 
 	The registry asks for an active person who is not the DA. DA Services also asks for
 	someone posted in the DA's Woreda or Zone, so a Supervisor cannot point a DA at a
@@ -420,8 +385,7 @@ def _check_reports_to(value, ref: DAReference, client: DARegistryClient) -> tupl
 	same_area = (boss.woreda and boss.woreda == ref.woreda) or (boss.zone and boss.zone == ref.zone)
 	if not same_area:
 		_fail(_("{0} is not posted in this DA's Woreda or Zone.").format(da_id))
-	label = boss.full_name + (f" ({boss.position})" if boss.position else "")
-	return boss.da_id, label
+	return boss.da_id, boss.full_name
 
 
 def _location_diff(changes: dict, ref: DAReference, client: DARegistryClient) -> dict:
@@ -501,7 +465,7 @@ def build_geo_chain(client: DARegistryClient, codes: dict[str, str]) -> dict:
 	}
 
 
-def already_applied(section: str, diff: dict, ref: DAReference, client: DARegistryClient) -> bool:
+def already_applied(section: str, diff: dict, ref: DAReference) -> bool:
 	"""True when the DA's record already holds every value the request asks for."""
 	if not diff:
 		return False
@@ -511,10 +475,7 @@ def already_applied(section: str, diff: dict, ref: DAReference, client: DARegist
 		spec = FIELDS.get(field)
 		if not spec:
 			return False
-		current = spec.current(ref)
-		if spec.kind == "code":
-			current = _current_code(client, spec.attribute, current)
-		if not _same(current, entry.get("to")):
+		if not _same(spec.current(ref), entry.get("to")):
 			return False
 	return True
 

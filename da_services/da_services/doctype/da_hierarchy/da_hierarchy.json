@@ -7,7 +7,9 @@
  "field_order": [
   "user",
   "full_name",
+  "da_id",
   "designation",
+  "farmer_count",
   "sec_location",
   "country",
   "region",
@@ -82,12 +84,32 @@
    "read_only": 1
   },
   {
+   "fetch_from": "user.username",
+   "fieldname": "da_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "DA-ID",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "designation",
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Designation",
    "link_filters": "[[\"DA Position\",\"is_active\",\"=\",1]]",
    "options": "DA Position"
+  },
+  {
+   "default": "0",
+   "description": "Farmers the Farmer Registry lists at this node's Region / Zone / Woreda / Kebele. Updated daily by the farmer count sync.",
+   "fieldname": "farmer_count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Farmer Count",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "sec_location",
@@ -136,7 +158,7 @@
  "index_web_pages_for_search": 1,
  "is_tree": 1,
  "links": [],
- "modified": "2026-11-29 16:00:00.000000",
+ "modified": "2026-12-03 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Hierarchy",

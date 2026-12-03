@@ -104,7 +104,8 @@ def seed_not_assigned_kebele():
 
 
 def before_tests():
-	"""Disable Frappe's user-creation throttle for this process.
+	"""Disable Frappe's user-creation throttle for this process, and put the tests' DA
+	Registry in place of the real one.
 
 	``User.before_insert`` rejects the 61st User created in a 60-minute window.
 	The suite inserts one user per role fixture. On a fresh CI database, and on
@@ -117,7 +118,12 @@ def before_tests():
 	"""
 	from frappe.core.doctype.user import user as user_module
 
+	from da_services.integrations.da_registry import client as da_registry
+	from da_services.tests.da_registry_mock import MockDARegistryClient
+
 	user_module.throttle_user_creation = lambda: None
+	# The suite calls no DA Registry: get_client() answers with the tests' in-memory one.
+	da_registry.test_double = MockDARegistryClient.shared
 
 
 def seed_roles():

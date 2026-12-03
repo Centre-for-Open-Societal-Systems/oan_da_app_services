@@ -153,7 +153,7 @@ rejects re-adding forbidden items.
 
 ### Required
 
-- Plan: FE sends `user` (required). `da_id` from `fetch_from: user.da_registry_id`.
+- Plan: FE sends `user` (required). `da_id` from `fetch_from: user.username`.
 - Lists/reports: `get_list`. Detail/mutations: plain `frappe.get_doc` then save/insert.
 - Product rules only in the service (status machine, evidence, `client_op_id`, …).
 - Tests: `user=`; `frappe.set_user` before scoped asserts; **scoped** cleanup only

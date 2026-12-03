@@ -4,9 +4,16 @@
 
 Refuses to run unless the site has ``developer_mode`` on (or ``force=1`` is passed), and is
 idempotent: every row carries a ``seed-*`` client_op_id or a fixed title, so running it
-again changes nothing. The DA-IDs match the mock DA Registry fixtures (DA-000001 in
-Woreda ET04-W01). Task/Visit create pass ``user=``; ``da_id`` comes from
-``User.da_registry_id``.
+again changes nothing. Task/Visit create pass ``user=``; ``da_id`` comes from
+``User.username``.
+
+Known gap: the demo DA is DA-000001 (Woreda ET04-W01), a DA-ID that only the tests'
+in-memory DA Registry (``tests/da_registry_mock.py``) holds. No real DA Registry has it, so
+on a seeded site every screen that reads the DA from the registry (My Profile, the
+Supervisor's DA profile, My Teams, Assignments, Experts) answers 404 or an empty list for
+the demo users. The screens fed by DA Services' own rows (dashboard, tasks, visits,
+notifications) work. To try the registry screens, sign in as a user whose DA-ID the
+site's registry holds.
 """
 
 from __future__ import annotations
@@ -16,9 +23,26 @@ import json
 import frappe
 from frappe.utils import add_days, today
 
-from da_services.integrations.da_registry.mock import FIXTURE_GEO
 from da_services.services import assignments, notifications, tasks, visits
 from da_services.services import constants as C
+
+# Geography of the demo site, as Master Data codes: (code, level, parent, name). The tests'
+# DA Registry (tests/da_registry_mock.py) places its DAs in the same list.
+FIXTURE_GEO = (
+	("ET04", "region", None, "Oromia"),
+	("ET04-Z01", "zone", "ET04", "West Shewa"),
+	("ET04-W01", "woreda", "ET04-Z01", "Bako Tibe"),
+	("ET04-W01-K01", "kebele", "ET04-W01", "Bako 01"),
+	("ET04-W01-K02", "kebele", "ET04-W01", "Bako 02"),
+	("ET04-W01-K03", "kebele", "ET04-W01", "Dambi Gobu"),
+	("ET04-W01-K04", "kebele", "ET04-W01", "Koye Feche"),
+	("ET04-W01-K05", "kebele", "ET04-W01", "Amarti Gibe"),
+	("ET04-W01-K07", "kebele", "ET04-W01", "Gombo"),
+	("ET03", "region", None, "Amhara"),
+	("ET03-Z02", "zone", "ET03", "North Shewa"),
+	("ET03-W02", "woreda", "ET03-Z02", "Ankober"),
+	("ET03-W02-K01", "kebele", "ET03-W02", "Ankober 01"),
+)
 
 DEMO_PASSWORD = "Demo#2026"  # local demo only; the guard below keeps this off real sites
 
@@ -68,16 +92,19 @@ def _user(email: str, first_name: str, role: str, grant: dict) -> None:
 	u = frappe.get_doc("User", email)
 	if role not in frappe.get_roles(email):
 		u.add_roles(role)
-	if grant.get("da_id") and u.get("da_registry_id") != grant["da_id"]:
-		# The grant's DA-ID is fetched from the user's DA Registry ID (unique): the demo
-		# user takes it over from any other user on this developer site.
+	if grant.get("da_id"):
+		# Row da_id is fetched from the user's username; the DA Registry ID is kept in step.
+		# Both are unique: the demo user takes them over from any other user on this site.
 		User = frappe.qb.DocType("User")
-		(
-			frappe.qb.update(User)
-			.set(User.da_registry_id, None)
-			.where((User.da_registry_id == grant["da_id"]) & (User.name != email))
-		).run()
-		frappe.db.set_value("User", email, "da_registry_id", grant["da_id"])
+		for field in ("username", "da_registry_id"):
+			if u.get(field) == grant["da_id"]:
+				continue
+			(
+				frappe.qb.update(User)
+				.set(User[field], None)
+				.where((User[field] == grant["da_id"]) & (User.name != email))
+			).run()
+			frappe.db.set_value("User", email, field, grant["da_id"])
 	if not frappe.db.exists("DA RBAC Assignment", {"user": email, "role": role, "active": 1}):
 		doc = frappe.new_doc("DA RBAC Assignment")
 		doc.user = email
@@ -153,9 +180,9 @@ def _tasks() -> None:
 			tasks.complete_task(out["name"])
 
 
-# Region > Zone > Woreda > Kebele codes match the mock DA Registry fixtures (ET04-W01-K03 ...).
+# Region > Zone > Woreda > Kebele codes are FIXTURE_GEO (ET04-W01-K03 ...).
 # Names are placeholders until the administrative master is synced.
-# The demo geography is the mock registry's Master Data (one list, two readers).
+# The demo geography is FIXTURE_GEO (one list, two readers: this seed and the tests' DA Registry).
 AREAS = [(code, level.capitalize(), parent, name) for code, level, parent, name in FIXTURE_GEO]
 # The same geography in the geo masters, which RBAC scopes and Kebele postings link to:
 # level -> (doctype, parent link field). The Regions sit under DEMO_COUNTRY.

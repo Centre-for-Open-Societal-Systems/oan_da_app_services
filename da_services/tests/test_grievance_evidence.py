@@ -1,13 +1,9 @@
-"""Grievance evidence: upload, list and open the documents attached to a filed grievance.
-
-Three layers: the mapper and HTTP client against faked responses (no live service),
-the in-memory client, and the DA Services routes over the in-memory client.
-"""
+"""Grievance evidence: mapper, HTTP client (faked responses), and API routes (stubbed client)."""
 
 import io
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import create_autospec, patch
 
 import frappe
 import frappe.api
@@ -17,25 +13,21 @@ from werkzeug.wrappers import Request
 
 from da_services.api.router import ensure_routes_registered
 from da_services.integrations.grievance.client import (
+	GrievanceClient,
 	GrievanceNotFound,
 	GrievanceRejected,
 	GrievanceServiceError,
 	GrievanceServiceUnavailable,
 	HttpGrievanceClient,
 )
-from da_services.integrations.grievance.mapper import to_attachment
-from da_services.integrations.grievance.mock import (
-	EVIDENCE_MAX_BYTES,
-	EVIDENCE_MAX_FILES,
-	MockGrievanceClient,
-)
-from da_services.integrations.grievance.schemas import EvidenceFile
+from da_services.integrations.grievance.schemas import EvidenceFile, GrievanceSubmission
 from da_services.services import constants as C
 
 TICKET = "GRV-000001"
 OTHER_TICKET = "GRV-000002"
 PDF = b"%PDF-1.4 evidence"
 PNG = b"\x89PNG\r\n\x1a\n evidence"
+MP3 = b"ID3\x03\x00\x00\x00\x00\x00\x00voice"
 
 SUPERVISOR = "grv-evd-supervisor@da.local"
 DA_USER = "grv-evd-da@da.local"
@@ -57,53 +49,7 @@ class _Response:
 
 
 # ---------------------------------------------------------------------------
-# 1. Mapper
-# ---------------------------------------------------------------------------
-
-
-class TestEvidenceMapping(unittest.TestCase):
-	def test_upload_row_and_list_row_get_the_same_shape(self):
-		uploaded = to_attachment(
-			{
-				"attachment": "GAT-00042",
-				"file_name": "evidence.jpg",
-				"mime_type": "image/jpeg",
-				"size_bytes": 1048576,
-				"checksum_sha256": "4b22",
-				"scan_status": "Pending",
-				"timeline_entry": None,
-			}
-		)
-		listed = to_attachment(
-			{
-				"name": "GAT-00042",
-				"file_name": "evidence.jpg",
-				"mime_type": "image/jpeg",
-				"size_bytes": 1048576,
-				"document_type": "Photo",
-				"timeline_entry": None,
-				"scan_status": "Clean",
-				"scanned_at": "2026-11-15 10:00:00",
-				"uploaded_by_user": "officer@example.com",
-				"uploaded_by_submitter": None,
-				"creation": "2026-11-15 09:59:00",
-			}
-		)
-		self.assertEqual(uploaded.keys(), listed.keys())
-		self.assertEqual(uploaded["attachment_id"], "GAT-00042")
-		self.assertEqual(uploaded["scan_status"], "Pending")
-		self.assertEqual(listed["attachment_id"], "GAT-00042")
-		self.assertEqual(listed["scan_status"], "Clean")
-		self.assertEqual(listed["uploaded_at"], "2026-11-15 09:59:00")
-		self.assertEqual(listed["document_type"], "Photo")
-
-	def test_who_uploaded_is_not_passed_on(self):
-		row = to_attachment({"name": "GAT-1", "uploaded_by_user": "officer@example.com"})
-		self.assertNotIn("officer@example.com", json.dumps(row))
-
-
-# ---------------------------------------------------------------------------
-# 2. HTTP client
+# 1. HTTP client
 # ---------------------------------------------------------------------------
 
 
@@ -141,7 +87,7 @@ class TestHttpEvidenceClient(unittest.TestCase):
 			document_type="Receipt",
 		)
 
-		self.assertEqual([r["attachment_id"] for r in rows], ["GAT-00001", "GAT-00002"])
+		self.assertEqual([r["attachment"] for r in rows], ["GAT-00001", "GAT-00002"])
 		call = request.call_args
 		self.assertEqual(call.args[0], "POST")
 		self.assertEqual(call.args[1], f"{self.BASE}/v1/grievances/{self.TICKET}/attachments")
@@ -158,6 +104,117 @@ class TestHttpEvidenceClient(unittest.TestCase):
 		# requests writes the multipart Content-Type, boundary included.
 		self.assertNotIn("Content-Type", call.kwargs["headers"])
 		self.assertGreaterEqual(call.kwargs["timeout"], 120)
+
+	@patch("da_services.integrations.grievance.client.requests.request")
+	def test_upload_uses_the_configured_transfer_timeout(self, request):
+		request.return_value = _Response(200, {"status": "success", "data": []})
+		client = HttpGrievanceClient(self.BASE, timeout=5, transfer_timeout=9)
+		client.upload_attachments(self.TICKET, [EvidenceFile("a.pdf", PDF)])
+		self.assertEqual(request.call_args.kwargs["timeout"], 9)
+
+	@patch("da_services.integrations.grievance.client.requests.request")
+	def test_create_with_evidence_sends_multipart_to_grievances(self, request):
+		request.return_value = _Response(
+			200,
+			{
+				"status": "success",
+				"data": {
+					"ticket_number": "B-014-0008-1",
+					"attachments": [
+						{"attachment": "GAT-00009", "file_name": "voice.mp3", "scan_status": "Pending"},
+					],
+				},
+			},
+		)
+		result = self._client().submit_grievance(
+			GrievanceSubmission(
+				complainant_id="da@example.com",
+				complainant_name="DA",
+				complainant_role="",
+				subject="Canal silted",
+				description="The irrigation canal has not been cleaned for two seasons.",
+				category="Inputs",
+				client_submission_uuid="create-with-files-1",
+				files=[EvidenceFile("voice.mp3", MP3, "audio/mpeg")],
+			)
+		)
+
+		self.assertEqual(result["ticket_number"], "B-014-0008-1")
+		self.assertEqual(result["attachments"][0]["attachment"], "GAT-00009")
+		self.assertEqual(result["attachments"][0]["scan_status"], "Pending")
+		call = request.call_args
+		self.assertEqual(call.args[0], "POST")
+		self.assertEqual(call.args[1], f"{self.BASE}/v1/grievances")
+		self.assertEqual(call.kwargs["files"], [("files", ("voice.mp3", MP3, "audio/mpeg"))])
+		self.assertIsNone(call.kwargs["json"])
+		self.assertIn("description", call.kwargs["data"])
+		self.assertNotIn("Content-Type", call.kwargs["headers"])
+		self.assertGreaterEqual(call.kwargs["timeout"], 120)
+
+	@patch("da_services.integrations.grievance.client.requests.request")
+	def test_create_without_files_stays_json(self, request):
+		request.return_value = _Response(
+			200, {"status": "success", "data": {"ticket_number": "B-014-0009-2", "attachments": []}}
+		)
+		result = self._client().submit_grievance(
+			GrievanceSubmission(
+				complainant_id="da@example.com",
+				complainant_name="DA",
+				complainant_role="",
+				subject="Canal silted",
+				description="The irrigation canal has not been cleaned for two seasons.",
+				category="Inputs",
+				client_submission_uuid="create-json-1",
+			)
+		)
+		self.assertEqual(result["attachments"], [])
+		call = request.call_args
+		self.assertIsNotNone(call.kwargs["json"])
+		self.assertIsNone(call.kwargs["files"])
+		self.assertEqual(call.kwargs["headers"]["Content-Type"], "application/json")
+
+	@patch("da_services.integrations.grievance.client.requests.request")
+	def test_create_duplicate_with_files_returns_the_existing_attachments(self, request):
+		request.side_effect = [
+			_Response(
+				417,
+				{
+					"status": "error",
+					"message": "This submission has already been filed as B-014-0007-6.",
+				},
+			),
+			_Response(
+				200,
+				{
+					"status": "success",
+					"data": [
+						{
+							"name": "GAT-00001",
+							"file_name": "a.pdf",
+							"scan_status": "Clean",
+							"creation": "2026-11-15 09:59:00",
+						}
+					],
+				},
+			),
+		]
+		result = self._client().submit_grievance(
+			GrievanceSubmission(
+				complainant_id="da@example.com",
+				complainant_name="DA",
+				complainant_role="",
+				subject="Canal silted",
+				client_submission_uuid="create-duplicate-1",
+				files=[EvidenceFile("a.pdf", PDF, "application/pdf")],
+			)
+		)
+		self.assertEqual(result["ticket_number"], "B-014-0007-6")
+		self.assertEqual(len(result["attachments"]), 1)
+		self.assertEqual(result["attachments"][0]["name"], "GAT-00001")
+		self.assertEqual(result["attachments"][0]["creation"], "2026-11-15 09:59:00")
+		list_call = request.call_args_list[1]
+		self.assertEqual(list_call.args[0], "GET")
+		self.assertEqual(list_call.args[1], f"{self.BASE}/v1/grievances/B-014-0007-6/attachments")
 
 	@patch("da_services.integrations.grievance.client.requests.request")
 	def test_upload_without_a_document_type_sends_no_form_field(self, request):
@@ -184,7 +241,7 @@ class TestHttpEvidenceClient(unittest.TestCase):
 			self._client().upload_attachments(self.TICKET, files)
 
 	@patch("da_services.integrations.grievance.client.requests.request")
-	def test_list_maps_the_rows(self, request):
+	def test_list_passes_the_rows_through(self, request):
 		request.return_value = _Response(
 			200,
 			{
@@ -199,7 +256,7 @@ class TestHttpEvidenceClient(unittest.TestCase):
 
 		self.assertEqual(request.call_args.args[0], "GET")
 		self.assertEqual(request.call_args.args[1], f"{self.BASE}/v1/grievances/{self.TICKET}/attachments")
-		self.assertEqual([r["attachment_id"] for r in rows], ["GAT-00001", "GAT-00002"])
+		self.assertEqual([r["name"] for r in rows], ["GAT-00001", "GAT-00002"])
 		self.assertEqual([r["scan_status"] for r in rows], ["Clean", "Infected"])
 		self.assertEqual(rows[0]["size_bytes"], 17)
 
@@ -225,82 +282,33 @@ class TestHttpEvidenceClient(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# 3. In-memory client
-# ---------------------------------------------------------------------------
-
-
-class TestMockEvidence(unittest.TestCase):
-	def setUp(self):
-		self.client = MockGrievanceClient()
-
-	def test_upload_is_pending_then_clean_on_the_next_list(self):
-		created = self.client.upload_attachments(
-			TICKET, [EvidenceFile("a.pdf", PDF)], document_type="Receipt"
-		)
-		self.assertEqual(created[0]["scan_status"], "Pending")
-		self.assertEqual(created[0]["mime_type"], "application/pdf")
-		self.assertEqual(created[0]["document_type"], "Receipt")
-
-		listed = self.client.list_attachments(TICKET)
-		self.assertEqual([r["attachment_id"] for r in listed], [created[0]["attachment_id"]])
-		self.assertEqual(listed[0]["scan_status"], "Clean")
-		self.assertNotIn("content", listed[0])
-
-	def test_view_is_refused_until_the_scan_is_clean(self):
-		attachment_id = self.client.upload_attachments(TICKET, [EvidenceFile("a.pdf", PDF)])[0][
-			"attachment_id"
-		]
-		with self.assertRaises(GrievanceRejected):
-			self.client.get_attachment_content(attachment_id)
-		self.client.list_attachments(TICKET)
-		self.assertEqual(self.client.get_attachment_content(attachment_id), PDF)
-
-	def test_refusals(self):
-		with self.assertRaises(GrievanceNotFound):
-			self.client.upload_attachments("GRV-999999", [EvidenceFile("a.pdf", PDF)])
-		with self.assertRaises(GrievanceNotFound):
-			self.client.list_attachments("GRV-999999")
-		with self.assertRaises(GrievanceNotFound):
-			self.client.get_attachment_content("GAT-99999")
-		for bad in (
-			EvidenceFile("notes.docx", b"word"),
-			EvidenceFile("no-extension", b"data"),
-			EvidenceFile("empty.pdf", b""),
-			EvidenceFile("big.pdf", b"x" * (EVIDENCE_MAX_BYTES + 1)),
-		):
-			with self.assertRaises(GrievanceRejected):
-				self.client.upload_attachments(TICKET, [bad])
-		self.assertEqual(self.client.list_attachments(TICKET), [])
-
-	def test_one_bad_file_stores_nothing(self):
-		with self.assertRaises(GrievanceRejected):
-			self.client.upload_attachments(
-				TICKET, [EvidenceFile("a.pdf", PDF), EvidenceFile("notes.docx", b"word")]
-			)
-		self.assertEqual(self.client.list_attachments(TICKET), [])
-
-	def test_a_case_holds_ten_files(self):
-		ten = [EvidenceFile(f"{i}.PDF", PDF) for i in range(EVIDENCE_MAX_FILES)]
-		self.assertEqual(len(self.client.upload_attachments(TICKET, ten)), EVIDENCE_MAX_FILES)
-		with self.assertRaises(GrievanceRejected):
-			self.client.upload_attachments(TICKET, [EvidenceFile("eleventh.pdf", PDF)])
-		# The limit is per grievance.
-		self.assertEqual(len(self.client.upload_attachments(OTHER_TICKET, [EvidenceFile("a.pdf", PDF)])), 1)
-
-
-# ---------------------------------------------------------------------------
-# 4. API routes
+# 2. API routes (stubbed client)
 # ---------------------------------------------------------------------------
 
 
 def _user(email: str, role: str) -> None:
-	"""A user holding `role`. The evidence routes check the role only, so no grant is needed."""
 	if not frappe.db.exists("User", email):
 		frappe.get_doc(
 			{"doctype": "User", "email": email, "first_name": email.split("@")[0], "send_welcome_email": 0}
 		).insert(ignore_permissions=True)
 	if role not in frappe.get_roles(email):
 		frappe.get_doc("User", email).add_roles(role)
+
+
+def _evidence_row(**overrides) -> dict:
+	row = {
+		"attachment": "GAT-00001",
+		"file_name": "receipt.pdf",
+		"mime_type": "application/pdf",
+		"size_bytes": len(PDF),
+		"document_type": None,
+		"scan_status": "Pending",
+		"scanned_at": None,
+		"creation": "2026-11-15 09:59:00",
+		"timeline_entry": None,
+	}
+	row.update(overrides)
+	return row
 
 
 class TestGrievanceEvidenceAPI(IntegrationTestCase):
@@ -314,11 +322,10 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
-		MockGrievanceClient.reset()
-		shared = MockGrievanceClient.shared()
-		self._api_client_patch = patch("da_services.api.v1.grievance.get_client", return_value=shared)
+		self.client = create_autospec(GrievanceClient, instance=True)
+		self._api_client_patch = patch("da_services.api.v1.grievance.get_client", return_value=self.client)
 		self._svc_client_patch = patch(
-			"da_services.services.grievance_evidence.get_client", return_value=shared
+			"da_services.services.grievance_evidence.get_client", return_value=self.client
 		)
 		self._api_client_patch.start()
 		self._svc_client_patch.start()
@@ -328,7 +335,6 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 	def tearDown(self):
 		self._api_client_patch.stop()
 		self._svc_client_patch.stop()
-		MockGrievanceClient.reset()
 		frappe.set_user("Administrator")
 		super().tearDown()
 
@@ -362,23 +368,169 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 	def _view(self, attachment_id, *, ticket=TICKET, query="", user=DA_USER):
 		return self._request(f"{self.BASE}/{ticket}/attachments/{attachment_id}/view{query}", user=user)
 
-	def _uploaded_id(self):
-		return self._json(self._upload([("files", "receipt.pdf", PDF)]))["data"][0]["attachment_id"]
+	def _create(self, *, files=None, form=None, user=DA_USER):
+		# submitter_type is mandatory from the FE, so creates send it unless a test overrides it.
+		form = {"submitter_type": "Individual Farmer", **(form or {})}
+		return self._request(self.BASE, "POST", files=files, form=form, user=user)
+
+	def _farmer_documents(self, farmer_id, query="", user=DA_USER):
+		return self._request(f"/api/v1/da-services/farmers/{farmer_id}/documents{query}", user=user)
+
+	def _farmer_view(self, farmer_id, attachment_id, query="", user=DA_USER):
+		return self._request(
+			f"/api/v1/da-services/farmers/{farmer_id}/documents/{attachment_id}/view{query}", user=user
+		)
 
 	@staticmethod
 	def _json(res):
 		return json.loads(res.get_data(as_text=True))
 
-	# ------------------------------------------------------------------ upload
+	# ------------------------------------------------------------------ upload / create
+
+	def test_create_with_evidence_returns_attachments_and_lists_them(self):
+		rows = [
+			_evidence_row(attachment="GAT-1", file_name="receipt.pdf"),
+			_evidence_row(
+				attachment_id="GAT-2",
+				file_name="voice.mp3",
+				mime_type="audio/mpeg",
+				size_bytes=len(MP3),
+			),
+		]
+		self.client.submit_grievance.return_value = {
+			"ticket_number": "GRV-CREATE-1",
+			"status": "Submitted",
+			"attachments": rows,
+		}
+		self.client.list_attachments.return_value = rows
+		form = {
+			"subject": "Canal silted up near kebele office",
+			"description": "The irrigation canal has not been cleaned for two seasons.",
+			"service_category": "Inputs",
+			"grievance_type": "Fertilizer Shortage",
+			"client_op_id": "evd-create-ok-1",
+		}
+		res = self._create(
+			files=[("files", "receipt.pdf", PDF), ("files", "voice.mp3", MP3)],
+			form=form,
+		)
+		self.assertEqual(res.status_code, 201)
+		body = self._json(res)
+		self.assertEqual(body["data"]["ticket_number"], "GRV-CREATE-1")
+		self.assertEqual([r["file_name"] for r in body["data"]["attachments"]], ["receipt.pdf", "voice.mp3"])
+		self.assertEqual(
+			[r["mime_type"] for r in body["data"]["attachments"]], ["application/pdf", "audio/mpeg"]
+		)
+		listed = self._json(self._list(ticket="GRV-CREATE-1"))["data"]
+		self.assertEqual([r["file_name"] for r in listed], ["receipt.pdf", "voice.mp3"])
+		submission = self.client.submit_grievance.call_args.args[0]
+		self.assertEqual([f.file_name for f in submission.files], ["receipt.pdf", "voice.mp3"])
+		self.assertEqual([f.content for f in submission.files], [PDF, MP3])
+		self.assertEqual(submission.client_submission_uuid, "evd-create-ok-1")
+
+	def test_create_with_a_bad_file_is_refused(self):
+		self.client.submit_grievance.side_effect = GrievanceRejected(
+			"notes.docx is not a file type we recognise. Allowed: JPG, PNG, PDF and MP3."
+		)
+		res = self._create(
+			files=[("files", "notes.docx", b"word")],
+			form={
+				"subject": "Canal silted up near kebele office",
+				"description": "The irrigation canal has not been cleaned for two seasons.",
+				"client_op_id": "evd-create-bad-1",
+			},
+		)
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("notes.docx is not a file type we recognise", self._json(res)["message"])
+
+	def test_create_multipart_without_files_succeeds_as_a_plain_create(self):
+		self.client.submit_grievance.return_value = {"ticket_number": "GRV-CREATE-NOFILE"}
+		res = self._create(
+			files=[],
+			form={"subject": "Canal silted up near kebele office", "description": "No evidence attached."},
+		)
+		self.assertEqual(res.status_code, 201)
+		submission = self.client.submit_grievance.call_args.args[0]
+		self.assertEqual(submission.files, [])
+		self.assertEqual(submission.subject, "Canal silted up near kebele office")
+
+	def test_create_with_an_empty_file_part_is_a_plain_create(self):
+		self.client.submit_grievance.return_value = {"ticket_number": "GRV-CREATE-EMPTY"}
+		res = self._create(files=[("files", "", PDF)], form={"subject": "Canal silted up"})
+		self.assertEqual(res.status_code, 201)
+		submission = self.client.submit_grievance.call_args.args[0]
+		self.assertEqual(submission.files, [])
+
+	def test_upload_with_only_an_empty_file_part_is_refused(self):
+		res = self._upload([("files", "", PDF)])
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("files is required", self._json(res)["message"])
+		self.client.upload_attachments.assert_not_called()
+
+	def test_create_with_evidence_without_client_op_id_is_refused(self):
+		res = self._create(
+			files=[("files", "receipt.pdf", PDF)],
+			form={"subject": "Canal silted up near kebele office"},
+		)
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("client_op_id is required", self._json(res)["message"])
+		self.client.submit_grievance.assert_not_called()
+
+	def test_create_consent_given_false_strings_are_not_consent(self):
+		self.client.submit_grievance.return_value = {"ticket_number": "GRV-CONSENT"}
+		for value in ("False", "FALSE", "0", "no"):
+			with self.subTest(consent_given=value):
+				res = self._create(
+					files=[("files", "receipt.pdf", PDF)],
+					form={
+						"subject": "Canal silted up",
+						"client_op_id": f"evd-consent-{value}",
+						"consent_given": value,
+					},
+				)
+				self.assertEqual(res.status_code, 201)
+				submission = self.client.submit_grievance.call_args.args[0]
+				self.assertIs(submission.consent_given, False)
+
+	def test_create_over_the_local_file_count_is_refused_before_the_client(self):
+		settings = frappe._dict({"grievance_max_files": 1, "grievance_max_file_size_mb": 10})
+		with patch("frappe.get_cached_doc", return_value=settings):
+			res = self._create(
+				files=[("files", "receipt.pdf", PDF), ("files", "photo.png", PNG)],
+				form={"subject": "Canal silted up", "client_op_id": "evd-too-many-1"},
+			)
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("At most 1 files", self._json(res)["message"])
+		self.client.submit_grievance.assert_not_called()
+
+	def test_create_over_the_local_file_size_is_refused_before_the_client(self):
+		settings = frappe._dict({"grievance_max_files": 10, "grievance_max_file_size_mb": 1})
+		with patch("frappe.get_cached_doc", return_value=settings):
+			res = self._create(
+				files=[("files", "receipt.pdf", b"x" * (1024 * 1024 + 1))],
+				form={"subject": "Canal silted up", "client_op_id": "evd-too-big-1"},
+			)
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("larger than", self._json(res)["message"])
+		self.client.submit_grievance.assert_not_called()
+
+	def test_upload_over_the_local_file_count_is_refused_before_the_client(self):
+		settings = frappe._dict({"grievance_max_files": 1, "grievance_max_file_size_mb": 10})
+		with patch("frappe.get_cached_doc", return_value=settings):
+			res = self._upload([("files", "receipt.pdf", PDF), ("files", "photo.png", PNG)])
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("At most 1 files", self._json(res)["message"])
+		self.client.upload_attachments.assert_not_called()
 
 	def test_upload_one_document(self):
+		self.client.upload_attachments.return_value = [
+			_evidence_row(document_type="Receipt", size_bytes=len(PDF))
+		]
 		res = self._upload([("files", "receipt.pdf", PDF)], form={"document_type": "Receipt"})
 		self.assertEqual(res.status_code, 201)
 		body = self._json(res)
-		self.assertEqual(body["status"], "success")
-		self.assertEqual(len(body["data"]), 1)
 		row = body["data"][0]
-		self.assertTrue(row["attachment_id"])
+		self.assertEqual(row["attachment"], "GAT-00001")
 		self.assertEqual(row["file_name"], "receipt.pdf")
 		self.assertEqual(row["mime_type"], "application/pdf")
 		self.assertEqual(row["size_bytes"], len(PDF))
@@ -386,53 +538,62 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 		self.assertEqual(row["scan_status"], "Pending")
 
 	def test_upload_several_documents_in_one_request(self):
+		self.client.upload_attachments.return_value = [
+			_evidence_row(attachment="GAT-1", file_name="receipt.pdf"),
+			_evidence_row(attachment="GAT-2", file_name="photo.PNG", mime_type="image/png"),
+		]
 		res = self._upload([("files", "receipt.pdf", PDF), ("files", "photo.PNG", PNG)], user=SUPERVISOR)
 		self.assertEqual(res.status_code, 201)
 		self.assertEqual([r["file_name"] for r in self._json(res)["data"]], ["receipt.pdf", "photo.PNG"])
 
 	def test_the_field_name_file_is_accepted_too(self):
+		self.client.upload_attachments.return_value = [_evidence_row()]
 		res = self._upload([("file", "receipt.pdf", PDF)])
 		self.assertEqual(res.status_code, 201)
 		self.assertEqual(len(self._json(res)["data"]), 1)
+		files = self.client.upload_attachments.call_args.args[1]
+		self.assertEqual(files[0].file_name, "receipt.pdf")
 
 	def test_upload_without_a_file_is_refused(self):
 		res = self._upload([], form={"document_type": "Receipt"})
 		self.assertEqual(res.status_code, 400)
 		self.assertIn("files is required", self._json(res)["message"])
+		self.client.upload_attachments.assert_not_called()
 
-	def test_the_services_refusal_is_passed_on_and_nothing_is_stored(self):
+	def test_the_services_refusal_is_passed_on(self):
+		self.client.upload_attachments.side_effect = GrievanceRejected(
+			"notes.docx is not a file type we recognise. Allowed: JPG, PNG, PDF and MP3."
+		)
+		self.client.list_attachments.return_value = []
 		res = self._upload([("files", "receipt.pdf", PDF), ("files", "notes.docx", b"word")])
 		self.assertEqual(res.status_code, 400)
 		self.assertIn("notes.docx is not a file type we recognise", self._json(res)["message"])
 		self.assertEqual(self._json(self._list())["data"], [])
 
-	def test_the_eleventh_file_of_a_grievance_is_refused(self):
-		ten = [("files", f"{i}.pdf", PDF) for i in range(EVIDENCE_MAX_FILES)]
-		self.assertEqual(self._upload(ten).status_code, 201)
+	def test_upload_limit_refusal_is_passed_on(self):
+		self.client.upload_attachments.side_effect = GrievanceRejected(
+			"A grievance may carry at most 10 attachments."
+		)
 		res = self._upload([("files", "eleventh.pdf", PDF)])
 		self.assertEqual(res.status_code, 400)
 		self.assertIn("at most 10", self._json(res)["message"])
-		self.assertEqual(len(self._json(self._list())["data"]), EVIDENCE_MAX_FILES)
 
 	def test_upload_to_an_unknown_grievance_is_404(self):
+		self.client.upload_attachments.side_effect = GrievanceNotFound("GRV-999999")
 		res = self._upload([("files", "receipt.pdf", PDF)], ticket="GRV-999999")
 		self.assertEqual(res.status_code, 404)
 
 	def test_upload_is_not_queued_when_the_service_is_down(self):
 		queued = frappe.db.count("DA Integration Event")
-		with patch.object(
-			MockGrievanceClient, "upload_attachments", side_effect=GrievanceServiceUnavailable("test")
-		):
-			res = self._upload([("files", "receipt.pdf", PDF)])
+		self.client.upload_attachments.side_effect = GrievanceServiceUnavailable("test")
+		res = self._upload([("files", "receipt.pdf", PDF)])
 		self.assertEqual(res.status_code, 503)
 		self.assertEqual(self._json(res)["code"], "SERVICE_UNAVAILABLE")
 		self.assertEqual(frappe.db.count("DA Integration Event"), queued)
 
 	def test_an_upstream_fault_is_bad_gateway_without_the_cause(self):
-		client = Mock()
-		client.upload_attachments.side_effect = GrievanceServiceError("IAM login refused: HTTP 401")
-		with patch("da_services.api.v1.grievance.get_client", return_value=client):
-			res = self._upload([("files", "receipt.pdf", PDF)])
+		self.client.upload_attachments.side_effect = GrievanceServiceError("IAM login refused: HTTP 401")
+		res = self._upload([("files", "receipt.pdf", PDF)])
 		self.assertEqual(res.status_code, 502)
 		body = self._json(res)
 		self.assertEqual(body["code"], "BAD_GATEWAY")
@@ -441,7 +602,12 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 	# ------------------------------------------------------------------ list
 
 	def test_list_shows_the_documents_with_their_scan_status(self):
-		self._upload([("files", "receipt.pdf", PDF), ("files", "photo.png", PNG)])
+		self.client.list_attachments.return_value = [
+			_evidence_row(file_name="receipt.pdf", scan_status="Clean"),
+			_evidence_row(
+				attachment="GAT-2", file_name="photo.png", mime_type="image/png", scan_status="Clean"
+			),
+		]
 		res = self._list(user=SUPERVISOR)
 		self.assertEqual(res.status_code, 200)
 		rows = self._json(res)["data"]
@@ -449,12 +615,16 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 		self.assertEqual([r["scan_status"] for r in rows], ["Clean", "Clean"])
 
 	def test_list_of_an_unknown_grievance_is_404(self):
+		self.client.list_attachments.side_effect = GrievanceNotFound("GRV-999999")
 		self.assertEqual(self._list(ticket="GRV-999999").status_code, 404)
 
 	# ------------------------------------------------------------------ view
 
 	def test_view_returns_the_file_inline(self):
-		res = self._view(self._uploaded_id())
+		row = _evidence_row(scan_status="Clean")
+		self.client.list_attachments.return_value = [row]
+		self.client.get_attachment_content.return_value = PDF
+		res = self._view(row["attachment"])
 		self.assertEqual(res.status_code, 200)
 		self.assertEqual(res.get_data(), PDF)
 		self.assertEqual(res.mimetype, "application/pdf")
@@ -465,24 +635,135 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 		self.assertIn("no-store", res.headers["Cache-Control"])
 
 	def test_view_with_download_is_a_save_as(self):
-		res = self._view(self._uploaded_id(), query="?download=1")
+		row = _evidence_row(scan_status="Clean")
+		self.client.list_attachments.return_value = [row]
+		self.client.get_attachment_content.return_value = PDF
+		res = self._view(row["attachment"], query="?download=1")
+		self.assertEqual(res.status_code, 200)
+		self.assertTrue(res.headers["Content-Disposition"].startswith("attachment"))
+
+	def test_view_of_an_unsafe_mime_type_is_a_download_not_inline(self):
+		row = _evidence_row(file_name="page.html", mime_type="text/html", scan_status="Clean")
+		self.client.list_attachments.return_value = [row]
+		self.client.get_attachment_content.return_value = b"<html></html>"
+		res = self._view(row["attachment"])
 		self.assertEqual(res.status_code, 200)
 		self.assertTrue(res.headers["Content-Disposition"].startswith("attachment"))
 
 	def test_view_through_another_grievance_is_404(self):
-		res = self._view(self._uploaded_id(), ticket=OTHER_TICKET)
+		self.client.list_attachments.return_value = []
+		res = self._view("GAT-00001", ticket=OTHER_TICKET)
 		self.assertEqual(res.status_code, 404)
 		self.assertNotEqual(res.get_data(), PDF)
 
 	def test_the_services_scan_refusal_is_passed_on(self):
-		client = Mock()
-		client.list_attachments.return_value = [
-			to_attachment({"name": "GAT-00001", "file_name": "a.pdf", "scan_status": "Pending"})
+		self.client.list_attachments.return_value = [
+			{
+				"name": "GAT-00001",
+				"file_name": "a.pdf",
+				"mime_type": "application/pdf",
+				"scan_status": "Pending",
+			}
 		]
-		client.get_attachment_content.side_effect = GrievanceRejected(
+		self.client.get_attachment_content.side_effect = GrievanceRejected(
 			"a.pdf is not available: its scan status is Pending."
 		)
-		with patch("da_services.services.grievance_evidence.get_client", return_value=client):
-			res = self._view("GAT-00001")
+		res = self._view("GAT-00001")
 		self.assertEqual(res.status_code, 400)
 		self.assertIn("scan status is Pending", self._json(res)["message"])
+
+	# ------------------------------------------------------- farmer documents
+
+	def test_farmer_documents_lists_only_that_farmers_documents(self):
+		self.client.list_farmer_documents.return_value = {
+			"items": [
+				{
+					"attachment": "GAT-00001",
+					"ticket_number": TICKET,
+					"file_name": "receipt.pdf",
+					"mime_type": "application/pdf",
+					"size_bytes": len(PDF),
+					"document_type": "Receipt",
+					"timeline_entry": None,
+					"scan_status": "Pending",
+					"scanned_at": None,
+					"uploaded_by_user": None,
+					"uploaded_by_submitter": "GSP-000981",
+					"uploaded_on": "2026-11-15 09:59:00",
+					"view_url": None,
+				}
+			],
+			"pagination": {"page": 1, "page_size": 20, "total_count": 1},
+		}
+		res = self._farmer_documents("FRM-000123", user=SUPERVISOR)
+		self.assertEqual(res.status_code, 200)
+		data = self._json(res)["data"]
+		self.assertEqual([r["file_name"] for r in data["items"]], ["receipt.pdf"])
+		self.assertEqual(data["items"][0]["ticket_number"], TICKET)
+		self.assertEqual(data["items"][0]["scan_status"], "Pending")
+		self.assertIsNone(data["items"][0]["view_url"])
+		self.assertEqual(data["pagination"]["total_count"], 1)
+		self.assertEqual(self.client.list_farmer_documents.call_args.args[0], "FRM-000123")
+
+	def test_farmer_documents_of_an_unknown_farmer_is_an_empty_list(self):
+		self.client.list_farmer_documents.return_value = {
+			"items": [],
+			"pagination": {"page": 1, "page_size": 20, "total_count": 0},
+		}
+		res = self._farmer_documents("FRM-999999")
+		self.assertEqual(res.status_code, 200)
+		self.assertEqual(self._json(res)["data"]["items"], [])
+
+	def test_farmer_document_view_returns_the_file(self):
+		self.client.list_farmer_documents.return_value = {
+			"items": [
+				{
+					"attachment": "GAT-00001",
+					"ticket_number": TICKET,
+					"file_name": "receipt.pdf",
+					"mime_type": "application/pdf",
+					"scan_status": "Clean",
+				}
+			],
+			"pagination": {"page": 2, "page_size": 1, "total_count": 2, "total_pages": 2},
+		}
+		self.client.get_attachment_content.return_value = PDF
+		res = self._farmer_view("FRM-000123", "GAT-00001", query="?page=2&page_size=1")
+		self.assertEqual(res.status_code, 200)
+		self.assertEqual(res.get_data(), PDF)
+		self.assertEqual(res.mimetype, "application/pdf")
+		call = self.client.list_farmer_documents.call_args
+		self.assertEqual(call.args[0], "FRM-000123")
+		self.assertEqual(call.kwargs, {"page": 2, "page_size": 1})
+		# One list call for the passed page — never a scan across pages.
+		self.assertEqual(self.client.list_farmer_documents.call_count, 1)
+
+	def test_farmer_document_view_under_another_farmer_is_404(self):
+		self.client.list_farmer_documents.return_value = {
+			"items": [],
+			"pagination": {"page": 1, "page_size": 20, "total_count": 0, "total_pages": 0},
+		}
+		res = self._farmer_view("FRM-999999", "GAT-00001")
+		self.assertEqual(res.status_code, 404)
+		self.assertNotEqual(res.get_data(), PDF)
+		self.client.get_attachment_content.assert_not_called()
+
+	def test_farmer_document_view_off_the_passed_page_is_404(self):
+		# The document is the farmer's, but it is not on the page the caller passed.
+		self.client.list_farmer_documents.return_value = {
+			"items": [
+				{
+					"attachment": "GAT-00002",
+					"ticket_number": TICKET,
+					"file_name": "photo.png",
+					"mime_type": "image/png",
+					"scan_status": "Clean",
+				}
+			],
+			"pagination": {"page": 2, "page_size": 1, "total_count": 2, "total_pages": 2},
+		}
+		res = self._farmer_view("FRM-000123", "GAT-00001", query="?page=2&page_size=1")
+		self.assertEqual(res.status_code, 404)
+		self.assertNotEqual(res.get_data(), PDF)
+		self.client.get_attachment_content.assert_not_called()
+		self.assertEqual(self.client.list_farmer_documents.call_count, 1)

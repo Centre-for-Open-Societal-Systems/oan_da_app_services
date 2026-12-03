@@ -35,7 +35,7 @@
    "set_only_once": 1
   },
   {
-   "fetch_from": "user.da_registry_id",
+   "fetch_from": "user.username",
    "fieldname": "da_id",
    "fieldtype": "Read Only",
    "in_list_view": 1,

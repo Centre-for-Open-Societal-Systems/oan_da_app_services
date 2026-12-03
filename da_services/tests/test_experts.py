@@ -12,9 +12,9 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
 from da_services.api.v1 import experts as api
-from da_services.integrations.da_registry.mock import MockDARegistryClient
 from da_services.services import constants as C
 from da_services.services import experts as svc
+from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import as_user
 
 DA_SELF = "ex-da-self@da.local"  # DA-000001, ET04-W01 -> only itself in the Woreda
@@ -89,20 +89,20 @@ class TestExperts(IntegrationTestCase):
 	# -- filters ------------------------------------------------------------
 
 	def test_filter_by_specialisation_case_insensitive(self):
-		ids, _ = self._ids("Administrator", specialisation="crop PRODUCTION")
+		ids, _ = self._ids("Administrator", specialisation="crop_PRODUCTION")
 		self.assertEqual(ids, ["DA-000001", "DA-000004"])
-		ids, _ = self._ids("Administrator", specialisation="Livestock")
+		ids, _ = self._ids("Administrator", specialisation="LIVESTOCK")
 		self.assertEqual(ids, [])  # only an On-leave DA has it
 
 	def test_by_specialisation_groups_case_insensitively(self):
-		"""'Crop production' and 'crop PRODUCTION ' are one bucket, labelled by the first spelling."""
+		"""'CROP_PRODUCTION' and 'crop_PRODUCTION ' are one bucket, named by the first spelling."""
 		from da_services.integrations.da_registry.client import get_client
 
-		get_client()._records["DA-000004"]["specialisation"] = "crop PRODUCTION "
+		get_client()._records["DA-000004"]["specialisation"] = "crop_PRODUCTION "
 		ids, meta = self._ids("Administrator")
 		self.assertEqual(ids, ["DA-000001", "DA-000004"])
-		self.assertEqual(meta["by_specialisation"], {"Crop production": 2})
-		ids, _ = self._ids("Administrator", specialisation="Crop production")
+		self.assertEqual(meta["by_specialisation"], {"CROP_PRODUCTION": 2})
+		ids, _ = self._ids("Administrator", specialisation="CROP_PRODUCTION")
 		self.assertEqual(ids, ["DA-000001", "DA-000004"])
 
 	def test_search(self):

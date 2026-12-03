@@ -175,7 +175,7 @@ def plan_gathering(
 	Location client inputs: venue (``location.name``), landmark, lat, lng only.
 	Address + region/zone/woreda/kebele are stamped from the DA's Effective Kebele Assignment.
 	``farmers`` must include ``farmer_id``, ``farmer_name``, and ``phone`` from the FE.
-	``da_id`` body field is legacy/envelope only; row uses ``User.da_registry_id``.
+	``da_id`` body field is legacy/envelope only; row uses ``User.username``.
 	"""
 	user = (user or "").strip()
 	if not user:
@@ -189,16 +189,16 @@ def plan_gathering(
 		if existing_name:
 			return serialize(frappe.get_doc("DA Gathering", existing_name))
 
-	da_registry_id = frappe.db.get_value("User", user, "da_registry_id")
-	if not da_registry_id:
-		frappe.throw(_("user has no DA Registry ID."), frappe.ValidationError)
+	user_da_id = frappe.db.get_value("User", user, "username")
+	if not user_da_id:
+		frappe.throw(_("user has no username (DA-ID)."), frappe.ValidationError)
 
 	session_user = frappe.session.user
 	gathering = frappe.get_doc(
 		{
 			"doctype": "DA Gathering",
 			"user": user,
-			"da_id": da_registry_id,
+			"da_id": user_da_id,
 			"title": title,
 			"purpose": (purpose or "").strip() or None,
 			"scheduled_at": get_datetime(scheduled_at) if scheduled_at else None,

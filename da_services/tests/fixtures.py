@@ -127,15 +127,18 @@ def set_username(user: str, username: str | None) -> None:
 
 
 def ensure_da_user(da_id: str) -> str:
-	"""The User that holds DA Registry ID `da_id`, for a DA Kebele Assignment.
+	"""The User that holds DA-ID `da_id`, for a DA Kebele Assignment.
 
-	DA Kebele Assignment requires `user` and fetches `da_id` from its DA Registry ID.
+	DA Kebele Assignment requires `user` and fetches `da_id` from its username; the DA
+	Registry ID is set too, for the RBAC and other rows that still fetch it.
 	The user of the DA's latest RBAC assignment is preferred, so the posting belongs to
 	the login the test acts as; then a user already holding the ID; else one is created.
 	"""
 	user = frappe.db.get_value("DA RBAC Assignment", {"da_id": da_id}, "user", order_by="creation desc")
 	if not user:
-		user = frappe.db.get_value("User", {"da_registry_id": da_id})
+		user = frappe.db.get_value("User", {"username": da_id}) or frappe.db.get_value(
+			"User", {"da_registry_id": da_id}
+		)
 	if not user:
 		user = f"{da_id.lower()}@da-test.local"
 		if not frappe.db.exists("User", user):
@@ -143,6 +146,7 @@ def ensure_da_user(da_id: str) -> str:
 				{"doctype": "User", "email": user, "first_name": da_id, "send_welcome_email": 0}
 			).insert(ignore_permissions=True)
 	set_da_registry_id(user, da_id)
+	set_username(user, da_id)
 	return user
 
 
@@ -339,25 +343,52 @@ from contextlib import contextmanager
 
 
 @contextmanager
-def da_registry_settings(domain: str | None, register_id: str | None, tab_id: str | None = "da_details_tab"):
+def da_registry_settings(
+	domain: str | None, register_id: str | None, tab_id: str | None = "da_details_tab", **more
+):
 	"""Name the DA Registry in DA Services Settings for the block (the only place the HTTP
-	client reads its host, register id and tab id from; all three are required); what was
-	there comes back after."""
-	fields = ("da_registry_domain", "da_registry_form_register_id", "da_registry_tab_id")
+	client reads its settings from; host, register id and tab id are required); what was
+	there comes back after. ``more`` sets other fields of the doctype by fieldname
+	(``master_data_domain``, ``da_registry_timeout_seconds``, ...)."""
+	values = {
+		"da_registry_domain": domain,
+		"da_registry_form_register_id": register_id,
+		"da_registry_tab_id": tab_id,
+		**more,
+	}
 
 	def save(values):
 		doc = frappe.get_single("DA Services Settings")
-		for field, value in zip(fields, values, strict=True):
-			doc.set(field, value)
+		doc.update(values)
 		doc.save(ignore_permissions=True)
 
 	settings = frappe.get_single("DA Services Settings")
-	before = tuple(settings.get(field) for field in fields)
-	save((domain, register_id, tab_id))
+	before = {field: settings.get(field) for field in values}
+	save(values)
 	try:
 		yield
 	finally:
 		save(before)
+
+
+STAFF_TOKEN = "h.eyJpc3MiOiAiaHR0cHM6Ly9rYy5leGFtcGxlL3JlYWxtcy9zdGFmZiJ9.s"  # iss: a staff IAM realm
+
+
+def staff_request(case, *, token: str | None = STAFF_TOKEN, csrf: str | None = "csrf-from-iam") -> None:
+	"""Put a request of a staff IAM user in place for the test: the DA Registry HTTP client
+	forwards its bearer token and CSRF value. Removed again when the test ends."""
+	from werkzeug.test import EnvironBuilder
+	from werkzeug.wrappers import Request
+
+	headers = {}
+	if token:
+		headers["Authorization"] = f"Bearer {token}"
+	if csrf:
+		headers["X-CSRF-Token"] = csrf
+	frappe.local.request = Request(
+		EnvironBuilder(path="/api/v1/da-services/profile/my_profile", headers=headers).get_environ()
+	)
+	case.addCleanup(setattr, frappe.local, "request", None)
 
 
 @contextmanager

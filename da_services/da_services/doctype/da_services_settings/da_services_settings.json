@@ -14,7 +14,14 @@
   "da_registry_domain",
   "da_registry_form_register_id",
   "da_registry_tab_id",
+  "da_registry_timeout_seconds",
+  "da_registry_intake_form_id",
+  "da_registry_import_data_model_id",
   "grievance_base_url",
+  "grievance_max_files",
+  "grievance_max_file_size_mb",
+  "grievance_timeout_seconds",
+  "grievance_transfer_timeout_seconds",
   "sec_master_sync",
   "master_sync_username",
   "master_sync_password",
@@ -23,16 +30,29 @@
   "sec_charts_auth",
   "charts_auth_enabled",
   "charts_auth_issuer",
-  "charts_auth_audience"
+  "charts_auth_audience",
+  "sec_password_reset",
+  "password_reset_login_key",
+  "use_fixed_otp",
+  "fixed_otp",
+  "otp_valid_minutes",
+  "otp_max_attempts",
+  "col_password_reset",
+  "otp_resend_seconds",
+  "otp_max_per_hour",
+  "keycloak_admin_timeout_seconds",
+  "sso_return_url",
+  "sso_timeout_seconds"
  ],
  "fields": [
   {
    "fieldname": "master_data_domain",
    "fieldtype": "Data",
-   "label": "Master Data Domain"
+   "label": "Master Data Domain",
+   "description": "Master Data host (e.g. master-data.development.oanstaging.com). Used for the geography and code lists, and by the DA Registry profile changes."
   },
   {
-   "description": "Account the daily geo master sync (DA Country / Region / Zone / Woreda / Kebele) logs in with through SSO. Its access token and CSRF token are sent to Master Data.",
+   "description": "Account the daily syncs log in with through SSO. The geo master sync (DA Country / Region / Zone / Woreda / Kebele) sends its access token and CSRF token to Master Data; the DA Hierarchy farmer count sync sends them to the Farmer Registry.",
    "fieldname": "sec_master_sync",
    "fieldtype": "Section Break",
    "label": "Master Data Sync"
@@ -84,6 +104,34 @@
    "label": "Grievance Base URL"
   },
   {
+   "default": "10",
+   "description": "Maximum evidence files accepted in one grievance create or attachment upload request. The Grievance Service may still refuse a case that already carries files.",
+   "fieldname": "grievance_max_files",
+   "fieldtype": "Int",
+   "label": "Grievance Max Files Per Request"
+  },
+  {
+   "default": "10",
+   "description": "Maximum size of one evidence file, in MB, accepted by grievance create or attachment upload requests before they are sent to the Grievance Service.",
+   "fieldname": "grievance_max_file_size_mb",
+   "fieldtype": "Int",
+   "label": "Grievance Max File Size (MB)"
+  },
+  {
+   "default": "20",
+   "description": "Timeout in seconds for Grievance Service calls that do not move evidence files.",
+   "fieldname": "grievance_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Grievance Timeout (Seconds)"
+  },
+  {
+   "default": "120",
+   "description": "Timeout in seconds for Grievance Service calls that upload or download evidence files.",
+   "fieldname": "grievance_transfer_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Grievance Transfer Timeout (Seconds)"
+  },
+  {
    "fieldname": "farmer_registry_domain",
    "fieldtype": "Data",
    "label": "Farmer Registry Domain"
@@ -129,13 +177,119 @@
    "fieldname": "crop_registry_form_register_id",
    "fieldtype": "Data",
    "label": "Crop Registry Form Register ID"
+  },
+  {
+   "collapsible": 1,
+   "description": "Forgot password and change password for portal users. The new password is set in Keycloak by the admin client (admin_client_id / admin_client_secret) of the login option below.",
+   "fieldname": "sec_password_reset",
+   "fieldtype": "Section Break",
+   "label": "Password Reset"
+  },
+  {
+   "description": "IAM login option (OAN IAM Service) whose Keycloak realm holds the portal users. Its admin client sets the password; the old password is checked through its login.",
+   "fieldname": "password_reset_login_key",
+   "fieldtype": "Link",
+   "label": "Login Key",
+   "options": "OAN IAM Service"
+  },
+  {
+   "default": "0",
+   "description": "Development only. When checked, every OTP is the Fixed OTP below and no SMS is sent. Never enable on staging or production: anyone who knows a username could reset that password. When unchecked and SMS is not available, the password APIs answer 503.",
+   "fieldname": "use_fixed_otp",
+   "fieldtype": "Check",
+   "label": "Use Fixed OTP"
+  },
+  {
+   "default": "000000",
+   "depends_on": "eval:doc.use_fixed_otp",
+   "description": "The OTP used while Use Fixed OTP is checked (4 to 8 digits).",
+   "fieldname": "fixed_otp",
+   "fieldtype": "Data",
+   "label": "Fixed OTP"
+  },
+  {
+   "default": "5",
+   "description": "Minutes an OTP stays valid.",
+   "fieldname": "otp_valid_minutes",
+   "fieldtype": "Int",
+   "label": "OTP Valid Minutes",
+   "non_negative": 1
+  },
+  {
+   "default": "5",
+   "description": "Wrong tries allowed before the OTP is blocked.",
+   "fieldname": "otp_max_attempts",
+   "fieldtype": "Int",
+   "label": "OTP Max Attempts",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "col_password_reset",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "60",
+   "description": "Seconds before a new OTP can be requested; a request inside this window keeps the open OTP.",
+   "fieldname": "otp_resend_seconds",
+   "fieldtype": "Int",
+   "label": "OTP Resend Seconds",
+   "non_negative": 1
+  },
+  {
+   "default": "5",
+   "description": "OTPs one user can be sent per hour (forgot and change together); further requests get 429 TOO_MANY_OTPS.",
+   "fieldname": "otp_max_per_hour",
+   "fieldtype": "Int",
+   "label": "OTP Max Per Hour",
+   "non_negative": 1
+  },
+  {
+   "default": "15",
+   "description": "Timeout of each Keycloak admin API call.",
+   "fieldname": "keycloak_admin_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Keycloak Admin Timeout Seconds",
+   "non_negative": 1
+  },
+  {
+   "description": "Return URL of the IAM login used to check the old password (absolute http(s) URL). Empty: this site's URL.",
+   "fieldname": "sso_return_url",
+   "fieldtype": "Data",
+   "label": "SSO Return URL"
+  },
+  {
+   "default": "20",
+   "description": "Timeout of each call of the old-password check.",
+   "fieldname": "sso_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "SSO Timeout Seconds",
+   "non_negative": 1
+  },
+  {
+   "description": "Seconds a call to the DA Registry or Master Data may take before it is given up. Empty: 10.",
+   "fieldname": "da_registry_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "DA Registry Timeout (seconds)",
+   "non_negative": 1
+  },
+  {
+   "description": "Intake form of the DA register that the bulk agent import files are queued for (the intake_form_id of input-mechanism-data/enqueue_import_file). Required for the import.",
+   "fieldname": "da_registry_intake_form_id",
+   "fieldtype": "Data",
+   "label": "DA Registry Intake Form ID"
+  },
+  {
+   "description": "Data model of the bulk agent import file (the data_model_id of input-mechanism-data/enqueue_import_file). Required for the import.",
+   "fieldname": "da_registry_import_data_model_id",
+   "fieldtype": "Data",
+   "label": "DA Registry Import Data Model ID"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-24 17:50:00.000000",
+ "modified": "2026-12-03 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Services Settings",

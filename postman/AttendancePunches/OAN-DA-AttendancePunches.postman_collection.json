@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-attendance-punches",
     "name": "OAN DA Attendance Punches",
-    "description": "Punch-in / punch-out and daily attendance list for DA, Supervisor, and Executive.\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login\n2. GET today → use data.next_action for the button\n3. POST punch with action, punched_date, punched_time; optional geo Links and lat/lng\n4. GET list → daily rows with user_name, kebele, check_in/out, hours_logged (kebele display name is FE)\n\n## Auth\nSSO Login → Bearer. Native DocType — no staff CSRF.\nAccess = Role DocPerm + User Permissions on DA Attendance Punch (no require_roles in handlers).\n\n## Notes\n- user stamped from session; da_id via fetch_from User.da_registry_id\n- region / zone / woreda / kebele all optional Links\n- lat / lng optional → gps_lat / gps_lng (punch time is capture time)\n- GET today always returns {next_action, id, punched_date, punched_time}\n- GET list returns one row per user per punched_date (punch-derived only); date filter is from_date+to_date only\n- POST returns message only (no punch payload)\n- No punch-sequence enforcement on POST",
+    "description": "Punch-in / punch-out and daily attendance list for DA, Supervisor, and Executive.\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login\n2. GET today → use data.next_action for the button\n3. POST punch with action, punched_date, punched_time; optional geo Links and lat/lng\n4. GET list → daily rows with user_name, kebele, check_in/out, hours_logged (kebele display name is FE)\n\n## Auth\nSSO Login → Bearer. Native DocType — no staff CSRF.\nAccess = Role DocPerm + User Permissions on DA Attendance Punch (no require_roles in handlers).\n\n## Notes\n- user stamped from session; da_id via fetch_from User.username\n- region / zone / woreda / kebele all optional Links\n- lat / lng optional → gps_lat / gps_lng (punch time is capture time)\n- GET today always returns {next_action, id, punched_date, punched_time}\n- GET list returns one row per user per punched_date (punch-derived only); date filter is from_date+to_date only\n- POST returns message only (no punch payload)\n- No punch-sequence enforcement on POST",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -234,6 +234,61 @@
               ]
             },
             "description": "Required user + from_date/to_date range (both required)."
+          }
+        },
+        {
+          "name": "GET list export XLSX",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date();",
+                  "const pad = (n) => String(n).padStart(2, \"0\");",
+                  "const date = d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate());",
+                  "pm.collectionVariables.set(\"from_date\", date);",
+                  "pm.collectionVariables.set(\"to_date\", date);",
+                  "pm.environment.set(\"from_date\", date);",
+                  "pm.environment.set(\"to_date\", date);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"GET list export returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"export is an xlsx attachment\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Disposition\") || \"\").to.include(\"attachment\");",
+                  "  pm.expect(pm.response.headers.get(\"Content-Disposition\") || \"\").to.include(\".xlsx\");",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\") || \"\").to.include(\"spreadsheetml.sheet\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/attendance-punches?user={{user}}&from_date={{from_date}}&to_date={{to_date}}&export=xlsx",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "da-services", "attendance-punches"],
+              "query": [
+                { "key": "user", "value": "{{user}}" },
+                { "key": "from_date", "value": "{{from_date}}" },
+                { "key": "to_date", "value": "{{to_date}}" },
+                { "key": "export", "value": "xlsx" },
+                { "key": "da_id", "value": "", "disabled": true },
+                { "key": "region", "value": "{{region}}", "disabled": true },
+                { "key": "zone", "value": "{{zone}}", "disabled": true },
+                { "key": "woreda", "value": "{{woreda}}", "disabled": true },
+                { "key": "kebele", "value": "{{kebele}}", "disabled": true }
+              ]
+            },
+            "description": "Same list filters + export=xlsx → Excel download of ALL filtered daily rows (limit/start ignored). Columns mirror the JSON list. export=pdf/csv → 400. Empty result → headers-only workbook."
           }
         }
       ]

@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import today
+from frappe.utils import cint, today
 
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
 from da_services.da_services.doctype.da_kebele_assignment.da_kebele_assignment import LIVE_STATES
@@ -155,7 +155,7 @@ def fetch_registry_record(da_id: str) -> dict:
 		{"subject_register_id": register_id, "subject_record_id": da_id},
 		tokens=tokens,
 		action="get the DA Registry record",
-		timeout=int(frappe.conf.get("da_registry_timeout_seconds") or 20),
+		timeout=cint(settings.get("da_registry_timeout_seconds")) or 20,
 	)
 	if not isinstance(record, dict) or not record:
 		raise AssignmentSyncError(f"The DA Registry has no record {da_id}")
@@ -217,7 +217,7 @@ def _ensure_kebele_assignment(user: str, record: dict) -> str | None:
 		return None
 	# Same Kebele under the User's current DA-ID; a row under an old DA-ID is replaced, or a
 	# later Effective row for the new DA-ID would not supersede it.
-	da_id = frappe.db.get_value("User", user, "da_registry_id")
+	da_id = frappe.db.get_value("User", user, "username")  # DA Kebele Assignment.da_id fetches it
 	if frappe.db.exists(
 		KEBELE_ASSIGNMENT, {"user": user, "kebele": kebele, "state": "Effective", "da_id": da_id}
 	):

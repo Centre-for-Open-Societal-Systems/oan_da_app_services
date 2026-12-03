@@ -1,26 +1,18 @@
 """DA Registry client boundary.
 
 DA Services never owns DA master data and never reads another system's database. It
-talks to the DA Registry through this interface only. Two implementations exist:
+talks to the DA Registry through this interface only, and a site has one implementation
+of it: ``HttpDARegistryClient`` (http.py), the DA Registry staff API (OpenG2P), called with
+the signed-in user's own staff IAM token (a wrapper around the registry). There is no
+switch to another backend and none for whose token is sent.
 
-- ``MockDARegistryClient`` (mock.py): in-memory fixtures for local development and tests.
-- ``HttpDARegistryClient`` (http.py): the DA Registry staff API (OpenG2P), called server
-  to server. Whose token it sends is set per site: the signed-in user's own staff IAM
-  token (``"user"``, a wrapper around the registry) or the ``da-services-backend``
-  Keycloak service account (``"service"``). Service code is written against the
-  interface, so switching is a configuration change.
+Everything the client needs comes from DA Services Settings: "DA Registry Domain", "DA
+Registry Form Register ID" and "DA Registry Tab ID" (e.g. ``da_details_tab``) are required;
+"Master Data Domain", the timeout and the two import ids are there too. Nothing is read
+from ``site_config.json``.
 
-Select the backend per site in ``site_config.json`` (full example in
-``config.example.json``)::
-
-    "da_registry_backend": "mock" | "http",
-    "da_registry_auth": "user" | "service",
-    "da_registry_timeout_seconds": 10,
-    "da_registry_keycloak": {"token_url": "...", "client_id": "...", "client_secret": "..."}
-
-The registry's host, the DA register id and the tab id are not in site_config.json: they
-come from DA Services Settings ("DA Registry Domain", "DA Registry Form Register ID", "DA
-Registry Tab ID", e.g. ``da_details_tab``). All three are required.
+The test suite does not call a registry: it puts its own in-memory one in place
+(``tests/da_registry_mock.py``, through ``setup.install.before_tests``).
 """
 
 from __future__ import annotations
@@ -56,7 +48,8 @@ class DARegistryNotConfigured(DARegistryError):
 	"""DA Services Settings does not name the registry yet.
 
 	``missing`` holds the labels of the settings that are empty ("DA Registry Domain",
-	"DA Registry Form Register ID", "DA Registry Tab ID").
+	"DA Registry Form Register ID", "DA Registry Tab ID", or the one a single call needs,
+	such as "Master Data Domain").
 	"""
 
 	def __init__(self, missing: list[str]):
@@ -87,10 +80,6 @@ class DARegistryClient(ABC):
 	# ProfileUpdate.changes keys this backend can apply (the registry names in
 	# services/profile.py EDITABLE). None: every portal field.
 	editable_profile_fields: frozenset[str] | None = None
-	# How long a profile change request may wait, right after it is created, for the
-	# registry's own decision (seconds). The registry applies a change in a few seconds
-	# once its approval stage is off; until then the answer stays PENDING.
-	change_request_settle_seconds: float = 0
 
 	@abstractmethod
 	def get_da(self, da_id: str) -> DAReference:
@@ -115,8 +104,7 @@ class DARegistryClient(ABC):
 	def list_das(self, *, woreda: str | None = None, region: str | None = None) -> list[DAReference]:
 		"""DAs posted in a Woreda (or Region). Assignment list, My Teams, Supervisor views.
 
-		The registry's "DAs by Woreda" call is still to be confirmed with the registry
-		team; the mock answers from its fixtures.
+		The registry's "DAs by Woreda" call is still to be confirmed with the registry team.
 		"""
 
 	@abstractmethod
@@ -156,7 +144,8 @@ class DARegistryClient(ABC):
 		"""
 
 	def attribute_values(self, attribute_id: str) -> dict[str, str]:
-		"""One Master Data code list, {value_id: label} (DA_POSITION, GENDER, ...).
+		"""One Master Data code list, {value_id: label} (DA_POSITION, GENDER, ...): one call
+		for that list. Used to check the codes of a change request when it is sent.
 
 		Raises DARegistryUnavailable when the list cannot be read right now.
 		"""
@@ -192,19 +181,16 @@ class DARegistryClient(ABC):
 		"""
 
 
-def get_client(auth_mode: str | None = None) -> DARegistryClient:
-	"""Build the configured client. Defaults to the mock outside production.
+# The registry the test suite answers with instead of calling one: a callable returning a
+# client, set by ``setup.install.before_tests``. None everywhere else.
+test_double = None
 
-	``auth_mode`` overrides ``da_registry_auth`` for the http client: a scheduled job or a
-	bench command has no signed-in user and passes ``"service"``.
-	"""
-	backend = (frappe.conf.get("da_registry_backend") or "mock").lower()
-	if backend == "mock":
-		from .mock import MockDARegistryClient
 
-		return MockDARegistryClient.shared()
-	if backend == "http":
-		from .http import HttpDARegistryClient
+def get_client() -> DARegistryClient:
+	"""The client of the DA Registry named in DA Services Settings, sending the signed-in
+	user's own token."""
+	if test_double is not None:
+		return test_double()
+	from .http import HttpDARegistryClient
 
-		return HttpDARegistryClient.from_conf(auth_mode=auth_mode)
-	raise DARegistryError(f"Unknown da_registry_backend: {backend!r}")
+	return HttpDARegistryClient.from_conf()

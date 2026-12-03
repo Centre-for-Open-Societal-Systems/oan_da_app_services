@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, nowdate
 
 from da_services.services import kebele_user_permissions as kup
+from da_services.tests.fixtures import set_username
 
 USER = "kebele-up-test@example.com"
 DA_ID = "DA-KUP-TEST"
@@ -53,6 +54,7 @@ class TestKebeleUserPermissions(IntegrationTestCase):
 				{"doctype": "User", "email": USER, "first_name": "Kebele UP", "send_welcome_email": 0}
 			).insert(ignore_permissions=True)
 		frappe.db.set_value("User", USER, "da_registry_id", DA_ID)
+		set_username(USER, DA_ID)  # DA Kebele Assignment.da_id fetches User.username
 		for doctype, values in GEO:
 			if not frappe.db.exists(doctype, _code(values)):
 				frappe.get_doc({"doctype": doctype, **values}).insert(ignore_permissions=True)

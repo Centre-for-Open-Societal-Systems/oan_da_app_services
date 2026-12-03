@@ -169,11 +169,11 @@ scheduler_events = {
 			"da_services.integrations.grievance.queue.process_pending",
 			"da_services.services.farmer_updates.process_pending_farmer_updates",
 		],
-		# Read back the DA Registry's two-stage decision on pushed profile changes.
-		"*/15 * * * *": [
-			"da_services.services.profile.sync_registry_approvals",
-		],
 	},
+	"hourly": [
+		# Password OTPs (forgot and change): mark lapsed ones Expired, delete rows older than a day.
+		"da_services.da_services.doctype.da_password_reset_otp.da_password_reset_otp.cleanup_expired",
+	],
 	"daily": [
 		# Grant DA RBAC Assignment scopes as User Permissions on effective_from; revoke after effective_to.
 		"da_services.services.rbac_user_permissions.sync_all_user_permissions",
@@ -189,6 +189,9 @@ scheduler_events = {
 		# DA Country / Region / Zone / Woreda / Kebele masters, logged in with the
 		# Master Data Sync account of DA Services Settings.
 		"da_services.services.geo_master_sync.sync_geo_masters_scheduled",
+		# DA Hierarchy farmer_count from the Farmer Registry (as GET /farmers counts), per
+		# node location, logged in with the same Master Data Sync account.
+		"da_services.services.hierarchy_farmer_count.sync_farmer_counts_scheduled",
 	],
 }
 

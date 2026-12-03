@@ -1,14 +1,13 @@
 {
  "actions": [],
- "autoname": "field:zone_code",
+ "autoname": "field:country_code",
  "creation": "2026-11-13 12:00:00",
- "description": "Zone from Master Data (geo level zone). Kept in step by da_services.services.geo_master_sync; a row Master Data no longer lists is made inactive, never deleted.",
+ "description": "Country from Master Data (geo level country). Kept in step by da_services.services.geo_master_sync; a row Master Data no longer lists is made inactive, never deleted.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "zone_code",
-  "zone_name",
-  "region",
+  "country_code",
+  "country_name",
   "col_break_1",
   "is_active",
   "sec_sync",
@@ -18,29 +17,20 @@
  ],
  "fields": [
   {
-   "description": "Master Data level_value_id, e.g. ET0101",
-   "fieldname": "zone_code",
+   "description": "Master Data level_value_id, e.g. ET",
+   "fieldname": "country_code",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Zone Code",
+   "label": "Country Code",
    "reqd": 1,
    "unique": 1
   },
   {
-   "fieldname": "zone_name",
+   "fieldname": "country_name",
    "fieldtype": "Data",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Zone Name",
-   "reqd": 1
-  },
-  {
-   "fieldname": "region",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Region",
-   "options": "DA Region",
+   "label": "Country Name",
    "reqd": 1
   },
   {
@@ -81,14 +71,14 @@
  "links": [
   {
    "group": "Masters",
-   "link_doctype": "DA Woreda",
-   "link_fieldname": "zone"
+   "link_doctype": "DA Region",
+   "link_fieldname": "country"
   }
  ],
- "modified": "2026-11-13 15:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
- "module": "DA Services",
- "name": "DA Zone",
+ "module": "DA Master",
+ "name": "DA Country",
  "naming_rule": "By fieldname",
  "owner": "Administrator",
  "permissions": [
@@ -134,11 +124,11 @@
   }
  ],
  "row_format": "Dynamic",
- "search_fields": "zone_name,region",
+ "search_fields": "country_name",
  "show_title_field_in_link": 1,
- "sort_field": "zone_code",
+ "sort_field": "country_code",
  "sort_order": "ASC",
  "states": [],
- "title_field": "zone_name",
+ "title_field": "country_name",
  "track_changes": 1
 }

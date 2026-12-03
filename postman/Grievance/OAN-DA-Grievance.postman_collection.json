@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-grievances",
     "name": "OAN DA Grievances",
-    "description": "DA Services grievance routes. Autorunnable Collection Runner path.\n\n## Run order\n1. **SSO Login** — `POST /v1/da-services/sso/login` stores `access_token` (and `csrf_token`). All later requests inherit collection bearer auth.\n2. Options → Summary → List\n3. Create grievance → Get → Timeline\n4. Upload / List / View evidence (CLI uses `postman/Grievance/fixtures/evidence.png`)\n\n## Auth\nUse SSO only. Grievance upstream calls forward the same FE `Authorization` bearer. Set `usr`, `pwd`, and `sso_key` (IAM login key, e.g. `agent`) in the environment.\n\n## Settings\nLive calls need **Grievance Base URL** on DA Services Settings (gateway host, no `/api`).\n\n## CLI\n```\npostman collection run postman/Grievance/OAN-DA-Grievance.postman_collection.json -e postman/Grievance/OAN-DA-Grievance.postman_environment.json\n```\nSkip evidence with `-i \"0. Auth\" -i \"1. Read\" -i \"2. Submit\"` if no fixture path is available.",
+    "description": "DA Services grievance routes. Autorunnable Collection Runner path.\n\n## Run order\n1. **SSO Login** — `POST /v1/da-services/sso/login` stores `access_token` (and `csrf_token`). All later requests inherit collection bearer auth.\n2. Options → Summary → List\n3. Create grievance (JSON) → optional Create with evidence (multipart) → Get → Timeline\n4. Upload / List / View evidence (CLI uses `postman/Grievance/fixtures/evidence.png`)\n\n## Auth\nUse SSO only. Grievance upstream calls forward the same FE `Authorization` bearer. Set `usr`, `pwd`, and `sso_key` (IAM login key, e.g. `agent`) in the environment.\n\n## Settings\nLive calls need **Grievance Base URL** on DA Services Settings (gateway host, no `/api`). Evidence create/upload requests are bounded by **Grievance Max Files Per Request** and **Grievance Max File Size (MB)** on the same Settings page (both default 10).\n\n## CLI\n```\npostman collection run postman/Grievance/OAN-DA-Grievance.postman_collection.json -e postman/Grievance/OAN-DA-Grievance.postman_environment.json\n```\nSkip evidence with `-i \"0. Auth\" -i \"1. Read\" -i \"2. Submit\"` if no fixture path is available.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -38,7 +38,7 @@
     { "key": "priority", "value": "Medium" },
     { "key": "subcategory", "value": "" },
     { "key": "raised_for", "value": "Self" },
-    { "key": "farmer_id", "value": "" },
+    { "key": "farmer_id", "value": "FRM-000123" },
     { "key": "submitter_name", "value": "Abebe Bikila" },
     { "key": "contact_mobile", "value": "0911000000" },
     { "key": "administrative_area", "value": "kebele-ET140108101008" },
@@ -49,7 +49,9 @@
     { "key": "submitter_type", "value": "Individual Farmer" },
     { "key": "consent_given", "value": "1" },
     { "key": "is_anonymous", "value": "0" },
-    { "key": "attachment_id", "value": "" }
+    { "key": "attachment_id", "value": "" },
+    { "key": "document_type", "value": "" },
+    { "key": "scan_status", "value": "" }
   ],
   "item": [
     {
@@ -119,7 +121,7 @@
                   "});",
                   "const data = (pm.response.json() || {}).data || {};",
                   "pm.test('Options include categories, types, and statuses', function () {",
-                  "    pm.expect(data.categories).to.be.an('array');",
+                  "    pm.expect(data.service_categories).to.be.an('array');",
                   "    pm.expect(data.grievance_types).to.be.an('array');",
                   "    pm.expect(data.statuses).to.be.an('array');",
                   "});"
@@ -163,12 +165,8 @@
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
-            "url": {
-              "raw": "{{base_url}}/v1/da-services/grievances",
-              "host": ["{{base_url}}"],
-              "path": ["api", "v1", "da-services", "grievances"]
-            },
-            "description": "Sends page, page_size, status, category, location, from_date, to_date, and search only when the variable is not empty."
+            "url": "{{base_url}}/v1/da-services/grievances",
+            "description": "Upstream payload as sent: data.items + data.pagination. Sends page, page_size, status, category, location, from_date, to_date, search, and farmer_id only when the variable is not empty. Query params are added in the prerequest script."
           },
           "event": [
             {
@@ -176,7 +174,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "['page', 'page_size', 'status', 'category', 'location', 'from_date', 'to_date', 'search'].forEach(function (key) {",
+                  "['page', 'page_size', 'status', 'category', 'location', 'from_date', 'to_date', 'search', 'farmer_id'].forEach(function (key) {",
                   "    const value = pm.variables.get(key);",
                   "    if (value) pm.request.url.query.upsert({ key: key, value: String(value) });",
                   "});"
@@ -192,13 +190,10 @@
                   "    pm.response.to.have.status(200);",
                   "});",
                   "const body = pm.response.json() || {};",
-                  "const data = body.data;",
-                  "const meta = body.meta || {};",
+                  "const data = body.data || {};",
                   "pm.test('List payload shape', function () {",
-                  "    pm.expect(data).to.be.an('array');",
-                  "    pm.expect(meta.page).to.be.a('number');",
-                  "    pm.expect(meta.page_size).to.be.a('number');",
-                  "    pm.expect(meta.total).to.be.a('number');",
+                  "    pm.expect(data.items).to.be.an('array');",
+                  "    pm.expect(data.pagination.total_count).to.be.a('number');",
                   "});"
                 ]
               }
@@ -220,11 +215,11 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"subject\": \"{{subject}}\",\n  \"description\": \"{{description}}\",\n  \"priority\": \"{{priority}}\",\n  \"raised_for\": \"{{raised_for}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"submitter_type\": \"{{submitter_type}}\",\n  \"submitter_name\": \"{{submitter_name}}\",\n  \"contact_mobile\": \"{{contact_mobile}}\",\n  \"administrative_area\": \"{{administrative_area}}\",\n  \"administrative_unit\": \"{{administrative_unit}}\",\n  \"service_category\": \"{{service_category}}\",\n  \"grievance_type\": \"{{grievance_type}}\",\n  \"desired_outcome\": \"{{desired_outcome}}\",\n  \"consent_given\": {{consent_given}},\n  \"is_anonymous\": {{is_anonymous}}\n}",
+              "raw": "{\n  \"subject\": \"{{subject}}\",\n  \"description\": \"{{description}}\",\n  \"priority\": \"{{priority}}\",\n  \"raised_for\": \"{{raised_for}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"submitter_type\": \"{{submitter_type}}\",\n  \"submitter_name\": \"{{submitter_name}}\",\n  \"contact_mobile\": \"{{contact_mobile}}\",\n  \"administrative_area\": \"{{administrative_area}}\",\n  \"administrative_unit\": \"{{administrative_unit}}\",\n  \"service_category\": \"{{service_category}}\",\n  \"grievance_type\": \"{{grievance_type}}\",\n  \"desired_outcome\": \"{{desired_outcome}}\",\n  \"consent_given\": {{consent_given}},\n  \"is_anonymous\": {{is_anonymous}}\n}",
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{base_url}}/v1/da-services/grievances",
-            "description": "Creates a grievance. Pre-request sets a unique client_op_id. Stores ticket_id / ticket_number for later requests."
+            "description": "Creates a grievance (submitter_type is required). Pre-request sets a unique client_op_id. Stores ticket_id / ticket_number for later requests."
           },
           "event": [
             {
@@ -251,9 +246,9 @@
                   "    pm.response.to.have.status(201);",
                   "});",
                   "const data = (pm.response.json() || {}).data || {};",
-                  "pm.test('Create grievance is synced with a ticket', function () {",
-                  "    pm.expect(data.sync_state).to.eql('synced');",
+                  "pm.test('Create grievance returns a ticket', function () {",
                   "    pm.expect(data.ticket_id || data.ticket_number).to.be.ok;",
+                  "    pm.expect(data.attachments).to.be.an('array');",
                   "});",
                   "function save(key, value) {",
                   "    if (!value) return;",
@@ -262,6 +257,123 @@
                   "}",
                   "save('ticket_id', data.ticket_id || data.ticket_number);",
                   "save('ticket_number', data.ticket_number || data.ticket_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create grievance with evidence",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "subject", "type": "text", "value": "{{subject}}" },
+                { "key": "description", "type": "text", "value": "{{description}}" },
+                { "key": "raised_for", "type": "text", "value": "{{raised_for}}" },
+                { "key": "client_op_id", "type": "text", "value": "{{client_op_id}}" },
+                { "key": "submitter_type", "type": "text", "value": "{{submitter_type}}" },
+                { "key": "submitter_name", "type": "text", "value": "{{submitter_name}}" },
+                { "key": "contact_mobile", "type": "text", "value": "{{contact_mobile}}" },
+                { "key": "administrative_area", "type": "text", "value": "{{administrative_area}}" },
+                { "key": "administrative_unit", "type": "text", "value": "{{administrative_unit}}" },
+                { "key": "service_category", "type": "text", "value": "{{service_category}}" },
+                { "key": "grievance_type", "type": "text", "value": "{{grievance_type}}" },
+                { "key": "desired_outcome", "type": "text", "value": "{{desired_outcome}}" },
+                { "key": "consent_given", "type": "text", "value": "{{consent_given}}" },
+                { "key": "is_anonymous", "type": "text", "value": "{{is_anonymous}}" },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/evidence.png",
+                  "description": "Create-time evidence (JPG/PNG/PDF/MP3). Same key may be repeated."
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances",
+            "description": "Same create fields as JSON (submitter_type is required), plus multipart files. client_op_id is required when files are attached; reuse the same value on a retry so a timeout cannot file a second ticket (pre-request generates one). Requests are bounded locally by Grievance Max Files Per Request / Grievance Max File Size (MB) on DA Services Settings (default 10 / 10 MB). Upstream validates evidence before inserting the case. Stores ticket_id and optional attachment_id."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Brief pause after JSON create; rapid multipart create can 503 upstream.",
+                  "const waitUntil = Date.now() + 2000;",
+                  "while (Date.now() < waitUntil) { /* spin */ }",
+                  "const stamp = Date.now();",
+                  "const clientOpId = 'grv-postman-evidence-' + stamp;",
+                  "pm.collectionVariables.set('client_op_id', clientOpId);",
+                  "if (pm.environment.name) pm.environment.set('client_op_id', clientOpId);",
+                  "const baseSubject = pm.variables.get('subject') || 'Canal not cleaned';",
+                  "pm.variables.set('subject', baseSubject + ' evidence ' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Create with evidence returns 201', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test('Create with evidence returns ticket and attachments', function () {",
+                  "    pm.expect(data.ticket_id || data.ticket_number).to.be.ok;",
+                  "    pm.expect(data.attachments).to.be.an('array').that.is.not.empty;",
+                  "    pm.expect(data.attachments[0].attachment || data.attachments[0].name).to.be.ok;",
+                  "    pm.expect(data.attachments[0].scan_status).to.be.a('string');",
+                  "});",
+                  "// Keep ticket_id from JSON create so Upload evidence is not a duplicate of this file.",
+                  "function save(key, value) {",
+                  "    if (!value) return;",
+                  "    pm.collectionVariables.set(key, value);",
+                  "    if (pm.environment.name) pm.environment.set(key, value);",
+                  "}",
+                  "save('ticket_id_with_evidence', data.ticket_id || data.ticket_number);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create grievance with evidence without client_op_id (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "subject", "type": "text", "value": "{{subject}}" },
+                { "key": "description", "type": "text", "value": "{{description}}" },
+                { "key": "submitter_type", "type": "text", "value": "{{submitter_type}}" },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/evidence.png",
+                  "description": "Evidence without client_op_id must be refused with 400; no ticket is created."
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances",
+            "description": "Negative case: attaching evidence without client_op_id returns 400 before anything is sent upstream."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Evidence without client_op_id returns 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test('Refusal names client_op_id', function () {",
+                  "    pm.expect(pm.response.text()).to.include('client_op_id');",
+                  "});"
                 ]
               }
             }
@@ -288,6 +400,7 @@
                   "pm.test('Grievance detail has status', function () {",
                   "    pm.expect(data.ticket_number || data.ticket_id).to.be.ok;",
                   "    pm.expect(data.status).to.be.a('string').that.is.not.empty;",
+                  "    if (data.submitter) pm.expect(data.submitter).to.have.property('farmer_id');",
                   "});"
                 ]
               }
@@ -311,9 +424,9 @@
                   "pm.test('Get timeline returns 200', function () {",
                   "    pm.response.to.have.status(200);",
                   "});",
-                  "const data = (pm.response.json() || {}).data;",
-                  "pm.test('Timeline is an array', function () {",
-                  "    pm.expect(data).to.be.an('array');",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test('Timeline envelope has entries', function () {",
+                  "    pm.expect(data.timeline).to.be.an('array');",
                   "});"
                 ]
               }
@@ -360,9 +473,9 @@
                   "    pm.response.to.have.status(201);",
                   "});",
                   "const first = ((pm.response.json() || {}).data || [])[0];",
-                  "if (first && first.attachment_id) {",
-                  "    pm.collectionVariables.set('attachment_id', first.attachment_id);",
-                  "    if (pm.environment.name) pm.environment.set('attachment_id', first.attachment_id);",
+                  "if (first && first.attachment) {",
+                  "    pm.collectionVariables.set('attachment_id', first.attachment);",
+                  "    if (pm.environment.name) pm.environment.set('attachment_id', first.attachment);",
                   "}"
                 ]
               }
@@ -390,9 +503,9 @@
                   "pm.test('List evidence is an array', function () {",
                   "    pm.expect(rows).to.be.an('array');",
                   "});",
-                  "if (rows.length && rows[0].attachment_id) {",
-                  "    pm.collectionVariables.set('attachment_id', rows[0].attachment_id);",
-                  "    if (pm.environment.name) pm.environment.set('attachment_id', rows[0].attachment_id);",
+                  "if (rows.length && rows[0].name) {",
+                  "    pm.collectionVariables.set('attachment_id', rows[0].name);",
+                  "    if (pm.environment.name) pm.environment.set('attachment_id', rows[0].name);",
                   "}"
                 ]
               }
@@ -415,6 +528,64 @@
                 "exec": [
                   "pm.test('View evidence is 200 (Clean) or 400 (scan not Clean yet)', function () {",
                   "    pm.expect([200, 400]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Farmer documents",
+      "item": [
+        {
+          "name": "List farmer documents",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/v1/da-services/farmers/{{farmer_id}}/documents?page={{page}}&page_size={{page_size}}",
+            "description": "All documents across every grievance filed with farmer_id (Farmer Profile Documents tab). Optional query filters: document_type, scan_status (Pending|Clean|Infected|Failed), from_date, to_date. Upstream {items, pagination} payload as sent; view_url is null until scan_status is Clean."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('List farmer documents returns 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test('Farmer documents payload shape', function () {",
+                  "    pm.expect(data.items).to.be.an('array');",
+                  "    pm.expect(data.pagination.total_count).to.be.a('number');",
+                  "});",
+                  "if (data.items && data.items.length && data.items[0].attachment) {",
+                  "    pm.collectionVariables.set('attachment_id', data.items[0].attachment);",
+                  "    if (pm.environment.name) pm.environment.set('attachment_id', data.items[0].attachment);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "View farmer document",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/da-services/farmers/{{farmer_id}}/documents/{{attachment_id}}/view?page={{page}}&page_size={{page_size}}",
+            "description": "The file itself for a document from List farmer documents. Send the same page/page_size as the list call: membership is checked on that page only, with no scan across pages. 404 when the attachment is not on that page of this farmer's documents. Soft assertion: 200 when Clean, 400 while scan is not Clean, or 404."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('View farmer document is 200 (Clean), 400 (scan not Clean) or 404 (not this farmer)', function () {",
+                  "    pm.expect([200, 400, 404]).to.include(pm.response.code);",
                   "});"
                 ]
               }

@@ -8,21 +8,21 @@ import json
 import unittest
 from unittest.mock import patch
 
+import frappe
+
 from da_services.integrations.grievance.client import (
 	GrievanceNotFound,
 	GrievanceRejected,
 	GrievanceServiceError,
 	GrievanceServiceUnavailable,
 	HttpGrievanceClient,
+	get_client,
 )
 from da_services.integrations.grievance.mapper import (
 	location_text,
-	normalize_summary,
 	ticket_from_duplicate,
-	to_options,
 	to_upstream_submission,
 )
-from da_services.integrations.grievance.mock import MockGrievanceClient
 from da_services.integrations.grievance.schemas import GrievanceSubmission
 
 BASE = "https://grievance.example"
@@ -53,7 +53,9 @@ def _submission(**overrides) -> GrievanceSubmission:
 		category="Inputs",
 		subcategory="Fertilizer Shortage",
 		client_submission_uuid="uuid-1",
-		submitter_name="Agent Walk-in Farmer",
+		submitter_type="Individual Farmer",
+		submitter_name="Abebe Bikila",
+		farmer_id="FRM-000123",
 		contact_mobile="+251911887766",
 		administrative_area="kebele-ET140108101008",
 		administrative_unit="Kebele 01 Center",
@@ -69,7 +71,8 @@ class TestUpstreamMapping(unittest.TestCase):
 		self.assertEqual(body["submission_channel"], "Development Agent Assisted")
 		self.assertEqual(body["client_submission_uuid"], "uuid-1")
 		self.assertEqual(body["submitter_type"], "Individual Farmer")
-		self.assertEqual(body["submitter_name"], "Agent Walk-in Farmer")
+		self.assertEqual(body["submitter_name"], "Abebe Bikila")
+		self.assertEqual(body["farmer_id"], "FRM-000123")
 		self.assertEqual(body["contact_mobile"], "+251911887766")
 		self.assertEqual(body["administrative_area"], "kebele-ET140108101008")
 		self.assertEqual(body["administrative_unit"], "Kebele 01 Center")
@@ -83,37 +86,9 @@ class TestUpstreamMapping(unittest.TestCase):
 		self.assertNotIn("complainant_id", body)
 		self.assertNotIn("priority", body)
 
-	def test_named_type_still_nests_under_its_category(self):
-		options = to_options(
-			{
-				"service_categories": [{"category_name": "Inputs"}],
-				"grievance_types": [{"type_name": "Fertilizer Shortage", "service_category": "Inputs"}],
-			}
-		)
-		self.assertEqual(options["categories"][0]["value"], "Inputs")
-		self.assertEqual(options["categories"][0]["label"], "Inputs")
-		self.assertEqual(options["categories"][0]["subcategories"], ["Fertilizer Shortage"])
-
 	def test_duplicate_message_names_the_original_ticket(self):
 		text = "This submission has already been filed as B-001-0012-0."
 		self.assertEqual(ticket_from_duplicate(text), "B-001-0012-0")
-
-	def test_mock_summary_counts_fixtures(self):
-		summary = MockGrievanceClient().get_summary()
-		self.assertEqual(summary["cards"][0]["status"], "All")
-		self.assertEqual(summary["cards"][0]["count"], 3)
-		self.assertEqual(summary["cards"][0]["label"], "All")
-		statuses = {card["status"]: card["count"] for card in summary["cards"]}
-		self.assertNotIn("Open", statuses)
-		self.assertEqual(statuses["In Progress"], 2)
-		self.assertEqual(statuses["Resolved"], 1)
-
-	def test_mock_replay_returns_the_same_ticket(self):
-		client = MockGrievanceClient()
-		first = client.submit_grievance(_submission())
-		second = client.submit_grievance(_submission(subject="changed"))
-		self.assertEqual(second.ticket_id, first.ticket_id)
-		self.assertEqual(len([key for key in client._records if key.startswith("GRV-")]), 4)
 
 
 class TestHttpClient(unittest.TestCase):
@@ -127,6 +102,20 @@ class TestHttpClient(unittest.TestCase):
 
 	def _client(self):
 		return HttpGrievanceClient(BASE, timeout=5)
+
+	def test_get_client_reads_timeouts_and_base_url_from_settings(self):
+		settings = frappe._dict(
+			{
+				"grievance_base_url": "grievance.example",
+				"grievance_timeout_seconds": 3,
+				"grievance_transfer_timeout_seconds": 9,
+			}
+		)
+		with patch("frappe.get_cached_doc", return_value=settings):
+			client = get_client()
+		self.assertEqual(client.base_url, BASE)
+		self.assertEqual(client.timeout, 3)
+		self.assertEqual(client.transfer_timeout, 9)
 
 	@patch("da_services.integrations.grievance.client.requests.request")
 	def test_forwards_fe_authorization_bearer(self, request):
@@ -157,14 +146,15 @@ class TestHttpClient(unittest.TestCase):
 				{
 					"status": "success",
 					"data": {
-						"grievances": [
+						"items": [
 							{
 								"ticket_number": ticket,
 								"status": "Submitted",
 								"service_category": "Inputs",
 								"grievance_type": "FERTILIZER_SHORTAGE",
 								"grievance_type_name": "Fertilizer Shortage",
-								"submitter_name": "Agent Walk-in Farmer",
+								"submitter_name": "Abebe Bikila",
+								"farmer_id": "FRM-000123",
 								"creation": "2026-10-27T10:00:00Z",
 								"modified": "2026-10-28T10:00:00Z",
 								"administrative_area": "kebele-ET140108101008",
@@ -188,8 +178,9 @@ class TestHttpClient(unittest.TestCase):
 						"grievance_type_name": "Fertilizer Shortage",
 						"administrative_area": "kebele-ET140108101008",
 						"submitter": {
-							"name": "Agent Walk-in Farmer",
+							"name": "Abebe Bikila",
 							"submitter_type": "Individual Farmer",
+							"farmer_id": "FRM-000123",
 							"is_anonymous": False,
 						},
 						"sla": {"sla_due_date": "2026-11-10T00:00:00Z", "is_paused": False},
@@ -197,7 +188,7 @@ class TestHttpClient(unittest.TestCase):
 							{
 								"entry_type": "submission",
 								"body": "The fertilizer voucher never arrived.",
-								"author_name": "Agent Walk-in Farmer",
+								"author_name": "Abebe Bikila",
 								"created_on": "2026-10-27T10:00:00Z",
 							}
 						],
@@ -224,7 +215,7 @@ class TestHttpClient(unittest.TestCase):
 		]
 		client = self._client()
 		created = client.submit_grievance(_submission())
-		self.assertEqual(created.ticket_number, ticket)
+		self.assertEqual(created["ticket_number"], ticket)
 		sent = request.call_args_list[0]
 		self.assertEqual(sent.args[0], "POST")
 		self.assertEqual(sent.args[1], f"{BASE}/v1/grievances")
@@ -232,26 +223,29 @@ class TestHttpClient(unittest.TestCase):
 		self.assertEqual(sent.kwargs["json"]["client_submission_uuid"], "uuid-1")
 		self.assertNotIn("X-CSRF-Token", sent.kwargs["headers"])
 
-		items, total = client.list_grievances(complainant_id="DA-000001", page=1, page_size=20)
-		self.assertEqual(total, 1)
-		self.assertEqual(items[0].ticket_number, ticket)
-		self.assertEqual(items[0].category, "Inputs")
-		self.assertEqual(items[0].subject, "Fertilizer Shortage")
-		self.assertEqual(items[0].created_at, "2026-10-27T10:00:00Z")
-		self.assertEqual(items[0].updated_at, "2026-10-28T10:00:00Z")
-		self.assertEqual(items[0].location, "Kebele 01 Center")
-		self.assertNotIn("priority", items[0].to_dict())
+		data = client.list_grievances(
+			complainant_id="DA-000001", farmer_id="FRM-000123", page=1, page_size=20
+		)
+		self.assertEqual(data["pagination"]["total_count"], 1)
+		row = data["items"][0]
+		self.assertEqual(row["ticket_number"], ticket)
+		self.assertEqual(row["service_category"], "Inputs")
+		self.assertEqual(row["grievance_type_name"], "Fertilizer Shortage")
+		self.assertEqual(row["farmer_id"], "FRM-000123")
+		self.assertEqual(row["creation"], "2026-10-27T10:00:00Z")
+		self.assertEqual(row["modified"], "2026-10-28T10:00:00Z")
 		list_call = request.call_args_list[1]
 		self.assertNotIn("complainant_id", list_call.kwargs["params"])
+		self.assertEqual(list_call.kwargs["params"]["farmer_id"], "FRM-000123")
 		self.assertEqual(list_call.kwargs["params"]["sort_order"], "desc")
 
 		detail = client.get_grievance(ticket)
-		self.assertEqual(detail.ticket_number, ticket)
-		self.assertEqual(detail.category, "Inputs")
-		self.assertEqual(detail.subcategory, "Fertilizer Shortage")
-		self.assertEqual(detail.sla_due_date, "2026-11-10T00:00:00Z")
-		self.assertIsNone(detail.sla_consumed_percent)
-		self.assertNotIn("priority", detail.to_dict())
+		self.assertEqual(detail["ticket_number"], ticket)
+		self.assertEqual(detail["service_category"], "Inputs")
+		self.assertEqual(detail["grievance_type"], "FERTILIZER_SHORTAGE")
+		self.assertEqual(detail["submitter"]["farmer_id"], "FRM-000123")
+		self.assertEqual(detail["sla"]["sla_due_date"], "2026-11-10T00:00:00Z")
+		self.assertFalse(detail["sla"]["is_paused"])
 		self.assertEqual(
 			request.call_args_list[2].args[1],
 			f"{BASE}/v1/grievances/{ticket}/timeline",
@@ -262,11 +256,11 @@ class TestHttpClient(unittest.TestCase):
 			request.call_args_list[3].args[1],
 			f"{BASE}/v1/grievances/{ticket}/timeline",
 		)
-		self.assertEqual(timeline[0]["action"], "submission")
-		self.assertEqual(timeline[0]["detail"], "filed")
+		self.assertEqual(timeline["timeline"][0]["entry_type"], "submission")
+		self.assertEqual(timeline["timeline"][0]["body"], "filed")
 
 	@patch("da_services.integrations.grievance.client.requests.request")
-	def test_list_forwards_filters_and_reads_location(self, request):
+	def test_list_forwards_filters_and_passes_rows_through(self, request):
 		request.return_value = _Response(
 			200,
 			{
@@ -291,7 +285,7 @@ class TestHttpClient(unittest.TestCase):
 				},
 			},
 		)
-		items, total = self._client().list_grievances(
+		data = self._client().list_grievances(
 			page=2,
 			page_size=10,
 			status="Submitted,In Progress",
@@ -307,8 +301,8 @@ class TestHttpClient(unittest.TestCase):
 			sort_order="asc",
 			search="seed",
 		)
-		self.assertEqual(total, 1)
-		self.assertEqual(items[0].location, "Kebele 01, Adama, East Shewa, Oromia")
+		self.assertEqual(data["pagination"]["total_count"], 1)
+		self.assertEqual(data["items"][0]["administrative_hierarchy"]["kebele"], "Kebele 01")
 		params = request.call_args.kwargs["params"]
 		self.assertEqual(params["page"], 2)
 		self.assertEqual(params["page_size"], 10)
@@ -331,28 +325,14 @@ class TestHttpClient(unittest.TestCase):
 			location_text({"woreda": "Adama", "region": "Oromia"}),
 			"Adama, Oromia",
 		)
-		summary = normalize_summary(
-			{
-				"ticket_number": "B-1",
-				"status": "Submitted",
-				"submitter_name": "Farmer",
-				"description": "Late seed delivery for the season.",
-				"administrative_hierarchy": {"woreda": "Adama", "region": "Oromia"},
-			}
+		self.assertEqual(
+			location_text({"administrative_hierarchy": {"woreda": "Adama", "region": "Oromia"}}),
+			"Adama, Oromia",
 		)
-		self.assertEqual(summary["location"], "Adama, Oromia")
-		area_only = normalize_summary(
-			{
-				"ticket_number": "B-2",
-				"status": "Submitted",
-				"creation": "2026-10-27T10:00:00Z",
-				"grievance_type_name": "Canal maintenance problems",
-				"administrative_area": "kebele-ET140108101008",
-			}
+		self.assertEqual(
+			location_text({"administrative_area": "kebele-ET140108101008"}),
+			"kebele-ET140108101008",
 		)
-		self.assertEqual(area_only["subject"], "Canal maintenance problems")
-		self.assertEqual(area_only["created_at"], "2026-10-27T10:00:00Z")
-		self.assertEqual(area_only["location"], "kebele-ET140108101008")
 
 	@patch("da_services.integrations.grievance.client.requests.request")
 	def test_repeated_uuid_returns_the_named_ticket(self, request):
@@ -361,8 +341,7 @@ class TestHttpClient(unittest.TestCase):
 			{"status": "error", "message": "This submission has already been filed as B-014-0007-6."},
 		)
 		result = self._client().submit_grievance(_submission())
-		self.assertTrue(result.accepted)
-		self.assertEqual(result.ticket_number, "B-014-0007-6")
+		self.assertEqual(result, {"ticket_number": "B-014-0007-6"})
 
 	@patch("da_services.integrations.grievance.client.requests.request")
 	def test_summary_passes_through_a_success_payload(self, request):
@@ -452,9 +431,9 @@ class TestHttpClient(unittest.TestCase):
 			),
 		]
 		options = self._client().get_options(service_category="Inputs")
-		self.assertEqual(options["categories"][0]["value"], "Inputs")
-		self.assertEqual(options["categories"][0]["label"], "Agricultural Inputs")
-		self.assertEqual(options["categories"][0]["subcategories"], [])
+		self.assertEqual(options["service_categories"][0]["value"], "Inputs")
+		self.assertEqual(options["service_categories"][0]["label"], "Agricultural Inputs")
+		self.assertEqual(options["service_categories"][0]["code"], "IN")
 		self.assertEqual(options["grievance_types"][0]["label"], "Fertilizer Shortage")
 		self.assertEqual(options["statuses"][0]["status"], "Submitted")
 		self.assertEqual(options["departments"][0]["department_name"], "Agriculture")
@@ -465,6 +444,40 @@ class TestHttpClient(unittest.TestCase):
 		self.assertTrue(staff.args[1].endswith("/v1/grievances/options"))
 		self.assertEqual(staff.kwargs["headers"]["Authorization"], "Bearer fe-sso-token")
 		self.assertEqual(staff.kwargs["params"]["service_category"], "Inputs")
+
+	@patch("da_services.integrations.grievance.client.requests.request")
+	def test_farmer_documents_pass_through_as_sent(self, request):
+		payload = {
+			"items": [
+				{
+					"attachment": "GR-ATT-000042",
+					"ticket_number": "3-001-002A-0",
+					"file_name": "land_certificate.pdf",
+					"mime_type": "application/pdf",
+					"size_bytes": 284311,
+					"document_type": "Land Certificate",
+					"timeline_entry": None,
+					"scan_status": "Clean",
+					"scanned_at": "2026-01-20T10:16:02+03:00",
+					"uploaded_by_user": None,
+					"uploaded_by_submitter": "GSP-000981",
+					"uploaded_on": "2026-01-20T10:15:00+03:00",
+					"view_url": "/api/v1/attachments/GR-ATT-000042/view",
+				}
+			],
+			"pagination": {"page": 1, "page_size": 20, "total_count": 1},
+		}
+		request.return_value = _Response(200, {"status": "success", "data": payload})
+		data = self._client().list_farmer_documents(
+			"FRM-000123", page=1, page_size=20, scan_status="Clean", document_type="Land Certificate"
+		)
+		self.assertEqual(data, payload)
+		self.assertEqual(request.call_args.args[0], "GET")
+		self.assertEqual(request.call_args.args[1], f"{BASE}/v1/farmers/FRM-000123/documents")
+		params = request.call_args.kwargs["params"]
+		self.assertEqual(params["scan_status"], "Clean")
+		self.assertEqual(params["document_type"], "Land Certificate")
+		self.assertEqual(request.call_args.kwargs["headers"]["Authorization"], "Bearer fe-sso-token")
 
 
 if __name__ == "__main__":
