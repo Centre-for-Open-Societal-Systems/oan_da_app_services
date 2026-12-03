@@ -2,6 +2,7 @@
 
 GET  /api/v1/da-services/attendance-punches/today
 GET  /api/v1/da-services/attendance-punches
+GET  /api/v1/da-services/attendance-punches?export=xlsx (same filters, file download)
 POST /api/v1/da-services/attendance-punches
 
 Thin: parse query/body, call service, wrap envelope. Access and field rules come from
@@ -15,11 +16,15 @@ Register POST before GET on the shared path so the router keeps both methods
 from __future__ import annotations
 
 import frappe
+from frappe import _
+from frappe.utils.response import build_response
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields
 from da_services.services import attendance_punches as svc
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @route("/attendance-punches/today", methods=("GET",), summary="Latest attendance punch for today")
@@ -69,7 +74,11 @@ def create(**kwargs):
 @frappe.whitelist()
 @handle_api_errors
 def list_attendance(**kwargs):
-	"""Daily attendance for one user (required). Optional from_date/to_date + geo filters via get_list."""
+	"""Daily attendance for one user (required). Optional from_date/to_date + geo filters via get_list.
+
+	With ``export=xlsx`` the same filters return an Excel download of all daily
+	rows (no pagination) instead of the JSON page.
+	"""
 	q = {
 		n: (frappe.form_dict or {}).get(n, kwargs.get(n))
 		for n in (
@@ -83,20 +92,30 @@ def list_attendance(**kwargs):
 			"kebele",
 			"limit",
 			"start",
+			"export",
 		)
 	}
+	filters = {
+		"user": (q.get("user") or "").strip(),
+		"from_date": q.get("from_date"),
+		"to_date": q.get("to_date"),
+		"da_id": q.get("da_id"),
+		"region": q.get("region"),
+		"zone": q.get("zone"),
+		"woreda": q.get("woreda"),
+		"kebele": q.get("kebele"),
+	}
+	export = (q.get("export") or "").strip()
+	if export:
+		if export != "xlsx":
+			frappe.throw(_("Only export=xlsx is supported."), frappe.ValidationError)
+		filename, content = svc.export_attendance(**filters)
+		frappe.response["type"] = "download"
+		frappe.response["filename"] = filename
+		frappe.response["filecontent"] = content
+		frappe.response["content_type"] = XLSX_MIME
+		return build_response("download")
 	limit = int(q.get("limit") or 50)
 	start = int(q.get("start") or 0)
-	rows, total = svc.list_attendance(
-		user=(q.get("user") or "").strip(),
-		from_date=q.get("from_date"),
-		to_date=q.get("to_date"),
-		da_id=q.get("da_id"),
-		region=q.get("region"),
-		zone=q.get("zone"),
-		woreda=q.get("woreda"),
-		kebele=q.get("kebele"),
-		limit=limit,
-		start=start,
-	)
+	rows, total = svc.list_attendance(**filters, limit=limit, start=start)
 	return success_response(data=rows, meta={"total": total, "limit": limit, "start": start})

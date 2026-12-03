@@ -187,6 +187,34 @@ shape, auth, filters, or status codes), the **same change set** must:
 A new or changed API without an updated Postman collection is **incomplete**.
 Do not defer Postman to “later.”
 
+### Excel export on a list API (XLSX only)
+
+Reference: Attendance Punches export (DA-502); surveys `export_responses` for
+the download-response shape.
+
+- **Extend the existing list route** with `?export=xlsx`. Do not add a
+  separate `/export` route — no gateway/APISIX change is then needed.
+- Only `xlsx` is supported: any other `export` value → `400`
+  (`frappe.ValidationError`). Absent `export` → the JSON response is unchanged.
+- Export honours **every existing list filter** (including required params and
+  their errors) with the **same `get_list` permissions** — no new role check,
+  no `ignore_permissions`. `limit`/`start` are ignored: all filtered rows are
+  exported.
+- Keep one source of truth for rows: extract an internal row builder the list
+  slices and the export does not, so list and export cannot drift.
+- Columns **mirror the JSON rows exactly**, in order. Do not add columns the
+  API does not return (e.g. GPS/notes). `None` → empty cell. Empty result →
+  headers-only workbook, still `200`.
+- Frappe owns the workbook: `frappe.utils.xlsxutils.make_xlsx` (imported at
+  module top — see §6). The service returns `(filename, bytes)`; the API sets
+  `frappe.response` `type`/`filename`/`filecontent`/`content_type` and returns
+  `build_response("download")`. Filename carries the resolved filter range
+  (e.g. `attendance-{from_date}-to-{to_date}.xlsx`).
+- Tests (minimal): workbook cells vs the list row, a filter excluding a row,
+  headers-only empty case, unsupported format → 400, and the route setting a
+  `download` response. Postman: one export request asserting `200` and an
+  attachment `Content-Disposition`.
+
 ## 6. Python quality and maintainability (clean code)
 
 - Write small, cohesive functions with descriptive names and simple control
@@ -197,7 +225,10 @@ Do not defer Postman to “later.”
   Inline a simple expression. Extract a helper when its behavior is genuinely
   reusable, sufficiently complex, independently testable, or improves clarity.
 - Keep module imports at the top. Use local imports only for a real circular
-  dependency, optional dependency, or other documented reason.
+  dependency, optional dependency, or other documented reason. A function-level
+  import in precedent code (e.g. surveys `build_export_xlsx`) is **not** a
+  reason — new code imports `frappe.utils.xlsxutils.make_xlsx` and similar at
+  module top.
 - Catch specific exceptions when possible. Never swallow failures or log
   secrets. Use `frappe.throw` / appropriate framework errors consistently.
 - Do not create unnecessary docs, files, new layers, or unrelated refactors.
@@ -298,6 +329,34 @@ docker exec oan_da_services_dev-frappe-1 bash -lc \
   were not run.
 - Do not push (when push is authorized) until Ruff is clean on touched files
   and affected modules have been run or explicitly reported as not run.
+
+### Live Postman verification on the local site
+
+For “run the APIs via Postman” checks against `http://127.0.0.1:8200`:
+
+- A collection's SSO login needs the external Keycloak and the caller's own
+  password; committed env secrets stay empty. **Never guess or commit
+  credentials.** For local verification of routes that do not forward to a
+  registry, obtain a Bearer via the local `POST /api/v1/auth/login` (dev
+  Administrator credentials per `SETUP.md`). Local-issuer tokens are refused
+  on registry-forwarding routes — those need a real SSO login.
+- Put the token in a **temporary env outside the repo** (e.g. `%TEMP%`), never
+  in the committed collection/environment, and delete it after the run.
+- Run folders with `postman collection run <collection> -e <temp env>
+  -i "<folder>" -i "<folder>"`. Run create/write folders **before** list or
+  export folders when their assertions need data.
+- **Stale-worker trap:** bench tests import fresh code, but the running web
+  workers may still serve old code (new query param ignored, JSON instead of
+  a download). Restart before debugging the code: the frappe container's main
+  process is `sleep infinity`, so `docker restart` kills a manually started
+  `bench start` — start it detached again and wait for the health endpoint
+  to return `200`.
+- Verify downloads by response headers (`Content-Disposition: attachment`
+  with the filename, spreadsheet MIME) **and** by parsing the workbook and
+  comparing its cells with the JSON row for the same filters; also check an
+  unsupported format returns `400`.
+- Clean up rows the run created (user + date scoped, as for tests) and remove
+  temp files holding tokens.
 
 ## 10. Debugging, reviews, and Git safety
 

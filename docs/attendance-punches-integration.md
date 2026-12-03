@@ -66,6 +66,7 @@ Query (map to `frappe.get_list` filters only):
 | `da_id` | Optional narrower on `da_id` (the `User.username` stamped on the punch; rows created before the `fetch_from` change still carry the old registry id) |
 | `region`, `zone`, `woreda`, `kebele` | Geo Link filters; out-of-grant → empty page |
 | `limit`, `start` | Page of **daily rows** (default 50 / 0; limit clamped 1..500) |
+| `export` | Optional. `export=xlsx` → Excel download instead of JSON (see below). Any other value (`pdf`, `csv`, …) → 400 `Only export=xlsx is supported.` |
 
 Pairing:
 
@@ -92,6 +93,13 @@ Example `data[]` item:
 ```
 
 `meta`: `{ "total", "limit", "start" }` where `total` is the length of the returned page.
+
+Excel export (`&export=xlsx` on the same URL):
+
+- Same `user` / date-range / geo / `da_id` filters and same permission scope; `limit` / `start` are **ignored** — every filtered daily row is exported.
+- Response is a file download (`Content-Disposition: attachment; filename=attendance-{from_date}-to-{to_date}.xlsx`, resolved dates when the range is omitted), not the JSON envelope. Read the filename from `Content-Disposition` and trigger a browser download.
+- One `Attendance` sheet; columns mirror the JSON rows in order: `User`, `User Name`, `DA ID`, `Kebele`, `Punched Date`, `Status`, `Check-in`, `Check-out`, `Hours Logged` (blank when the JSON value is `null`). No GPS/notes columns.
+- No punches in range → headers-only workbook, still `200`.
 
 ### `POST /api/v1/da-services/attendance-punches`
 
