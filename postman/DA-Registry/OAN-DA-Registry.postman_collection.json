@@ -196,6 +196,26 @@
     {
       "key": "reports_to",
       "value": ""
+    },
+    {
+      "key": "zone",
+      "value": ""
+    },
+    {
+      "key": "assign_user",
+      "value": ""
+    },
+    {
+      "key": "effective_date",
+      "value": ""
+    },
+    {
+      "key": "assign_reason",
+      "value": "Kebele posting"
+    },
+    {
+      "key": "assignment_id",
+      "value": ""
     }
   ],
   "item": [
@@ -1136,7 +1156,7 @@
           ]
         },
         {
-          "name": "2.3 Agent assignments of a Woreda",
+          "name": "2.3 Agent assignments (filter by Region / Zone / Woreda / Kebele)",
           "request": {
             "method": "GET",
             "header": [
@@ -1168,42 +1188,42 @@
               ],
               "query": [
                 {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "description": "Region code(s). Optional; several values as a comma-separated list or a JSON array.",
+                  "disabled": true
+                },
+                {
+                  "key": "zone",
+                  "value": "{{zone}}",
+                  "description": "Zone code(s). Optional; several values as a comma-separated list or a JSON array.",
+                  "disabled": true
+                },
+                {
                   "key": "woreda",
                   "value": "{{woreda}}",
-                  "description": "Woreda P-code (from the area master)",
+                  "description": "Woreda code(s). Optional; several values as a comma-separated list or a JSON array.",
                   "disabled": true
                 },
                 {
-                  "key": "status",
-                  "value": "{{active_status}}",
-                  "description": "DA active status",
-                  "disabled": true
-                },
-                {
-                  "key": "assignment_status",
-                  "value": "{{assignment_status}}",
-                  "description": "Effective, Pending or Unassigned",
-                  "disabled": true
-                },
-                {
-                  "key": "q",
-                  "value": "{{search}}",
-                  "description": "Part of a DA-ID or name",
+                  "key": "kebele",
+                  "value": "{{kebele}}",
+                  "description": "Kebele code(s). Optional; several values as a comma-separated list or a JSON array.",
                   "disabled": true
                 },
                 {
                   "key": "limit",
                   "value": "{{limit}}",
-                  "description": "Page size"
+                  "description": "Page size (default 50)"
                 },
                 {
                   "key": "start",
                   "value": "{{start}}",
-                  "description": "Offset"
+                  "description": "Offset (default 0)"
                 }
               ]
             },
-            "description": "The DAs posted in the Woreda (from the DA Registry) with their Kebele assignment state. woreda must exist in DA Services' administrative area master; leave it out to use the caller's own Woreda."
+            "description": "DA Kebele Assignment rows the caller may read (DocPerm + User Permissions), newest first. Each filter is optional and multi-select; filters combine with AND. Example: woreda=ET04-W01,ET04-W02. Response: data[] {da_id, agent, region, woreda, kebele, farmers, status, assignment_status, assignment_id, effective_date, geofence, geofence_reason, mode, assigned_by, flagged}; meta.total = all matching rows."
           },
           "event": [
             {
@@ -1213,6 +1233,77 @@
                 "exec": [
                   "pm.test('200 OK', function () {",
                   "    pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "pm.test('rows and total', function () {",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.data).to.be.an('array');",
+                  "    pm.expect(b.meta.total).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.3b Assign a DA to a Kebele",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; DA Services forwards it to the registry"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": \"{{assign_user}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"effective_date\": \"{{effective_date}}\",\n  \"reason\": \"{{assign_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/assignments",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "assignments"
+              ]
+            },
+            "description": "Creates an Effective DA Kebele Assignment (mode Automatic) with frappe.new_doc. user and kebele are required; effective_date defaults to today; da_id is fetched from the user's username. region / zone / woreda must exist but are re-derived from the Kebele on save. client_op_id is unique: a repeat is refused. The DA's earlier live assignments become Superseded. The DA gets an Assignment notification (event assignment_created). Returns 201 with the same row shape as 2.3."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201]);",
+                  "});",
+                  "const b = pm.response.json();",
+                  "if (b.data && b.data.assignment_id) { pm.collectionVariables.set('assignment_id', b.data.assignment_id); }",
+                  "pm.test('Effective', function () {",
+                  "    pm.expect(b.data.assignment_status).to.eql('Effective');",
                   "});"
                 ]
               }

@@ -35,14 +35,11 @@ from da_services.da_services.doctype.da_administrative_area.da_administrative_ar
 from da_services.da_services.doctype.da_kebele_assignment.da_kebele_assignment import LIVE_STATES
 from da_services.integrations.da_registry.client import (
 	DARegistryContractPending,
-	DARegistryError,
 	DARegistryUnavailable,
 	get_client,
 )
-from da_services.integrations.da_registry.schemas import DAReference, LifecycleOutcome
+from da_services.integrations.da_registry.schemas import DAReference
 from da_services.services import constants as C
-from da_services.services.da_lookup import get_da_reference
-from da_services.services.notifications import notify_da
 from da_services.utils import geofence
 from da_services.utils.permissions import require_permission
 
@@ -341,15 +338,12 @@ def assign(
 		if existing:
 			return serialize(frappe.get_doc("DA Kebele Assignment", existing))
 
-	ref = get_da_reference(da_id)  # the DA must be inside the officer's scope
-	if ref.active_status == C.ACTIVE_STATUS_SEPARATED:
-		frappe.throw(_("DA {0} is separated and cannot be assigned.").format(da_id), frappe.ValidationError)
-	# The assignment belongs to the User whose username is this DA-ID (its da_id is fetched from it).
-	user = frappe.db.get_value("User", {"username": ref.da_id}, "name")
+	# The assignment belongs to the User whose username is this DA-ID.
+	user = frappe.db.get_value("User", {"username": da_id}, "name")
 	if not user:
 		frappe.throw(
 			_("No user has username (DA-ID) {0}; set it on the DA's User before assigning a Kebele.").format(
-				ref.da_id
+				da_id
 			),
 			frappe.ValidationError,
 		)
@@ -373,13 +367,11 @@ def assign(
 	result, why = geofence.check(loc.get("lat"), loc.get("lng"), boundary, area.name_en)
 	state = "Flagged" if result == geofence.OUT_OF_BOUNDS else "Effective"
 
-	# The decision itself is committed, so it is never lost to a later failure of the
-	# registry push or the notification.
 	doc = frappe.get_doc(
 		{
 			"doctype": "DA Kebele Assignment",
 			"user": user,
-			"da_id": ref.da_id,
+			"da_id": da_id,
 			"kebele": kebele,
 			"state": state,
 			"mode": mode,
@@ -390,7 +382,7 @@ def assign(
 			"geofence_reason": why,
 			"da_lat": loc.get("lat"),
 			"da_lng": loc.get("lng"),
-			"registry_sync_state": "Pending" if state == "Effective" else "Not sent",
+			"registry_sync_state": "Not sent",
 			"client_op_id": client_op_id,
 		}
 	)
@@ -402,58 +394,5 @@ def assign(
 		return _replayed(client_op_id)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
-	if state == "Effective":
-		_push_to_registry(doc, ref, reason)
-	_notify(doc, ref, area.name_en, state, why, reason)
 	doc.reload()
 	return serialize(doc)
-
-
-def _notify(doc, ref: DAReference, kebele_name: str, state: str, why: str, reason: str | None) -> None:
-	"""Best effort: a notification problem is logged, never fails the assignment."""
-	try:
-		notify_da(
-			ref.da_id,
-			kind="Assignment",
-			title=(
-				_("Assigned to {0}").format(kebele_name)
-				if state == "Effective"
-				else _("Assignment to {0} flagged").format(kebele_name)
-			)[:140],
-			body=why if state == "Flagged" else (reason or None),
-			href="/assignments",
-			event="assignment_created" if state == "Effective" else "assignment_flagged",
-			reference_doctype="DA Kebele Assignment",
-			reference_name=doc.name,
-		)
-	except Exception:
-		frappe.log_error(title=f"DA Kebele Assignment {doc.name}: notification failed")
-
-
-def _push_to_registry(doc, ref: DAReference, reason: str | None) -> None:
-	outcome = LifecycleOutcome(
-		da_id=ref.da_id,
-		transition_type="Transfer",
-		new_active_status=None,
-		effective_date=str(doc.effective_date),
-		reason=reason or "Kebele assignment",
-		approver=frappe.session.user,
-		reference=doc.name,
-		target_kebele=doc.kebele,
-	)
-	try:
-		result = get_client().push_lifecycle_outcome(outcome)
-	except (DARegistryUnavailable, DARegistryContractPending, DARegistryError) as exc:
-		doc.db_set("registry_sync_state", "Failed", update_modified=False)
-		doc.db_set("registry_error", f"{exc.__class__.__name__}: {exc}"[:500], update_modified=False)
-		return
-	# db_set on purpose: these are integration bookkeeping fields, not user input, and
-	# the row must not be re-validated or have its modified stamp moved by a sync result.
-	if result.accepted:
-		doc.db_set("registry_sync_state", "Accepted", update_modified=False)
-		doc.db_set("registry_reference", result.external_reference, update_modified=False)
-		if result.message:
-			doc.db_set("registry_error", result.message[:500], update_modified=False)  # warnings, if any
-	else:
-		doc.db_set("registry_sync_state", "Failed", update_modified=False)
-		doc.db_set("registry_error", (result.message or "rejected")[:500], update_modified=False)

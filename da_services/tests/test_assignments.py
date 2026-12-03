@@ -21,6 +21,8 @@ from da_services.tests.fixtures import (
 from da_services.utils import geofence
 
 DA1 = "asg-da1@da.local"  # DA-000001, ET04 / ET04-W01
+DA2 = "asg-da2@da.local"  # DA-000002
+DA3 = "asg-da3@da.local"  # DA-000003
 SUP = "asg-sup@da.local"  # Supervisor ET04-W01
 EXEC = "asg-exec@da.local"  # Executive ET04
 COMMS = "asg-comms@da.local"
@@ -121,6 +123,9 @@ class TestAssignments(IntegrationTestCase):
 		_user(COMMS, [C.ROLE_COMMS])
 		set_da_registry_id(DA1, "DA-000001")
 		set_username(DA1, "DA-000001")  # assign() posts DA-000001 to the User with this username
+		for user, da_id in ((DA2, "DA-000002"), (DA3, "DA-000003")):
+			_user(user, [C.ROLE_DA])
+			set_username(user, da_id)
 		_grant(DA1, C.ROLE_DA, da_id="DA-000001", region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(EXEC, C.ROLE_EXECUTIVE, region_scope="ET04")
@@ -149,36 +154,6 @@ class TestAssignments(IntegrationTestCase):
 
 	# -- list / me / coverage ------------------------------------------------------------
 
-	def test_supervisor_lists_a_woreda(self):
-		frappe.set_user(SUP)
-		self.assertEqual(api.list_assignments()["code"], "VALIDATION_ERROR")  # woreda is required
-		out = api.list_assignments(woreda="ET04-W01")
-		self.assertEqual(out["status"], "success", out)
-		rows = {r["da_id"]: r for r in out["data"]}
-		self.assertEqual(set(rows), {"DA-000001", "DA-000002"})  # ET04-W01 fixtures only
-		self.assertEqual(rows["DA-000001"]["agent"], "Abebe Kebede")
-		self.assertEqual(
-			(rows["DA-000001"]["kebele"], rows["DA-000001"]["kebele_name"]), ("ET04-W01-K03", "Dambi Gobu")
-		)
-		self.assertEqual(
-			rows["DA-000001"]["assignment_source"], "registry"
-		)  # posting from the registry, no row of ours
-		self.assertEqual(rows["DA-000002"]["status"], "On-leave")
-		self.assertEqual(out["meta"]["summary"]["on_leave"], 1)
-		self.assertEqual(api.list_assignments(woreda="ET04-W01", q="marta")["meta"]["total"], 1)
-		self.assertEqual(api.list_assignments(woreda="ET04-W01", status="Active")["meta"]["total"], 1)
-		# DA Kebele Assignment read lets a DA list too; the Woreda asked for is not scoped
-		self.assertEqual(api.list_assignments(woreda="ET03-W02")["status"], "success")
-		frappe.set_user(DA1)
-		self.assertEqual(api.list_assignments(woreda="ET04-W01")["status"], "success")
-
-	def test_executive_lists_and_comms_is_refused(self):
-		frappe.set_user(EXEC)
-		out = api.list_assignments(woreda="ET04-W01")
-		self.assertEqual({r["da_id"] for r in out["data"]}, {"DA-000001", "DA-000002"})
-		frappe.set_user(COMMS)
-		self.assertEqual(api.list_assignments(woreda="ET04-W01")["status"], "error")
-
 	def test_coverage_states(self):
 		frappe.set_user(SUP)
 		out = api.coverage(woreda="ET04-W01")
@@ -194,105 +169,19 @@ class TestAssignments(IntegrationTestCase):
 			{"kebeles": 3, "full": 1, "uncovered": 1, "flagged": 0, "agent_on_leave": 1},
 		)
 
-	# -- assign ----------------------------------------------------------------------------
-
-	def test_assign_in_boundary_pushes_to_registry_and_notifies(self):
-		frappe.set_user(SUP)
-		out = api.assign(
-			da_id="DA-000001",
-			kebele="et04-w01-k03",
-			effective_date=add_days(today(), 7),
-			reason="Coverage gap",
-			mode="Manual",
-			da_location={"lat": 9.1236, "lng": 37.5671},
-			client_op_id="kas-1",
-		)
-		self.assertEqual(out["status"], "success", out)
-		a = out["data"]
-		self.assertEqual(
-			(a["state"], a["geofence_result"], a["mode"]), ("Effective", "In-boundary", "Manual")
-		)
-		self.assertEqual((a["region"], a["zone"], a["woreda"]), ("ET04", "ET04-Z01", "ET04-W01"))
-		self.assertEqual(a["assigned_by"], SUP)
-		self.assertEqual(a["registry_sync_state"], "Accepted")
-		self.assertTrue(a["registry_reference"].startswith("MOCK-"))
-		self.assertEqual(MockDARegistryClient.shared().get_da("DA-000001").kebele, "ET04-W01-K03")
-		self.assertEqual(frappe.db.count("DA Notification", {"user": DA1, "event": "assignment_created"}), 1)
-		# the list now shows our row as the source
-		row = {r["da_id"]: r for r in api.list_assignments(woreda="ET04-W01")["data"]}["DA-000001"]
-		self.assertEqual((row["assignment_source"], row["assignment_id"]), ("da_services", a["name"]))
-		# replay of the same device operation returns the same row
-		again = api.assign(da_id="DA-000001", kebele="ET04-W01-K01", client_op_id="kas-1")["data"]
-		self.assertEqual(again["name"], a["name"])
-
-	def test_reassign_supersedes_and_out_of_bounds_is_flagged(self):
-		frappe.set_user(SUP)
-		first = api.assign(da_id="DA-000001", kebele="ET04-W01-K03", da_location={"lat": 9.12, "lng": 37.56})[
-			"data"
-		]
-		second = api.assign(
-			da_id="DA-000001", kebele="ET04-W01-K01", reason="Moved", da_location={"lat": 9.12, "lng": 37.56}
-		)["data"]
-		self.assertEqual((second["state"], second["geofence_result"]), ("Effective", "Not checked"))
-		self.assertEqual(second["geofence_reason"], "No boundary data for Bako 01")
-		self.assertEqual(second["supersedes"], first["name"])
-		self.assertEqual(
-			frappe.db.get_value("DA Kebele Assignment", first["name"], ["state", "superseded_by"]),
-			("Superseded", second["name"]),
-		)
-		# Out of bounds: a Flagged decision is recorded and not pushed, and the posting in
-		# force (second) stays Effective until a Supervisor overrides the flag.
-		third = api.assign(da_id="DA-000001", kebele="ET04-W01-K03", da_location={"lat": 9.30, "lng": 37.56})[
-			"data"
-		]
-		self.assertEqual(
-			(third["state"], third["geofence_result"], third["registry_sync_state"]),
-			("Flagged", "Out-of-bounds", "Not sent"),
-		)
-		self.assertIn("outside", third["geofence_reason"])
-		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", second["name"], "state"), "Effective")
-		self.assertIsNone(third["supersedes"])
-		self.assertEqual(frappe.db.count("DA Notification", {"user": DA1, "event": "assignment_flagged"}), 1)
-		row = {r["da_id"]: r for r in api.list_assignments(woreda="ET04-W01")["data"]}["DA-000001"]
-		self.assertEqual(
-			(row["kebele"], row["assignment_status"], row["geofence"]),
-			("ET04-W01-K01", "Flagged", "Out-of-bounds"),
-		)
-		self.assertEqual(row["flagged"]["kebele"], "ET04-W01-K03")
-		self.assertEqual(api.list_assignments(woreda="ET04-W01")["meta"]["summary"]["flagged"], 1)
-		cov = {k["kebele"]: k for k in api.coverage(woreda="ET04-W01")["data"]["kebeles"]}
-		self.assertEqual(
-			(cov["ET04-W01-K01"]["coverage"], cov["ET04-W01-K03"]["coverage"]), ("Full", "Flagged")
-		)
-		# A second flagged attempt replaces the earlier flag; a later in-boundary decision replaces both.
-		fourth = api.assign(
-			da_id="DA-000001", kebele="ET04-W01-K03", da_location={"lat": 9.40, "lng": 37.56}
-		)["data"]
-		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", third["name"], "state"), "Superseded")
-		fifth = api.assign(da_id="DA-000001", kebele="ET04-W01-K03", da_location={"lat": 9.12, "lng": 37.56})[
-			"data"
-		]
-		self.assertEqual(fifth["state"], "Effective")
-		states = frappe.get_all(
-			"DA Kebele Assignment", filters={"name": ("in", [second["name"], fourth["name"]])}, pluck="state"
-		)
-		self.assertEqual(set(states), {"Superseded"})
-		self.assertIsNone(
-			{r["da_id"]: r for r in api.list_assignments(woreda="ET04-W01")["data"]}["DA-000001"]["flagged"]
-		)
+	# -- assign (service, used by seed_demo) ------------------------------------------------
 
 	def test_coordinates_are_validated(self):
-		frappe.set_user(SUP)
-		frappe.db.commit()  # nosemgrep: error calls below roll back uncommitted rows
+		frappe.set_user("Administrator")
 		for bad in (
 			{"lat": 91, "lng": 37.5},
 			{"lat": 9.1, "lng": -181},
 			{"lat": "x", "lng": 37.5},
 			{"lat": 9.1},
 		):
-			out = api.assign(da_id="DA-000001", kebele="ET04-W01-K03", da_location=bad)
-			self.assertEqual(out["status"], "error", bad)
-			self.assertEqual(frappe.response.get("http_status_code"), 400, bad)
+			with self.assertRaises(frappe.ValidationError, msg=bad):
+				with as_user("Administrator"):
+					svc.assign(da_id="DA-000001", kebele="ET04-W01-K03", da_location=bad)
 		self.assertEqual(frappe.db.count("DA Kebele Assignment"), 0)
 		with self.assertRaises(ValueError):
 			geofence.validate_coordinates(float("nan"), 0)
@@ -334,47 +223,205 @@ class TestAssignments(IntegrationTestCase):
 		)
 		self.assertEqual(frappe.db.count("DA Kebele Assignment", {"client_op_id": ("is", "set")}), 1)
 
-	def test_registry_down_is_503_and_notification_failure_is_not_fatal(self):
-		from unittest.mock import patch
-
-		from da_services.integrations.da_registry.client import DARegistryUnavailable
-
-		frappe.set_user(SUP)
-		frappe.db.commit()  # nosemgrep
-		with patch.object(MockDARegistryClient, "list_das", side_effect=DARegistryUnavailable("down")):
-			out = api.list_assignments(woreda="ET04-W01")
-			self.assertEqual((out["status"], out["code"]), ("error", "SERVICE_UNAVAILABLE"))
-			self.assertEqual(frappe.response.get("http_status_code"), 503)
-			self.assertEqual(frappe.response.get("http_status_code"), 503)
-		with patch("da_services.services.assignments.notify_da", side_effect=RuntimeError("smtp down")):
-			out = api.assign(da_id="DA-000001", kebele="ET04-W01-K03", client_op_id="kas-ntf-1")
-		self.assertEqual(out["status"], "success", out)
-		self.assertEqual(out["data"]["state"], "Effective")
-		self.assertEqual(frappe.db.count("DA Notification", {"user": DA1}), 0)
-
-	def test_assign_scope_and_validation(self):
-		frappe.set_user(SUP)
-		frappe.db.commit()  # nosemgrep: error calls below roll back uncommitted rows
-		self.assertEqual(
-			api.assign(da_id="DA-000001", kebele="ET03-W02-K01")["status"], "error"
-		)  # Kebele outside Woreda
-		self.assertEqual(frappe.response.get("http_status_code"), 403)
-		self.assertEqual(api.assign(da_id="DA-000001", kebele="ET04-W01")["status"], "error")  # not a Kebele
-		self.assertEqual(
-			api.assign(da_id="DA-000001", kebele="ET04-W01-K03", mode="Weird")["status"], "error"
-		)
-		frappe.set_user("Administrator")
-		self.assertEqual(
-			api.assign(da_id="DA-000003", kebele="ET03-W02-K01")["status"], "error"
-		)  # separated DA
-		frappe.set_user(DA1)
-		self.assertEqual(api.assign(da_id="DA-000001", kebele="ET04-W01-K03")["status"], "error")
-		frappe.set_user(EXEC)
-		self.assertEqual(api.assign(da_id="DA-000001", kebele="ET04-W01-K03")["status"], "error")
-
 	def test_assignment_rows_cannot_be_deleted(self):
 		frappe.set_user("Administrator")
 		with as_user("Administrator"):
 			a = svc.assign(da_id="DA-000001", kebele="ET04-W01-K03")
 		with self.assertRaises(frappe.ValidationError):
 			frappe.delete_doc("DA Kebele Assignment", a["name"], ignore_permissions=True)
+
+	# -- GET /assignments --------------------------------------------------------------------
+
+	def _post(self, user, kebele, **kw):
+		"""POST /assignments as the current session user; returns the response."""
+		return api.assign(user=user, kebele=kebele, **kw)
+
+	def _seed_three(self):
+		"""DA1 in ET04-W01, DA2 in ET03-W02, DA3 in ET04-W09 (Zone ET04-Z02)."""
+		frappe.set_user("Administrator")
+		for user, kebele in ((DA1, "ET04-W01-K03"), (DA2, "ET03-W02-K01"), (DA3, "ET04-W09-K01")):
+			out = self._post(user, kebele)
+			self.assertEqual(out["status"], "success", out)
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+
+	def test_list_returns_the_row_shape(self):
+		self._seed_three()
+		out = api.list_assignments(kebele="ET04-W01-K03")
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["meta"]["total"], 1)
+		row = out["data"][0]
+		name = frappe.db.get_value("DA Kebele Assignment", {"user": DA1}, "name")
+		self.assertEqual(
+			row,
+			{
+				"da_id": "DA-000001",
+				"agent": frappe.db.get_value("User", DA1, "full_name"),
+				"region": "ET04",
+				"woreda": "ET04-W01",
+				"kebele": "ET04-W01-K03",
+				"farmers": 0,
+				"status": "Active",
+				"assignment_status": "Effective",
+				"assignment_id": name,
+				"effective_date": frappe.db.get_value("DA Kebele Assignment", name, "effective_date"),
+				"geofence": "Not checked",
+				"geofence_reason": None,
+				"mode": "Automatic",
+				"assigned_by": frappe.db.get_value("User", "Administrator", "full_name"),
+				"flagged": None,
+			},
+		)
+
+	def test_list_multi_select_filters(self):
+		self._seed_three()
+		frappe.set_user("Administrator")
+
+		def da_ids(**kw):
+			out = api.list_assignments(**kw)
+			self.assertEqual(out["status"], "success", out)
+			self.assertEqual(out["meta"]["total"], len(out["data"]))
+			return {r["da_id"] for r in out["data"]}
+
+		self.assertEqual(da_ids(), {"DA-000001", "DA-000002", "DA-000003"})  # no filter
+		self.assertEqual(da_ids(woreda="ET04-W01"), {"DA-000001"})
+		self.assertEqual(da_ids(woreda="ET04-W01, ET03-W02"), {"DA-000001", "DA-000002"})  # comma list
+		self.assertEqual(da_ids(woreda='["ET04-W01","ET03-W02"]'), {"DA-000001", "DA-000002"})  # JSON
+		self.assertEqual(da_ids(woreda=["ET04-W01", "ET03-W02"]), {"DA-000001", "DA-000002"})  # list
+		self.assertEqual(da_ids(region="ET04"), {"DA-000001", "DA-000003"})
+		self.assertEqual(da_ids(zone="ET04-Z02"), {"DA-000003"})
+		self.assertEqual(da_ids(kebele="ET04-W01-K03,ET03-W02-K01"), {"DA-000001", "DA-000002"})
+		self.assertEqual(da_ids(region="ET04", woreda="ET03-W02"), set())  # filters combine with AND
+		self.assertEqual(api.list_assignments(woreda='["bad"')["code"], "VALIDATION_ERROR")
+
+	def test_list_pages_and_counts_all_rows(self):
+		self._seed_three()
+		frappe.set_user("Administrator")
+		first = api.list_assignments(limit=2)
+		second = api.list_assignments(limit=2, start=2)
+		self.assertEqual((len(first["data"]), first["meta"]["total"]), (2, 3))
+		self.assertEqual((len(second["data"]), second["meta"]["total"]), (1, 3))
+		self.assertFalse(
+			{r["assignment_id"] for r in first["data"]} & {r["assignment_id"] for r in second["data"]}
+		)
+
+	def test_list_needs_read_permission(self):
+		self._seed_three()
+		frappe.set_user(COMMS)
+		out = api.list_assignments()
+		self.assertEqual(out["status"], "error")
+		self.assertEqual(frappe.response.get("http_status_code"), 403)
+
+	# -- POST /assignments -------------------------------------------------------------------
+
+	def test_post_creates_an_effective_row(self):
+		frappe.set_user(SUP)
+		out = self._post(
+			DA1,
+			"ET04-W01-K03",
+			region="ET04",
+			zone="ET04-Z01",
+			woreda="ET04-W01",
+			effective_date=add_days(today(), 7),
+			reason="Coverage gap",
+			client_op_id="kas-1",
+		)
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["message"], "Assignment effective")
+		row = out["data"]
+		doc = frappe.get_doc("DA Kebele Assignment", row["assignment_id"])
+		self.assertEqual(
+			(doc.user, doc.da_id, doc.kebele, doc.state, doc.mode),
+			(DA1, "DA-000001", "ET04-W01-K03", "Effective", "Automatic"),
+		)
+		self.assertEqual((doc.region, doc.zone, doc.woreda), ("ET04", "ET04-Z01", "ET04-W01"))
+		self.assertEqual(
+			(str(doc.effective_date), doc.reason, doc.client_op_id),
+			(add_days(today(), 7), "Coverage gap", "kas-1"),
+		)
+		self.assertEqual(doc.owner, SUP)
+		self.assertEqual(
+			(row["da_id"], row["assignment_status"], row["mode"], row["status"], row["farmers"]),
+			("DA-000001", "Effective", "Automatic", "Active", 0),
+		)
+		self.assertEqual(row["agent"], frappe.db.get_value("User", DA1, "full_name"))
+		self.assertEqual(row["assigned_by"], frappe.db.get_value("User", SUP, "full_name"))
+
+	def test_post_defaults_and_area_from_kebele(self):
+		frappe.set_user("Administrator")
+		# region / zone / woreda must exist, but the saved row takes them from the Kebele
+		row = self._post(DA1, "ET04-W01-K03", region="ET03", zone="ET03-Z02", woreda="ET03-W02")["data"]
+		doc = frappe.get_doc("DA Kebele Assignment", row["assignment_id"])
+		self.assertEqual((doc.region, doc.zone, doc.woreda), ("ET04", "ET04-Z01", "ET04-W01"))
+		self.assertEqual(str(doc.effective_date), today())
+
+	def test_post_validation(self):
+		frappe.set_user("Administrator")
+		frappe.db.commit()  # nosemgrep: error calls below roll back uncommitted rows
+		for kw in ({"user": DA1}, {"kebele": "ET04-W01-K03"}, {}):
+			out = api.assign(**kw)
+			self.assertEqual((out["status"], out["code"]), ("error", "VALIDATION_ERROR"), kw)
+		for bad in ({"region": "NOPE"}, {"kebele": "NOPE"}, {"user": "nobody@da.local"}):
+			kw = {"user": DA1, "kebele": "ET04-W01-K03", **bad}
+			self.assertEqual(api.assign(**kw)["status"], "error", bad)
+		self.assertEqual(frappe.db.count("DA Kebele Assignment"), 0)
+
+	def test_post_supersedes_the_previous_row(self):
+		frappe.set_user("Administrator")
+		first = self._post(DA1, "ET04-W01-K03")["data"]["assignment_id"]
+		second = self._post(DA1, "ET04-W01-K01", reason="Moved")["data"]["assignment_id"]
+		self.assertEqual(
+			frappe.db.get_value("DA Kebele Assignment", first, ["state", "superseded_by"]),
+			("Superseded", second),
+		)
+		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", second, "supersedes"), first)
+		rows = api.list_assignments(kebele="ET04-W01-K03,ET04-W01-K01")["data"]
+		self.assertEqual(
+			{r["assignment_id"]: r["assignment_status"] for r in rows},
+			{first: "Superseded", second: "Effective"},
+		)
+
+	def test_post_client_op_id_is_unique(self):
+		frappe.set_user("Administrator")
+		self.assertEqual(self._post(DA1, "ET04-W01-K03", client_op_id="kas-dup")["status"], "success")
+		frappe.db.commit()  # nosemgrep: the error call below rolls back uncommitted rows
+		self.assertEqual(self._post(DA1, "ET04-W01-K01", client_op_id="kas-dup")["status"], "error")
+		self.assertEqual(frappe.db.count("DA Kebele Assignment", {"client_op_id": "kas-dup"}), 1)
+
+	def test_post_needs_create_permission(self):
+		frappe.db.commit()  # nosemgrep: error calls below roll back uncommitted rows
+		for user in (DA1, EXEC, COMMS):
+			frappe.set_user(user)
+			out = self._post(DA1, "ET04-W01-K03")
+			self.assertEqual(out["status"], "error", user)
+			self.assertEqual(frappe.response.get("http_status_code"), 403, user)
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.count("DA Kebele Assignment"), 0)
+
+	def test_post_notifies_the_da(self):
+		from unittest.mock import patch
+
+		frappe.set_user(SUP)
+		row = self._post(DA1, "ET04-W01-K03", reason="Coverage gap")["data"]
+		notes = frappe.get_all(
+			"DA Notification",
+			filters={"user": DA1, "event": "assignment_created"},
+			fields=["kind", "title", "body", "href", "reference_doctype", "reference_name", "da_id"],
+		)
+		self.assertEqual(len(notes), 1)
+		self.assertEqual(
+			dict(notes[0]),
+			{
+				"kind": "Assignment",
+				"title": "Assigned to " + frappe.db.get_value("DA Kebele", "ET04-W01-K03", "kebele_name"),
+				"body": "Coverage gap",
+				"href": "/assignments",
+				"reference_doctype": "DA Kebele Assignment",
+				"reference_name": row["assignment_id"],
+				"da_id": "DA-000001",
+			},
+		)
+		# a notification failure is logged, never fails the assignment
+		with patch("da_services.services.notifications.notify", side_effect=RuntimeError("down")):
+			out = self._post(DA1, "ET04-W01-K01")
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(frappe.db.count("DA Notification", {"user": DA1}), 1)
