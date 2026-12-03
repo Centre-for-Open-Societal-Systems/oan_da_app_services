@@ -518,7 +518,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 			(self.DA4, "DA-000004"),
 		):
 			set_da_registry_id(u, da_id)
-			set_username(u, da_id.lower())
+			set_username(u, da_id)
 
 		frappe.db.delete("DA Attendance Punch", {"user": ("in", self.NODES)})
 		ensure_root()

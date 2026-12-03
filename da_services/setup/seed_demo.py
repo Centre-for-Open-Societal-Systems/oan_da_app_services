@@ -6,7 +6,7 @@ Refuses to run unless the site has ``developer_mode`` on (or ``force=1`` is pass
 idempotent: every row carries a ``seed-*`` client_op_id or a fixed title, so running it
 again changes nothing. The DA-IDs match the mock DA Registry fixtures (DA-000001 in
 Woreda ET04-W01). Task/Visit create pass ``user=``; ``da_id`` comes from
-``User.da_registry_id``.
+``User.username``.
 """
 
 from __future__ import annotations
@@ -68,16 +68,19 @@ def _user(email: str, first_name: str, role: str, grant: dict) -> None:
 	u = frappe.get_doc("User", email)
 	if role not in frappe.get_roles(email):
 		u.add_roles(role)
-	if grant.get("da_id") and u.get("da_registry_id") != grant["da_id"]:
-		# The grant's DA-ID is fetched from the user's DA Registry ID (unique): the demo
-		# user takes it over from any other user on this developer site.
+	if grant.get("da_id"):
+		# Row da_id is fetched from the user's username; the DA Registry ID is kept in step.
+		# Both are unique: the demo user takes them over from any other user on this site.
 		User = frappe.qb.DocType("User")
-		(
-			frappe.qb.update(User)
-			.set(User.da_registry_id, None)
-			.where((User.da_registry_id == grant["da_id"]) & (User.name != email))
-		).run()
-		frappe.db.set_value("User", email, "da_registry_id", grant["da_id"])
+		for field in ("username", "da_registry_id"):
+			if u.get(field) == grant["da_id"]:
+				continue
+			(
+				frappe.qb.update(User)
+				.set(User[field], None)
+				.where((User[field] == grant["da_id"]) & (User.name != email))
+			).run()
+			frappe.db.set_value("User", email, field, grant["da_id"])
 	if not frappe.db.exists("DA RBAC Assignment", {"user": email, "role": role, "active": 1}):
 		doc = frappe.new_doc("DA RBAC Assignment")
 		doc.user = email
