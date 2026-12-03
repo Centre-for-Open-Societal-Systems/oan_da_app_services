@@ -815,6 +815,7 @@ spec:
       - /v1/da-services/profile/change-requests/:request_id
       - /v1/da-services/profile/change-requests/:request_id/file
       - /v1/da-services/profile/documents/:document_id
+      - /v1/da-services/profile/editable-fields
       - /v1/da-services/profile/my_profile
       - /v1/da-services/rbac-assignments
       - /v1/da-services/rbac-assignments/:assignment_id
@@ -973,19 +974,8 @@ spec:
       - /v1/da-services/notifications/read-all
       - /v1/da-services/password/change
       - /v1/da-services/password/change/verify
-      - /v1/da-services/profile/certificates
-      - /v1/da-services/profile/certificates/remove
       - /v1/da-services/profile/change-requests
-      - /v1/da-services/profile/change-requests/:request_id/cancel
-      - /v1/da-services/profile/change-requests/:request_id/close
-      - /v1/da-services/profile/change-requests/:request_id/decide
-      - /v1/da-services/profile/change-requests/:request_id/retry
-      - /v1/da-services/profile/change-requests/:request_id/sync-local
-      - /v1/da-services/profile/change-requests/bulk-decide
-      - /v1/da-services/profile/family-members
-      - /v1/da-services/profile/photo
-      - /v1/da-services/profile/photo/remove
-      - /v1/da-services/profile/qualifications
+      - /v1/da-services/profile/change-requests/action
       - /v1/da-services/rbac-assignments
       - /v1/da-services/rbac-assignments/:assignment_id/revoke
       - /v1/da-services/surveys/:survey_id/responses
