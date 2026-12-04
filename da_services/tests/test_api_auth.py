@@ -163,6 +163,33 @@ class TestMe(_Base):
 			frappe.set_user("Administrator")
 			frappe.db.set_value("User", SUP, "oan_login_email", None, update_modified=False)
 
+	def test_mobile_number_from_the_da_hierarchy_else_the_user(self):
+		from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
+
+		saved = frappe.db.get_value("User", SUP, "mobile_no")
+		ensure_root()
+		frappe.db.delete("DA Hierarchy", {"user": SUP})
+		frappe.db.set_value("User", SUP, "mobile_no", None, update_modified=False)
+		try:
+			frappe.set_user(SUP)
+			self.assertIsNone(me_api.get_me()["data"]["user"]["mobile_number"])  # neither has one
+
+			frappe.set_user("Administrator")
+			frappe.db.set_value("User", SUP, "mobile_no", "+251911000111", update_modified=False)
+			frappe.set_user(SUP)
+			self.assertEqual(me_api.get_me()["data"]["user"]["mobile_number"], "+251911000111")
+
+			frappe.set_user("Administrator")
+			frappe.get_doc({"doctype": "DA Hierarchy", "user": SUP, "mobile_number": "0911223344"}).insert(
+				ignore_permissions=True
+			)
+			frappe.set_user(SUP)
+			self.assertEqual(me_api.get_me()["data"]["user"]["mobile_number"], "0911223344")
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.delete("DA Hierarchy", {"user": SUP})
+			frappe.db.set_value("User", SUP, "mobile_no", saved, update_modified=False)
+
 	def test_designation_and_location_come_from_the_da_hierarchy(self):
 		from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
 

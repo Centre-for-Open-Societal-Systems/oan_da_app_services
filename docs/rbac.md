@@ -73,7 +73,8 @@ Login, refresh, logout and password reset come from the shared `oan_auth_service
 On each request the token's `sub` becomes the session user; our scope context is then
 built from that user's assignments. `GET /api/v1/auth/me` (auth app) includes our profile
 under `data.profiles.da_services`; `GET /api/v1/da-services/me` returns the full profile with the
-DA record and the permitted menu.
+DA record and the permitted menu. Its `user.mobile_number` is the DA Registry number on the user's
+DA Hierarchy node, else the account's own `mobile_no` (from IAM), else null.
 
 Fayda sign-in and central OAN IAM are open decisions; the auth layer is isolated so
 either can replace the interim login without touching the scope rule.
