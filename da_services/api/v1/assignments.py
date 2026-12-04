@@ -82,7 +82,7 @@ _ROW_FIELDS = [
 def _to_row(r, names: dict[str, str]) -> dict:
 	"""One DA Kebele Assignment in the shape both GET and POST return."""
 	return {
-		"da_id": r.da_id,
+		"da_id": (r.da_id or "").upper() or None,
 		"agent": names.get(r.user),
 		"region": r.region,
 		"woreda": r.woreda,
