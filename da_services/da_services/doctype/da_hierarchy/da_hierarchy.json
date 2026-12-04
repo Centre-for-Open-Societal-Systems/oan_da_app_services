@@ -17,6 +17,10 @@
   "col_break_location",
   "woreda",
   "kebele",
+  "sec_da_record",
+  "fayda_id",
+  "col_break_da_record",
+  "specialisation",
   "section_break_c7ae",
   "lft",
   "rgt",
@@ -152,13 +156,35 @@
    "fieldtype": "Link",
    "label": "Kebele",
    "options": "DA Kebele"
+  },
+  {
+   "fieldname": "sec_da_record",
+   "fieldtype": "Section Break",
+   "label": "DA Record"
+  },
+  {
+   "description": "The DA's Fayda (National ID) number, from the DA Registry record.",
+   "fieldname": "fayda_id",
+   "fieldtype": "Data",
+   "label": "Fayda ID"
+  },
+  {
+   "description": "The DA_SPECIALISATION Master Data code, from the DA Registry record.",
+   "fieldname": "specialisation",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Specialisation"
+  },
+  {
+   "fieldname": "col_break_da_record",
+   "fieldtype": "Column Break"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_tree": 1,
  "links": [],
- "modified": "2026-12-03 13:00:00.000000",
+ "modified": "2026-12-04 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Hierarchy",

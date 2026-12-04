@@ -19,9 +19,11 @@ created with ``da_registry_id`` set or its ``da_registry_id`` changes:
    - the User's **DA Hierarchy** node: Region / Zone / Woreda / Kebele from the
      ``*_code`` fields, Designation from ``position`` (a DA Position code; left empty
      when DA Position has no such code), country not set, and the parent from
-     ``reports_to`` (the User whose ``username`` it is). A boss with no node yet gets a
-     group node under the root. Saving the node updates the hierarchy User Permissions on
-     ``User`` (services/hierarchy_user_permissions.py).
+     ``reports_to`` (the User whose ``username`` it is), and the DA Record fields: Fayda ID
+     from ``foundational_id`` and Specialisation (a DA_SPECIALISATION code) from
+     ``specialisation``. A boss with no node yet gets a group node under the root. Saving the
+     node updates the hierarchy User Permissions on ``User``
+     (services/hierarchy_user_permissions.py).
 
 An assignment that already says the same thing is not created again. An earlier active
 Development Agent RBAC assignment this sync created for the User, with a different scope,
@@ -272,6 +274,7 @@ def _ensure_hierarchy(user: str, record: dict) -> str:
 	# A position not in DA Position yet (before the Master Data sync) leaves designation empty.
 	if values["designation"] and not frappe.db.exists("DA Position", values["designation"]):
 		values["designation"] = None
+	values.update(_da_record_values(record))
 	values["parent_da_hierarchy"] = _boss_node(user, _code(record, "reports_to")) or ROOT
 	if frappe.db.exists(HIERARCHY, {"user": user}):
 		doc = frappe.get_doc(HIERARCHY, {"user": user})
@@ -282,6 +285,17 @@ def _ensure_hierarchy(user: str, record: dict) -> str:
 	doc.is_group = 1 if doc.is_group or _has_reports(user) else 0
 	doc.save(ignore_permissions=True)
 	return doc.name
+
+
+def _da_record_values(record: dict) -> dict:
+	"""The node's DA Record fields, which the DA's My Teams list reads (da_service.list_my_team).
+
+	farmer_count is not one of them: the daily hierarchy farmer count sync sets it.
+	"""
+	return {
+		"fayda_id": _code(record, "foundational_id"),
+		"specialisation": _code(record, "specialisation"),
+	}
 
 
 def _boss_node(user: str, reports_to: str | None) -> str | None:

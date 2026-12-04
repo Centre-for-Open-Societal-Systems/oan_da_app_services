@@ -3,6 +3,8 @@
 Tests agent listing with RBAC scope enforcement, filters, search, and pagination.
 """
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
@@ -647,42 +649,60 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual(data["team"], "reports")
 		self.assertEqual(data["ids"], {"DA-000001", "DA-000002"})
 
-	def _place(self, da_id, kebele):
-		MockDARegistryClient.shared()._records[da_id]["assigned_kebele"] = kebele
+	def _da_record(self, user, **values):
+		frappe.db.set_value("DA Hierarchy", {"user": user}, values)
+		frappe.db.commit()
 
-	def test_da_sees_their_kebele(self):
-		"""A DA's list is every DA posted to their Kebele, them included, whoever their boss is."""
-		self._place("DA-000002", "ET04-W01-K03")  # DA2: same Kebele as DA1
-		self._place("DA-000004", "ET04-W01-K03")  # DA4: same Kebele, another boss
+	def test_da_sees_their_supervisors_das(self):
+		"""A DA's list is the DAs under their boss, them included: DA1 and DA2 under SUP_W01."""
 		data = self._team(DA1)
-		self.assertEqual(
-			(data["team"], data["areas"], data["root"]["user"]), ("kebele", ["ET04-W01-K03"], DA1)
+		self.assertEqual((data["team"], data["areas"], data["root"]["user"]), ("peers", [], SUP_W01))
+		self.assertEqual(data["ids"], {"DA-000001", "DA-000002"})
+		self.assertEqual(self._team(self.DA4)["ids"], {"DA-000003", "DA-000004"})
+
+	def test_da_list_comes_from_the_hierarchy_alone(self):
+		"""Fayda ID, Specialisation, Farmer Count and Kebele from the nodes; no DA Registry call."""
+		self._da_record(
+			DA1, fayda_id="FN-1", specialisation="LIVESTOCK", farmer_count=7, kebele="ET04-W01-K03"
 		)
-		self.assertEqual(data["ids"], {"DA-000001", "DA-000002", "DA-000004"})
+		with patch.object(MockDARegistryClient, "list_das") as list_das:
+			data = self._team(DA1)
+		list_das.assert_not_called()
+		da1 = next(a for a in data["agents"] if a["da_id"] == "DA-000001")
+		self.assertEqual(
+			(da1["full_name"], da1["fayda_id"], da1["specialisation"], da1["farmer_count"], da1["kebele"]),
+			(DA1.split("@")[0], "FN-1", "LIVESTOCK", 7, "ET04-W01-K03"),
+		)
+		self.assertEqual(da1["user"], DA1)
 
-	def test_da_alone_in_kebele_sees_only_self(self):
-		data = self._team(DA1)
-		self.assertEqual((data["team"], data["ids"]), ("kebele", {"DA-000001"}))
+	def test_da_list_leaves_out_the_people_with_reports(self):
+		"""A group node under the same boss (someone with reports) is not one of the DA's agents."""
+		doc = frappe.get_doc("DA Hierarchy", self.LONE)
+		doc.parent_da_hierarchy = SUP_W01
+		doc.is_group = 1
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
+		users = {a["user"] for a in self._team(DA1)["agents"]}
+		self.assertEqual(users, {DA1, DA2})  # not LONE (a group), not SUP_W01 (the boss)
 
-	def test_da_without_boss_sees_their_kebele(self):
-		"""Straight under the root: still their Kebele, never the whole tree."""
+	def test_da_without_boss_sees_only_self(self):
+		"""Straight under the root: just them, never the whole tree."""
 		set_da_registry_id(self.LONE, "DA-000004")
 		set_username(self.LONE, "DA-000004")
 		frappe.db.commit()
 		data = self._team(self.LONE)
-		self.assertEqual((data["team"], data["root"]["user"]), ("kebele", self.LONE))
+		self.assertEqual((data["team"], data["root"]["user"]), ("self", self.LONE))
 		self.assertEqual(data["ids"], {"DA-000004"})
 
-	def test_da_without_kebele_gets_empty_list(self):
-		"""DA-000003 has no Kebele on the registry and none on the node."""
-		data = self._team(self.DA3)
-		self.assertEqual((data["team"], data["areas"], data["total"]), ("kebele", [], 0))
-
-	def test_da_kebele_falls_back_to_node(self):
-		frappe.db.set_value("DA Hierarchy", {"user": self.DA3}, "kebele", "ET04-W01-K07")
-		frappe.db.commit()
-		data = self._team(self.DA3)
-		self.assertEqual((data["areas"], data["ids"]), (["ET04-W01-K07"], {"DA-000002"}))
+	def test_da_filters_search_and_facets_use_the_nodes(self):
+		self._da_record(DA1, kebele="ET04-W01-K03", specialisation="LIVESTOCK")
+		self.assertEqual(self._team(DA1, kebele="ET04-W01-K03")["ids"], {"DA-000001"})
+		self.assertEqual(self._team(DA1, specialisation="LIVESTOCK")["ids"], {"DA-000001"})
+		self.assertEqual(self._team(DA1, search="000002")["ids"], {"DA-000002"})
+		facets = self._team(DA1)["facets"]
+		self.assertEqual(
+			{f["value"]: f["count"] for f in facets["kebele"]}, {"ET04-W01-K03": 1, "unassigned": 1}
+		)
 
 	def test_filter_by_specialisation(self):
 		data = self._team(ADMIN, specialisation="CROP_PRODUCTION,LIVESTOCK")
