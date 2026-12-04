@@ -50,7 +50,7 @@ Appendix A), Part 1 HLD (sections 5, 7, 9, 10.3), DA Services Part 2 brief (sect
 | Administrative codes | `region`, `zone`, `woreda`, `kebele` as codes (`Data`) today; `Link` to `DA Administrative Area` once the master is synced (migration path noted) |
 | Device fields | `client_op_id` (unique per device operation, idempotency), `device_id`, `captured_at`, `sync_state` using the HLD 9.1 vocabulary |
 | Timestamps | Frappe `creation`/`modified` plus domain times (`scheduled_at`, `completed_at`, `applied_at`) where they differ (HLD 10.3 "captured, submitted, processed, applied") |
-| Attachments | Child table with `file` (Link File), `kind`, `content_hash`, `captured_at`; dedupe by hash (HLD 9.2) |
+| Attachments | Child table with `file` (Data pointer: `/private/files/...` or `s3://bucket/key`), `kind`, `content_hash`, `captured_at`; dedupe by hash (HLD 9.2); open via API `view_url` |
 | Soft history | Nothing user-facing is hard-deleted: revoke, end, cancel, supersede. Registry-mirrored fields are read-only |
 | Localisation | Labels in English and Amharic where shown to farmers/DAs: `*_en`, `*_am` on lookup and content doctypes |
 | Permissions | DocPerms per role + `permission_query_conditions`/`has_permission` hooks for scope (pattern already in `permissions.py`). Every new doctype registers both before exposure |
@@ -293,7 +293,7 @@ tasks/visits/ODK/credit status at read time, not stored (FSD 3.4).
 | `gps_lat`, `gps_lng`, `gps_accuracy_m`, `gps_captured_at` | Float / Float / Float / Datetime | FR-05b-iv fix before survey |
 | `notify_farmer_sms` | Check | plan dialog option |
 | `rescheduled_from` | Link DA Visit | |
-| `attachments` | Table DA Visit Attachment | `file`, `kind` (Crop / Land / Animal / Document), `content_hash`, `captured_at`, `sync_state` |
+| `attachments` | Table DA Visit Attachment | `file` (Data: private File URL or `s3://` URI), `kind` (Crop / Land / Animal / Document), `content_hash`, `captured_at`, `sync_state` |
 | `advisory_qa` | Table DA Visit Advisory QA | *(UI)* `question`, `answer`; Advisory visits only, shown on the farmer's Advisory tab |
 | `client_op_id`, `device_id`, `sync_state` | | |
 
@@ -869,7 +869,7 @@ document.
 10. **ODK**: form ids/versions, context fields, Central status interface, duplicate keys.
 11. **Leave policy**: entitlements, accrual, carry-over per leave type (ATI policy).
 12. **KPI set**: the approved five KPIs behind 30/25/20/15/10 and the Data Accuracy KPI formula inputs.
-13. **Attachments**: storage (Frappe private files vs object storage), retention and anonymisation rules for photos/GPS (ATI/MoA policy).
+13. **Attachments**: dual-mode storage is Settings-backed (`use_external_storage` + S3 fields on DA Services Settings → Garage/S3 for new DA-owned blobs; legacy private Files remain readable). Retention and anonymisation rules for photos/GPS (ATI/MoA policy) are still open.
 14. **Route prefix**: `/api/v1/da-services/` agreed with Pushkar; API doc to follow this model.
 15. **Priority list source** *(UI)*: which system raises "Armyworm infestation" style alerts for the planner (Agrilearn, ODK survey result, plant-health signal, Supervisor flag)?
 16. **Voucher flag** *(UI)*: "Input voucher redeemed this season" comes from which system?

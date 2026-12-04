@@ -5,17 +5,22 @@ the user whose request sent it, so the tests can prove that nothing reaches the 
 before the second approval and that only an Administrator's request writes to it.
 """
 
+from datetime import date
+from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, now_datetime, today
+from pypdf import PdfWriter
 
+from da_services.api.router import ensure_routes_registered
 from da_services.api.v1 import profile_self as api
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
 from da_services.services import constants as C
 from da_services.services import profile as svc
-from da_services.services import profile_fields
+from da_services.services import profile_fields, storage
 from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import (
 	as_user,
@@ -28,11 +33,7 @@ from da_services.tests.fixtures import (
 
 def _pdf() -> bytes:
 	"""A real one-page PDF: Frappe opens a PDF when it stores it."""
-	import io
-
-	from pypdf import PdfWriter
-
-	writer, out = PdfWriter(), io.BytesIO()
+	writer, out = PdfWriter(), BytesIO()
 	writer.add_blank_page(width=72, height=72)
 	writer.write(out)
 	return out.getvalue()
@@ -364,8 +365,6 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		self._error(api.submit(changes={"mobile": "+251911999777"}), 400)  # no DA named
 
 	def test_bulk_decide_is_routed(self):
-		from da_services.api.router import ensure_routes_registered
-
 		ensure_routes_registered()
 		adapter = frappe.api.API_URL_MAP.bind("localhost")
 		endpoint, _args = adapter.match(
@@ -379,6 +378,51 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		with self.assertRaises(code_or_exc):
 			call()
 		frappe.db.rollback()
+
+	def test_certificate_staging_uses_external_storage(self):
+		"""When Garage mode is on, the PCR stages an s3:// pointer instead of a private File."""
+
+		class _FakeS3:
+			def __init__(self):
+				self.objects = {}
+
+			def put_object(self, Bucket, Key, Body, ContentType):
+				self.objects[(Bucket, Key)] = Body
+
+			def get_object(self, Bucket, Key):
+				return {"Body": BytesIO(self.objects[(Bucket, Key)])}
+
+			def delete_object(self, Bucket, Key):
+				self.objects.pop((Bucket, Key), None)
+
+		fake = _FakeS3()
+		settings = SimpleNamespace(
+			use_external_storage=1,
+			s3_bucket="da-docs",
+			s3_key_prefix="da-services",
+			s3_endpoint="http://garage:3900",
+			s3_region="us-east-1",
+			s3_access_key="key",
+			get_password=lambda *_a, **_k: "secret",
+		)
+		with (
+			as_user(SUP),
+			patch.object(storage, "_get_settings", return_value=settings),
+			patch.object(storage, "_s3_client", return_value=fake),
+		):
+			row = svc.submit_certificate(
+				record_id="qual-000001-1",
+				filename="staged.pdf",
+				content=PDF,
+				title="Staged",
+				da_id="DA-000001",
+			)
+			doc = frappe.get_doc(PCR, row["name"])
+			self.assertTrue((doc.staging_file_url or "").startswith("s3://da-docs/"))
+			self.assertEqual(doc.staging_file_name, "staged.pdf")
+			filename, content, content_type = svc.request_file(doc.name)
+			self.assertEqual((filename, content_type), ("staged.pdf", "application/pdf"))
+			self.assertTrue(content.startswith(b"%PDF"))
 
 	def test_who_may_ask_for_list_and_file_changes(self):
 		with as_user(SUP_OTHER):
@@ -455,8 +499,6 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		self.assertFalse(api.agent_profile("DA-000001")["data"]["can_request"])  # approves, never asks
 
 	def test_ethiopian_year(self):
-		from datetime import date
-
 		cases = {
 			date(2026, 9, 10): 2018,
 			date(2026, 9, 11): 2019,  # Enkutatash

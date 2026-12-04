@@ -28,6 +28,7 @@ from datetime import date
 
 import frappe
 from frappe import _
+from pypdf import PdfReader
 
 from da_services.integrations.da_registry.client import DARegistryClient
 from da_services.integrations.da_registry.mapper import (
@@ -39,6 +40,7 @@ from da_services.integrations.da_registry.mapper import (
 )
 from da_services.integrations.da_registry.schemas import DA_PLACEHOLDER, DAReference, SectionChange
 from da_services.services import profile_fields as pf
+from da_services.services import storage
 
 SECTION_RECORDS = "Education records"
 SECTION_CERTIFICATES = "Certificates"
@@ -126,8 +128,6 @@ def check_file(filename: str | None, content: bytes | None, *, photo: bool) -> t
 	if allowed[extension] == "application/pdf":
 		# Frappe opens a PDF when it stores it: one that cannot be opened is refused here
 		# with its own message instead of an error there (as services/visits.py does).
-		from pypdf import PdfReader
-
 		try:
 			PdfReader(io.BytesIO(content))
 		except Exception:
@@ -557,28 +557,71 @@ def _changes(doc) -> dict:
 # -- the file a request carries ----------------------------------------------------------------
 
 
-def request_file(doc):
-	"""The private File a certificate or photo request carries, or None."""
-	name = frappe.db.get_value(
+def _legacy_attached_file_name(doc) -> str | None:
+	"""Private File linked to the change request before ``staging_file_url`` existed."""
+	return frappe.db.get_value(
 		"File",
 		{"attached_to_doctype": doc.doctype, "attached_to_name": doc.name, "is_private": 1},
 		"name",
 		order_by="creation desc",
 	)
-	return frappe.get_doc("File", name) if name else None
+
+
+def request_file_bytes(doc) -> tuple[str, bytes] | None:
+	"""``(file_name, content)`` for a staged certificate/photo, or None."""
+	pointer = (doc.get("staging_file_url") or "").strip()
+	if pointer:
+		content = storage.read_bytes(pointer)
+		if content is None:
+			return None
+		name = (doc.get("staging_file_name") or "").strip()
+		if not name:
+			name = pointer.rsplit("/", 1)[-1] or "file"
+		return name, content
+
+	# Legacy rows: private File linked to the change request before staging_file_url existed.
+	name = _legacy_attached_file_name(doc)
+	if not name:
+		return None
+	file_doc = frappe.get_doc("File", name)
+	content = file_doc.get_content(encodings=[])
+	if isinstance(content, str):
+		content = content.encode("utf-8")
+	return file_doc.file_name, content
 
 
 def attach_file(doc, file_name: str, content: bytes) -> None:
-	frappe.get_doc(
+	"""Stage a certificate or photo on the change request (Frappe File or external S3)."""
+	extension = file_name[file_name.rfind(".") :].lower() if "." in file_name else ""
+	mime_type = {**CERTIFICATE_TYPES, **PHOTO_TYPES}.get(extension, "application/octet-stream")
+	stored = storage.store_bytes(doc.name, file_name, content, mime_type)
+	storage.link_stored_file(
+		stored.file,
+		attached_to_doctype=doc.doctype,
+		attached_to_name=doc.name,
+	)
+	doc.db_set(
 		{
-			"doctype": "File",
-			"file_name": file_name,
-			"attached_to_doctype": doc.doctype,
-			"attached_to_name": doc.name,
-			"is_private": 1,
-			"content": content,
-		}
-	).insert(ignore_permissions=True)
+			"staging_file_url": stored.file_url,
+			"staging_file_name": stored.file_name,
+		},
+		update_modified=False,
+	)
+
+
+def clear_staging_file(doc) -> None:
+	"""Delete the staged blob and clear PCR staging fields (reject / cancel / changes requested)."""
+	pointer = (doc.get("staging_file_url") or "").strip()
+	file_name = storage.frappe_file_name_for(pointer) if pointer else None
+	if not pointer:
+		file_name = _legacy_attached_file_name(doc)
+		if file_name:
+			pointer = frappe.db.get_value("File", file_name, "file_url")
+	if not pointer and not file_name:
+		return
+	storage.delete_object(file_name=file_name, file_url=pointer or None)
+	if doc.get("staging_file_url") or doc.get("staging_file_name"):
+		doc.db_set({"staging_file_url": None, "staging_file_name": None}, update_modified=False)
 
 
 def save_certificate(doc, entry: dict, *, document_id: str | None = None) -> None:

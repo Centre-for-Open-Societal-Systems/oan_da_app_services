@@ -742,16 +742,11 @@ def request_file(name: str) -> tuple[str, bytes, str]:
 	require_permission("DA Profile Change Request", "read")
 	doc = frappe.get_doc(DOCTYPE, name)
 	_check_read(doc)
-	f = profile_lists.request_file(doc) if doc.section in profile_lists.FILE_SECTIONS else None
-	if not f:
+	staged = profile_lists.request_file_bytes(doc) if doc.section in profile_lists.FILE_SECTIONS else None
+	if not staged:
 		raise frappe.DoesNotExistError(_("Change request {0} carries no file.").format(name))
-	return f.file_name, _bytes(f), _content_type(f.file_name)
-
-
-def _bytes(f) -> bytes:
-	"""The stored file as bytes: Frappe decodes a file that reads as text unless told not to."""
-	content = f.get_content(encodings=[])
-	return content.encode() if isinstance(content, str) else content
+	file_name, content = staged
+	return file_name, content, _content_type(file_name)
 
 
 def _content_type(file_name: str) -> str:
@@ -771,10 +766,11 @@ def _push_list_change(doc, client):
 		and entry.get("action") in ("add", "replace", "set")
 		and not document_id
 	):
-		f = profile_lists.request_file(doc)
-		if not f:
+		staged = profile_lists.request_file_bytes(doc)
+		if not staged:
 			raise profile_fields.InvalidProfileChange(_("The file of this request is missing."))
-		document_id = client.upload_document(f.file_name, _bytes(f), _content_type(f.file_name))
+		file_name, content = staged
+		document_id = client.upload_document(file_name, content, _content_type(file_name))
 		doc.db_set("uploaded_document_id", document_id, update_modified=False)
 	change = profile_lists.registry_change(doc, ref, document_id=document_id, approver=frappe.session.user)
 	return client.push_section_change(change)
@@ -890,6 +886,8 @@ def cancel_change_request(name: str) -> dict:
 	doc.status = states.CANCELLED
 	doc.flags.ignore_permissions = True
 	doc.save()
+	if doc.section in profile_lists.FILE_SECTIONS:
+		profile_lists.clear_staging_file(doc)
 	audit.record("profile_change_cancelled", entity_type=doc.doctype, entity_name=doc.name, details={})
 	return serialize(doc)
 
@@ -1068,6 +1066,8 @@ def decide(
 		doc.status = states.PENDING_ADMINISTRATOR
 	doc.flags.ignore_permissions = True
 	doc.save()
+	if decision != "Approve" and doc.section in profile_lists.FILE_SECTIONS:
+		profile_lists.clear_staging_file(doc)
 	audit.record(
 		f"profile_change_level{level}_decided",
 		entity_type=doc.doctype,

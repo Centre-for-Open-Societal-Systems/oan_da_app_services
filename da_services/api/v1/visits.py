@@ -13,6 +13,7 @@ POST /api/v1/da-services/visits/<visit_id>/submit      {purpose, farmer_response
                                                         inputs_actions, next_action {type, note, date},
                                                         advisory_qa[], client_op_id}
 POST /api/v1/da-services/visits/<visit_id>/attachments multipart: file + kind, lat, lng, captured_at, content_hash
+GET  /api/v1/da-services/visits/<visit_id>/attachments/<attachment_name>/view[?download=1]
 GET  /api/v1/da-services/reports/activity?week=2026-W42[&da_id=]
 
 The plan body accepts either a single visit object, or a list under `visits`
@@ -42,12 +43,15 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import get_datetime
+from frappe.utils import cint, get_datetime
 from oan_auth_service.api.utils import handle_api_errors, success_response
+from werkzeug.wrappers import Response
 
 from da_services.api.router import route
 from da_services.services import visits as svc
 from da_services.utils.ratelimit import rate_limited
+
+_INLINE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "application/pdf"})
 
 PLAN_FIELDS = (
 	"farmer_id",
@@ -332,6 +336,30 @@ def add_attachment(visit_id: str, **kwargs):
 		content_hash=f.get("content_hash"),
 	)
 	return success_response(data=out, message="Evidence stored")
+
+
+@route(
+	"/visits/<visit_id>/attachments/<attachment_name>/view",
+	methods=("GET",),
+	summary="Open or download one visit evidence file",
+)
+@frappe.whitelist()
+@handle_api_errors
+def view_attachment(visit_id: str, attachment_name: str):
+	"""Stream evidence bytes after Visit DocPerm. Use ?download=1 to force attachment disposition."""
+	row, content = svc.read_attachment(visit_id, attachment_name)
+	mime_type = svc.evidence_content_type(row.get("file"))
+	response = Response(content, mimetype=mime_type)
+	disposition = (
+		"inline"
+		if mime_type in _INLINE_MIME_TYPES and not cint(frappe.form_dict.get("download"))
+		else "attachment"
+	)
+	response.headers.add("Content-Disposition", disposition, filename=svc.evidence_file_name(row.get("file")))
+	response.headers["Cache-Control"] = "private, no-store"
+	response.headers["X-Content-Type-Options"] = "nosniff"
+	frappe.response["type"] = "download"
+	return response
 
 
 @route("/reports/activity", methods=("GET",), summary="Weekly activity report")

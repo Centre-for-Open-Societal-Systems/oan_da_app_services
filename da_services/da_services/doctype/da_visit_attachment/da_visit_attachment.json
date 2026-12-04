@@ -15,8 +15,9 @@
  ],
  "fields": [
   {
+   "description": "Stored blob pointer: /private/files/... (Frappe File) or s3://bucket/key (external storage).",
    "fieldname": "file",
-   "fieldtype": "Attach",
+   "fieldtype": "Data",
    "in_list_view": 1,
    "label": "File",
    "reqd": 1
@@ -64,7 +65,7 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-10-09 11:00:00.000000",
+ "modified": "2026-12-04 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Visit Attachment",

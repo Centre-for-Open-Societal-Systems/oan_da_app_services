@@ -15,6 +15,8 @@ from io import BytesIO
 import frappe
 from frappe import _
 from frappe.utils import get_datetime, getdate, now_datetime
+from PIL import Image
+from pypdf import PdfReader
 
 from da_services.da_services.doctype.da_visit.da_visit import (
 	COMPLETE,
@@ -25,7 +27,11 @@ from da_services.da_services.doctype.da_visit.da_visit import (
 	RESCHEDULED,
 )
 from da_services.services import constants as C
+from da_services.services import storage
 from da_services.services import visit_specializations as spec_svc
+
+# Keep in sync with da_services.api.router.PREFIX (avoid importing the API layer here).
+_API_PREFIX = "/api/v1/da-services"
 
 # Open visits block another visit that covers the same specialization.
 BLOCKING_STATUSES = list(OPEN_STATES)
@@ -109,14 +115,7 @@ def serialize(doc) -> dict:
 		out["advisory_qa"] = [
 			{"question": r.question, "answer": r.answer} for r in (doc.get("advisory_qa") or [])
 		]
-		out["attachments"] = [
-			{
-				"file": r.file,
-				"kind": r.kind,
-				"captured_at": r.captured_at.isoformat() if r.captured_at else None,
-			}
-			for r in (doc.get("attachments") or [])
-		]
+		out["attachments"] = [_attachment_dict(r, visit_id=doc.name) for r in (doc.get("attachments") or [])]
 		out["specializations"] = [r.specialization for r in (doc.get("specializations") or [])]
 	return out
 
@@ -391,21 +390,47 @@ EVIDENCE_TYPES: dict[str, str] = {
 	"png": "image",
 	"webp": "image",
 	"pdf": "pdf",
+	"mp3": "audio",
+}
+EVIDENCE_MIME: dict[str, str] = {
+	"jpg": "image/jpeg",
+	"jpeg": "image/jpeg",
+	"png": "image/png",
+	"webp": "image/webp",
+	"pdf": "application/pdf",
+	"mp3": "audio/mpeg",
 }
 DEFAULT_EVIDENCE_MAX_MB = 10
 
 
 def _evidence_max_bytes() -> int:
-	return int(frappe.conf.get("da_evidence_max_mb") or DEFAULT_EVIDENCE_MAX_MB) * 1024 * 1024
+	"""Max evidence size from DA Services Settings; default 10 MB when unset or non-positive."""
+	settings = frappe.get_cached_doc("DA Services Settings")
+	mb = settings.get("da_evidence_max_mb")
+	try:
+		mb_int = int(mb) if mb not in (None, "") else 0
+	except TypeError, ValueError:
+		mb_int = 0
+	if mb_int <= 0:
+		mb_int = DEFAULT_EVIDENCE_MAX_MB
+	return mb_int * 1024 * 1024
+
+
+def _looks_like_mp3(content: bytes) -> bool:
+	"""True for ID3-tagged or MPEG-frame MP3 payloads (voice notes)."""
+	if content.startswith(b"ID3"):
+		return True
+	return len(content) >= 2 and content[0] == 0xFF and (content[1] & 0xE0) == 0xE0
 
 
 def validate_evidence(content: bytes, filename: str) -> str:
 	"""Refuse evidence that is too large, wrong type, or whose bytes do not match the extension."""
 	if not content:
 		frappe.throw(_("file is required."), frappe.ValidationError)
-	if len(content) > _evidence_max_bytes():
+	max_bytes = _evidence_max_bytes()
+	if len(content) > max_bytes:
 		frappe.throw(
-			_("File is larger than {0} MB.").format(_evidence_max_bytes() // (1024 * 1024)),
+			_("File is larger than {0} MB.").format(max_bytes // (1024 * 1024)),
 			frappe.ValidationError,
 		)
 	ext = (filename or "").rsplit(".", 1)[-1].lower() if "." in (filename or "") else ""
@@ -419,17 +444,17 @@ def validate_evidence(content: bytes, filename: str) -> str:
 		)
 	if kind == "pdf":
 		try:
-			from pypdf import PdfReader
-
 			if not content.startswith(b"%PDF-"):
 				raise ValueError("missing PDF header")
 			PdfReader(BytesIO(content))
 		except Exception:
 			frappe.throw(_("The file is not a readable PDF."), frappe.ValidationError)
 		return kind
+	if kind == "audio":
+		if not _looks_like_mp3(content):
+			frappe.throw(_("The file is not a readable MP3."), frappe.ValidationError)
+		return kind
 	try:
-		from PIL import Image
-
 		with Image.open(BytesIO(content)) as img:
 			img.verify()
 	except Exception:
@@ -437,10 +462,18 @@ def validate_evidence(content: bytes, filename: str) -> str:
 	return kind
 
 
-def _attachment_dict(row) -> dict:
+def _view_url(visit_id: str, attachment_name: str | None) -> str | None:
+	if not visit_id or not attachment_name:
+		return None
+	return f"{_API_PREFIX}/visits/{visit_id}/attachments/{attachment_name}/view"
+
+
+def _attachment_dict(row, *, visit_id: str | None = None) -> dict:
+	parent = visit_id or getattr(row, "parent", None)
 	return {
 		"name": row.name,
 		"file": row.file,
+		"view_url": _view_url(parent, row.name),
 		"kind": row.kind,
 		"content_hash": row.content_hash,
 		"captured_at": row.captured_at.isoformat() if row.captured_at else None,
@@ -469,22 +502,25 @@ def add_attachment(
 		frappe.throw(_("content_hash does not match the uploaded file."), frappe.ValidationError)
 	for row in doc.get("attachments") or []:
 		if row.content_hash == digest:
-			return _attachment_dict(row)
-	file_doc = frappe.get_doc(
-		{
-			"doctype": "File",
-			"file_name": filename or f"{name}-{digest[:8]}",
-			"content": content,
-			"attached_to_doctype": "DA Visit",
-			"attached_to_name": doc.name,
-			"is_private": 1,
-		}
-	).insert(ignore_permissions=True)
+			return _attachment_dict(row, visit_id=doc.name)
+	safe_name = filename or f"{name}-{digest[:8]}"
+	ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+	stored = storage.store_bytes(
+		doc.name,
+		safe_name,
+		content,
+		EVIDENCE_MIME.get(ext, "application/octet-stream"),
+	)
+	storage.link_stored_file(
+		stored.file,
+		attached_to_doctype="DA Visit",
+		attached_to_name=doc.name,
+	)
 	gps = gps or {}
 	row = doc.append(
 		"attachments",
 		{
-			"file": file_doc.file_url,
+			"file": stored.file_url,
 			"kind": kind or "Crop",
 			"content_hash": digest,
 			"captured_at": get_datetime(captured_at) if captured_at else now_datetime(),
@@ -494,7 +530,43 @@ def add_attachment(
 		},
 	)
 	doc.save()
-	return _attachment_dict(row)
+	return _attachment_dict(row, visit_id=doc.name)
+
+
+def read_attachment(visit_id: str, attachment_name: str) -> tuple[dict, bytes]:
+	"""Return (attachment row dict, bytes) for a visit evidence file the caller may read."""
+	doc = frappe.get_doc("DA Visit", visit_id)
+	row = next((r for r in (doc.get("attachments") or []) if r.name == attachment_name), None)
+	if not row:
+		raise frappe.DoesNotExistError(
+			_("Attachment {0} not found on visit {1}.").format(attachment_name, visit_id)
+		)
+	content = storage.read_bytes(row.file)
+	if content is None:
+		raise frappe.DoesNotExistError(_("Attachment {0} has no readable file.").format(attachment_name))
+	return _attachment_dict(row, visit_id=doc.name), content
+
+
+def evidence_file_name(file_pointer: str | None) -> str:
+	"""Original basename from a `/private/files/...` or `s3://.../{uuid}-{name}` pointer."""
+	if not file_pointer:
+		return "evidence"
+	name = file_pointer.rsplit("/", 1)[-1] or "evidence"
+	if storage.is_s3_uri(file_pointer) and "-" in name:
+		prefix, rest = name.split("-", 1)
+		if len(prefix) == 32 and all(c in "0123456789abcdef" for c in prefix) and rest:
+			return rest
+	return name
+
+
+def evidence_content_type(file_pointer: str | None) -> str:
+	"""Best-effort MIME type from a stored pointer."""
+	ext = evidence_file_name(file_pointer).rsplit(".", 1)
+	return (
+		EVIDENCE_MIME.get(ext[-1].lower(), "application/octet-stream")
+		if len(ext) == 2
+		else "application/octet-stream"
+	)
 
 
 def _week_range(week: str | None) -> tuple[date, date, str]:
