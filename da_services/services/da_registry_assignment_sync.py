@@ -294,6 +294,7 @@ def _da_record_values(record: dict) -> dict:
 	"""
 	return {
 		"fayda_id": _code(record, "foundational_id"),
+		"mobile_number": _code(record, "mobile_number"),
 		"specialisation": _code(record, "specialisation"),
 	}
 

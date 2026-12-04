@@ -19,6 +19,7 @@
   "kebele",
   "sec_da_record",
   "fayda_id",
+  "mobile_number",
   "col_break_da_record",
   "specialisation",
   "section_break_c7ae",
@@ -169,6 +170,12 @@
    "label": "Fayda ID"
   },
   {
+   "description": "The DA's mobile number, from the DA Registry record.",
+   "fieldname": "mobile_number",
+   "fieldtype": "Data",
+   "label": "Mobile Number"
+  },
+  {
    "description": "The DA_SPECIALISATION Master Data code, from the DA Registry record.",
    "fieldname": "specialisation",
    "fieldtype": "Data",
@@ -184,7 +191,7 @@
  "index_web_pages_for_search": 1,
  "is_tree": 1,
  "links": [],
- "modified": "2026-12-04 10:00:00.000000",
+ "modified": "2026-12-04 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Hierarchy",
