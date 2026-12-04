@@ -225,12 +225,14 @@ API authentication. This is the same auth module used by `oan_grievance_service`
 
 ### 6.1 Install oan_auth_service
 
-`oan_auth_service` is declared in `hooks.py` as `required_apps`, so it must be installed
-before `da_services`. Inside the container:
+`oan_auth_service` and `oan_messaging_connector` are declared in `hooks.py` as
+`required_apps`, so both must be installed before `da_services`. Inside the container:
 
 ```bash
 bench get-app https://github.com/Centre-for-Open-Societal-Systems/oan_auth_service.git --branch develop
+bench get-app https://github.com/Centre-for-Open-Societal-Systems/oan_messaging_connector.git --branch develop
 bench --site da-services.localhost install-app oan_auth_service
+bench --site da-services.localhost install-app oan_messaging_connector
 bench --site da-services.localhost migrate
 ```
 

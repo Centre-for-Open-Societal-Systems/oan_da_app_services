@@ -66,7 +66,13 @@ class TestPasswordReset(IntegrationTestCase):
 		self.end_session = MagicMock()
 		self.clear_sessions = MagicMock()
 		self.revoke = MagicMock()
+		self.sms_configured = MagicMock(return_value=False)  # OAN Messaging: off unless a test says so
+		self.enqueue = MagicMock()
+		self.send_sms_now = MagicMock()
 		for target, mock in (
+			("da_services.services.password_reset.send_now.is_configured", self.sms_configured),
+			("da_services.services.password_reset.send_now.send_sms_now", self.send_sms_now),
+			("da_services.services.password_reset.frappe.enqueue", self.enqueue),
 			("da_services.services.password_reset.keycloak_admin.set_password", self.set_password),
 			("da_services.services.password_reset.keycloak_admin.end_session", self.end_session),
 			("da_services.services.password_reset.keycloak_admin.login_key", MagicMock(return_value="agent")),
@@ -151,6 +157,66 @@ class TestPasswordReset(IntegrationTestCase):
 		self.assertEqual((status, out["code"]), (503, "SERVICE_UNAVAILABLE"))
 		self.assertEqual(self._rows(), [])
 		self.check_password.assert_not_called()
+
+	def test_without_fixed_otp_a_random_otp_is_sent_by_sms_after_commit(self):
+		settings = frappe.get_single("DA Services Settings")
+		settings.use_fixed_otp = 0
+		settings.save()
+		self.sms_configured.return_value = True
+
+		self._forgot()
+		self.enqueue.assert_called_once()
+		args, job = self.enqueue.call_args
+		self.assertIs(args[0], svc.send_otp_sms)
+		self.assertTrue(job["enqueue_after_commit"])
+		self.assertEqual(job["mobile"], self.user.mobile)
+		otp = job["text"].split("code is ")[1][:6]
+		self.assertRegex(otp, r"^\d{6}$")
+		self.assertNotIn(otp, str(self._rows()[0]))  # only the HMAC is stored
+		self.assertEqual(self._rows()[0].otp_hash, svc._otp_hash(self.user.name, otp))
+		self.assertIsNotNone(job["expires_at"].tzinfo)
+		self.assertLessEqual((job["expires_at"] - job["issued_at"]).total_seconds(), 5 * 60)
+
+		# The job hands the SMS to the connector as an otp message keyed by the delivery id.
+		job.pop("queue"), job.pop("enqueue_after_commit")
+		svc.send_otp_sms(**job)
+		sent = self.send_sms_now.call_args.kwargs
+		self.assertEqual(
+			(sent["idempotency_key"], sent["recipient"], sent["purpose"], sent["text"]),
+			(job["delivery_id"], self.user.mobile, "otp", job["text"]),
+		)
+
+		out, _status = self._call(api.verify, username=self.user.username, otp=otp, new_password=NEW)
+		self.assertEqual(out["status"], "success", out)
+		self.set_password.assert_called_once_with(self.user.username, NEW)
+
+	def test_a_failed_sms_is_logged_without_the_code(self):
+		self.send_sms_now.side_effect = RuntimeError("OAN said no")
+		with patch("da_services.services.password_reset.frappe.log_error") as log_error:
+			svc.send_otp_sms(
+				delivery_id="d-1",
+				mobile="+251911223344",
+				text="Your OpenAgriNet password code is 123456.",
+				issued_at=now_datetime(),
+				expires_at=now_datetime(),
+			)
+		logged = str(log_error.call_args)
+		self.assertIn("d-1", logged)
+		self.assertNotIn("123456", logged)
+		self.assertNotIn("+251911223344", logged)
+
+	def test_otp_valid_minutes_is_at_most_30(self):
+		settings = frappe.get_single("DA Services Settings")
+		settings.otp_valid_minutes = 31
+		with self.assertRaises(frappe.ValidationError):
+			settings.save()
+		settings.reload()
+		settings.otp_valid_minutes = 30
+		settings.save()
+
+	def test_with_fixed_otp_no_sms_is_sent(self):
+		self._forgot()
+		self.enqueue.assert_not_called()
 
 	def test_verify_sets_the_password_and_ends_every_session(self):
 		self._forgot()

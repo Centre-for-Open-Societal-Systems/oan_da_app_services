@@ -28,7 +28,7 @@ Ask the backend dev for the test accounts. Use an Admin account to see every far
 |---|---|---|
 | POST | `/api/v1/auth/login` | Body `{"usr", "pwd"}` (`username` / `password` give 400). Returns `access_token` (15 minutes), `refresh_token`, `user`, `roles` |
 | POST | `/api/v1/auth/refresh` | Body `{"refresh_token"}`. Keep the new `refresh_token` it returns |
-| GET | `/api/v1/da-services/me` | Role, role label, the menu paths that role may open, scope |
+| GET | `/api/v1/da-services/me` | Role, role label, the menu paths that role may open, scope; `user {id, name, email, mobile_number}` (`mobile_number` from the user's DA Hierarchy node, else `User.mobile_no`; null when neither) |
 
 Every other call sends `Authorization: Bearer <token>`. On a 401: refresh once and retry, then go to login.
 

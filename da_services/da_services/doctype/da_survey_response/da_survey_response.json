@@ -12,6 +12,7 @@
   "template_version",
   "da_id",
   "farmer_id",
+  "farmer_name",
   "consent",
   "sync_state",
   "col_head",
@@ -65,6 +66,13 @@
    "label": "Farmer ID",
    "reqd": 1,
    "search_index": 1
+  },
+  {
+   "description": "Farmer name as sent by the capture form.",
+   "fieldname": "farmer_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Farmer Name"
   },
   {
    "fieldname": "consent",
@@ -166,7 +174,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-21 11:00:00.000000",
+ "modified": "2026-12-04 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Survey Response",

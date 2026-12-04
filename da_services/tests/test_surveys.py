@@ -313,8 +313,10 @@ class TestSurveys(IntegrationTestCase):
 
 	def test_da_saves_a_response(self):
 		survey_id = self._create()
-		row = self._respond(survey_id)
+		row = self._respond(survey_id, farmer_name=" Aster Mulugeta ")
 		self.assertEqual((row.da_id, row.farmer_id, row.sync_state), ("DA-000001", "FR-000101", "Synced"))
+		self.assertEqual(row.farmer_name, "Aster Mulugeta")
+		self.assertEqual(svc.serialize_response(row)["farmer_name"], "Aster Mulugeta")
 		self.assertEqual(
 			(row.region, row.zone, row.woreda, row.kebele), ("ET04", "ET04-Z01", "ET04-W01", "Bako 01")
 		)
@@ -322,6 +324,20 @@ class TestSurveys(IntegrationTestCase):
 			[(a.parameter_id, a.answer_text, a.answer_rating) for a in row.answers],
 			[("p1", "4", 4), ("p2", "Yes, fully", 0), ("p3", "Teff", 0), ("p3", "Maize", 0)],
 		)
+
+	def test_a_farmer_responds_to_a_survey_once(self):
+		survey_id = self._create()
+		self._respond(survey_id, user=DA1, farmer_id="FR-000101")
+		with self.assertRaises(frappe.DuplicateEntryError):
+			self._respond(survey_id, user=DA1, farmer_id="FR-000101")
+		with self.assertRaises(frappe.DuplicateEntryError):  # another collector, same farmer
+			self._respond(survey_id, user=SUP, farmer_id=" FR-000101 ", da_id="DA-000002")
+		# A declined response also counts: the farmer was asked.
+		self._respond(
+			survey_id, user=DA1, farmer_id="FR-000102", consent="declined", answers={}, sync_state="Declined"
+		)
+		with self.assertRaises(frappe.DuplicateEntryError):
+			self._respond(survey_id, user=DA1, farmer_id="FR-000102")
 
 	def test_da_saves_within_their_woreda_only(self):
 		# Scope is the DA's User Permissions (Region / Woreda): a response for another DA of

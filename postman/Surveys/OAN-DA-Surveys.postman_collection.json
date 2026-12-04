@@ -850,7 +850,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"da_id\": \"{{da_id}}\",\n  \"consent\": \"granted\",\n  \"answers\": {\n    \"p1\": \"4\",\n    \"p2\": \"Yes, fully\"\n  },\n  \"sync_state\": \"Synced\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"Aster Mulugeta\",\n  \"da_id\": \"{{da_id}}\",\n  \"consent\": \"granted\",\n  \"answers\": {\n    \"p1\": \"4\",\n    \"p2\": \"Yes, fully\"\n  },\n  \"sync_state\": \"Synced\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -916,6 +916,9 @@
                   "pm.test(\"List responses returns 200\", function () { pm.response.to.have.status(200); });",
                   "pm.test(\"data is an array\", function () {",
                   "  pm.expect((pm.response.json() || {}).data).to.be.an(\"array\");",
+                  "});",
+                  "pm.test(\"Each response carries farmer_name\", function () {",
+                  "  ((pm.response.json() || {}).data || []).forEach(function (r) { pm.expect(r).to.have.property(\"farmer_name\"); });",
                   "});"
                 ]
               }
@@ -1272,7 +1275,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/surveys/{{survey_id}}/responses",
-            "description": "Same farmer + template already submitted by the first DA. The rule is cross-DA: the second DA gets 409 and no second row is stored."
+            "description": "A farmer responds to a survey once. The same farmer already has a response from the first DA, so the second DA gets 409 DUPLICATE_ENTRY and no second row is stored. The rule holds for any collector and for declined responses too (DA Survey Response controller)."
           },
           "response": []
         },

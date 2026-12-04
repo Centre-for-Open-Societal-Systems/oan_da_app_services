@@ -85,7 +85,7 @@ filter matches both the stored code and its English display name.
 - **403** — role missing or target outside the caller's active scope (forged Woreda,
   expired assignment, DA attempting an officer action).
 - **404** — unknown survey or farmer.
-- **409** — duplicate completed response or a non-identical `client_op_id` replay
+- **409** — the farmer already has a response to this survey, or a non-identical `client_op_id` replay
   (including cross-user / cross-collector).
 
 ## Template versioning on question edits
@@ -160,6 +160,7 @@ returned rows.
 | Field | Required | Notes |
 | --- | --- | --- |
 | `farmer_id` | yes | Internal id or `FR-…`; resolved to the canonical id. Must be in the collector's assigned Kebele and the survey Woreda. |
+| `farmer_name` | no | Farmer's name as shown on the capture form; stored on the response (`DA Survey Response.farmer_name`) and returned as `farmer_name` by `GET /surveys/{id}/responses`. |
 | `consent` | yes | `granted` \| `declined` |
 | `answers` | | map `parameter_id` → value; rating `"1"`..`"5"`; text ≤ 500; multi = list. Unknown parameter ids are rejected. |
 | `sync_state` | no | Client may send `Queued` or `Synced` (default `Synced`). `Draft` is rejected with **400**; historical rows are not migrated. `Declined` is forced by the server when `consent="declined"`. `Rejected`, `Conflict`, and `Declined` with granted consent are rejected with **400**. |
@@ -169,7 +170,7 @@ returned rows.
 
 The `p2` Farmer ID and `p3` Kebele auto-answers are overwritten with the resolved farmer's display ID and Kebele, so they cannot disagree with the captured farmer. The server stores the current template version on the new response as `template_version`; response list/detail objects expose it, and the client cannot set or change it.
 
-A response can only be captured from the survey's `window_open` date (inclusive) through `window_close` (inclusive). Before opening and after closing are **400** validation errors. Declined consent does not set the duplicate guard; the farmer can be surveyed again. Historical `Draft` rows also do not set the guard. New drafts are rejected.
+A response can only be captured from the survey's `window_open` date (inclusive) through `window_close` (inclusive). Before opening and after closing are **400** validation errors. A farmer responds to a survey once: the DA Survey Response controller refuses a second response for the same `survey` + `farmer_id` with **409**, whatever the collector, consent (a declined response counts) or sync state of the earlier one. New drafts are rejected.
 
 ## Duplicate protection and idempotency
 
@@ -219,7 +220,7 @@ Actual columns. `Template Version` is the version stored on the response when it
 captured; `Farmer Registry ID` is resolved from `DA Farmer Reference` at export time:
 
 `Response ID`, `Survey ID`, `Template Version`, `Farmer ID` (canonical), `Farmer Registry ID`
-(display), `Collector DA ID`, `Consent`, `Sync State`, `Started At`, `Completed At`,
+(display), `Farmer Name` (as captured), `Collector DA ID`, `Consent`, `Sync State`, `Started At`, `Completed At`,
 `Region`, `Zone`, `Woreda`, `Kebele`, then one column per parameter
 (`p4: <prompt>`, …). Multi-select answers are comma-separated; missing answers are blank.
 An empty survey produces a header-only workbook.

@@ -79,7 +79,9 @@ def profile_for() -> dict:
 	codes = role_codes_for()
 	role = codes[0] if codes else None
 	user = (
-		frappe.db.get_value("User", frappe.session.user, ["full_name", "oan_login_email"], as_dict=True)
+		frappe.db.get_value(
+			"User", frappe.session.user, ["full_name", "oan_login_email", "mobile_no"], as_dict=True
+		)
 		if frappe.session.user
 		else None
 	) or frappe._dict()
@@ -91,6 +93,13 @@ def profile_for() -> dict:
 			# The address the account signs in with (oan_auth_service fills it from IAM);
 			# the user id for an account without one, as before.
 			"email": user.oan_login_email or frappe.session.user,
+			# The DA Registry's number on the user's DA Hierarchy node (the registry sync fills
+			# it), else the account's own (from IAM); None when neither has one.
+			"mobile_number": frappe.db.get_value(
+				"DA Hierarchy", {"user": frappe.session.user}, "mobile_number"
+			)
+			or user.mobile_no
+			or None,
 		},
 		"role": role,
 		"designation": designation,

@@ -115,6 +115,7 @@ Send `p2` / `p3` in `answers` with the selected farmer's values, and the farmer'
 | Capture UI | `POST /surveys/{id}/responses` |
 | --- | --- |
 | Selected farmer | `farmer_id` |
+| Selected farmer's name | `farmer_name` (optional; stored and returned by `GET /surveys/{id}/responses`, and in the XLSX export) |
 | Farmer's Kebele | `kebele` |
 | Consent granted / declined | `consent`: `granted` \| `declined` |
 | Answers by parameter id | `answers`: `{ [parameterId]: string \| string[] }` |
@@ -125,8 +126,10 @@ Send `p2` / `p3` in `answers` with the selected farmer's values, and the farmer'
 
 The endpoint only saves: the response is `{ "message": "Survey response saved" }` with no
 data. Region / Zone / Woreda are copied from the survey; `da_id` defaults to the signed-in
-DA. There is no farmer scope check, survey-window check, duplicate guard, idempotent replay
-or answer validation in the API; the UI keeps the capture screen read-only outside the window
+DA. A farmer responds to a survey once: a second response for the same survey + `farmer_id`
+(any collector, declined included) is **409 `DUPLICATE_ENTRY`**; disable the farmer in the picker
+once they are in `answered[]`. There is no farmer scope check, survey-window check, idempotent
+replay or answer validation in the API; the UI keeps the capture screen read-only outside the window
 and refreshes `answered[]` after a save.
 
 ### Status codes to handle
@@ -167,7 +170,7 @@ Columns are listed in [surveys-integration.md](surveys-integration.md#excel-expo
 3. Surveys are Woreda-wide by default or individually assigned to selected DAs.
 4. Custom prompts support Amharic / Afaan Oromoo `translations`; no skip logic, lookup or
    other advanced questionnaire authoring is being added.
-5. Declined responses do not count towards the one-response rule; submitted responses are
+5. One response per farmer per survey, declined responses included; submitted responses are
    immutable and there is no correction workflow.
 6. Export is complete (all base columns + all parameters); no extra filtering/column picker.
 

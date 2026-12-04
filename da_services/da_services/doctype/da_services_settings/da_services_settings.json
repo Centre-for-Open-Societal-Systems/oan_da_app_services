@@ -209,7 +209,7 @@
   },
   {
    "default": "5",
-   "description": "Minutes an OTP stays valid.",
+   "description": "How long an OTP (and its SMS) is valid, in minutes. At most 30: OAN Messaging refuses a longer-lived OTP SMS.",
    "fieldname": "otp_valid_minutes",
    "fieldtype": "Int",
    "label": "OTP Valid Minutes",

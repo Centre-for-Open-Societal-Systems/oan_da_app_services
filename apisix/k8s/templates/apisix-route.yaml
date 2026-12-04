@@ -253,6 +253,7 @@ spec:
 {{- end }}
 {{- end }}
       paths:
+      - /v1/admin/credentials
       - /v1/admin/permissions
       methods:
       - PUT

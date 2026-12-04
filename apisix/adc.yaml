@@ -164,6 +164,7 @@ services:
       tier: auth-admin
       auth: bearer
     uris:
+    - /v1/admin/credentials
     - /v1/admin/permissions
     methods:
     - PUT

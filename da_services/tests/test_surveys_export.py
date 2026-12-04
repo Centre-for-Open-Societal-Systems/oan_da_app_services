@@ -32,6 +32,7 @@ RESPONSE = {
 	"template_version": "FSS-T1-v1.0",
 	"farmer_id": "farmer-uuid-001",
 	"farmer_reg_id": "FR-000101",
+	"farmer_name": "Aster Mulugeta",
 	"da_id": "DA-000001",
 	"consent": "granted",
 	"sync_state": "Synced",
@@ -68,6 +69,7 @@ class TestSurveyExportWorkbook(unittest.TestCase):
 		self.assertEqual(row[header.index("Template Version")], "FSS-T1-v1.0")
 		self.assertEqual(row[header.index("Farmer ID")], "farmer-uuid-001")
 		self.assertEqual(row[header.index("Farmer Registry ID")], "FR-000101")
+		self.assertEqual(row[header.index("Farmer Name")], "Aster Mulugeta")
 		self.assertEqual(row[header.index("Collector DA ID")], "DA-000001")
 		self.assertEqual(row[header.index("Kebele")], "Bako 01")
 		self.assertEqual(row[header.index("p4: How useful was the advice?")], "4")
@@ -112,6 +114,7 @@ class TestSurveyExportWorkbook(unittest.TestCase):
 		response = {**RESPONSE, "answers": {"p4": "4", "p5": ["Maize", "Teff"]}}
 		rows = build_export_answer_rows(parameters, [response])
 		self.assertEqual(rows[0], list(EXPORT_ANSWER_COLUMNS))
+		self.assertEqual(rows[1][rows[0].index("Farmer Name")], "Aster Mulugeta")
 		self.assertEqual(
 			[r[-3:] for r in rows[1:]],
 			[[1, "How useful was the advice?", "4"], [2, "Which crops?", "Maize, Teff"]],

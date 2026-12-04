@@ -296,15 +296,24 @@ class TestHierarchySync(IntegrationTestCase):
 		self.assertEqual(self._perms(user), {user})  # only themselves
 
 	def test_the_node_gets_the_da_record_fields(self):
-		"""Fayda ID and Specialisation (the code), for the DA's My Teams list."""
+		"""Fayda ID, Mobile Number and Specialisation (the code), for the DA's My Teams list."""
 		user = self._user(1)
-		out = self._sync(user, foundational_id="FN-1234", specialisation="CROP_PRODUCTION", farmer_count=42)
+		out = self._sync(
+			user,
+			foundational_id="FN-1234",
+			mobile_number=" 0911223344 ",
+			specialisation="CROP_PRODUCTION",
+			farmer_count=42,
+		)
 		node = frappe.get_doc(sync.HIERARCHY, out["hierarchy"])
-		self.assertEqual((node.fayda_id, node.specialisation), ("FN-1234", "CROP_PRODUCTION"))
+		self.assertEqual(
+			(node.fayda_id, node.mobile_number, node.specialisation),
+			("FN-1234", "0911223344", "CROP_PRODUCTION"),
+		)
 		# A record without them clears the fields.
 		self._sync(user)
 		node.reload()
-		self.assertEqual((node.fayda_id, node.specialisation), (None, None))
+		self.assertEqual((node.fayda_id, node.mobile_number, node.specialisation), (None, None, None))
 
 	def test_the_sync_leaves_the_farmer_count_alone(self):
 		"""farmer_count belongs to the daily hierarchy farmer count sync, not the registry record."""
