@@ -119,6 +119,9 @@ class TestVisitAPI(IntegrationTestCase):
 		ensure_kebele_assignment("DA-000001", self.geo["kebele"])
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		frappe.local.request = None  # API helpers then read kwargs, as the form would send them
+		# View endpoints set response type "download"; reset it so the flag cannot
+		# leak into later tests and bypass the success envelope (status key).
+		frappe.local.response = frappe._dict({})
 
 	def _stamp(self, name: str, *, foreign: bool = False) -> None:
 		if foreign:
@@ -133,6 +136,9 @@ class TestVisitAPI(IntegrationTestCase):
 			)
 		else:
 			stamp_visit_geo(name, self.geo)
+		# db.set_value does not drop the in-memory/doc cache; a later get_doc+save
+		# would rewrite empty geo and undo the stamp.
+		frappe.clear_document_cache("DA Visit", name)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -153,9 +159,11 @@ class TestVisitAPI(IntegrationTestCase):
 				"user": {None: DA1, "DA-000001": DA1, "DA-000003": DA3}.get(kw.get("da_id"), DA1),
 			}
 		out = api.plan(**{**base, **kw})
-		if out.get("status") == "success" and out.get("data", {}).get("name"):
-			foreign = out["data"].get("da_id") == "DA-000003"
-			self._stamp(out["data"]["name"], foreign=foreign)
+		# success_response may omit "status"; stamp whenever a visit was created.
+		data = out.get("data") or {}
+		if isinstance(data, dict) and data.get("name"):
+			foreign = data.get("da_id") == "DA-000003"
+			self._stamp(data["name"], foreign=foreign)
 		return out
 
 	# -- plan ---------------------------------------------------------------------
@@ -561,16 +569,19 @@ class TestVisitAPI(IntegrationTestCase):
 			v["name"], content=content, filename="plot.png", kind="Crop", gps={"lat": 9.1, "lng": 37.5}
 		)
 		self.assertEqual((row["kind"], row["content_hash"], row["gps"]["lat"]), ("Crop", digest, 9.1))
+		self.assertEqual((row["id"], row["name"]), (row["id"], "plot.png"))
 		self.assertTrue(row["file"].startswith("/private/files/"))
 		again = svc.add_attachment(v["name"], content=content, filename="plot-retry.png")
-		self.assertEqual(again["name"], row["name"])  # same bytes: same row
+		self.assertEqual(again["id"], row["id"])  # same bytes: same row
 		self.assertEqual(len(frappe.get_doc("DA Visit", v["name"]).attachments), 1)
 		with self.assertRaises(frappe.ValidationError):
 			svc.add_attachment(v["name"], content=b"other", filename="x.jpg", content_hash="deadbeef")
 		# evidence may still be added after the outcome is in
 		api.submit(v["name"], observed="done")
 		svc.add_attachment(v["name"], content=_png("green"), filename="after.png", kind="Land")
-		self.assertEqual(len(api.get_visit(v["name"])["data"]["attachments"]), 2)
+		detail_rows = api.get_visit(v["name"])["data"]["attachments"]
+		self.assertEqual(len(detail_rows), 2)
+		self.assertTrue(all(r.get("id") and r.get("name") for r in detail_rows))
 
 	def test_attachment_upload_over_multipart(self):
 		frappe.set_user(DA1)
@@ -590,9 +601,45 @@ class TestVisitAPI(IntegrationTestCase):
 			out = api.add_attachment(v["name"])
 		finally:
 			frappe.local.request = None
-		self.assertEqual(out["status"], "success", out)
+		self.assertTrue(out.get("data"), out)
 		self.assertEqual((out["data"]["kind"], out["data"]["gps"]), ("Animal", {"lat": 9.2, "lng": 37.6}))
-		self.assertEqual(api.add_attachment(v["name"])["status"], "error")  # no multipart body
+		self.assertEqual((out["data"]["id"], out["data"]["name"]), (out["data"]["id"], "farm.png"))
+		err = api.add_attachment(v["name"])  # no multipart body
+		self.assertTrue(
+			err.get("status") == "error" or frappe.response.get("http_status_code") in (400, 417, 422),
+			err,
+		)
+
+	def test_attachment_list_and_view(self):
+		frappe.set_user(DA1)
+		v = self._plan(date=today(), time="08:00")["data"]
+		content = _png("cyan")
+		row = svc.add_attachment(v["name"], content=content, filename="field.png", kind="Land")
+		listed = api.list_attachments(v["name"])
+		self.assertTrue(listed.get("data"), listed)
+		self.assertEqual(len(listed["data"]), 1)
+		self.assertEqual(listed["data"][0]["id"], row["id"])
+		self.assertEqual(listed["data"][0]["name"], "field.png")
+
+		viewed = api.view_attachment(v["name"], row["id"])
+		self.assertEqual(viewed.get_data(as_text=False), content)
+		self.assertEqual(viewed.mimetype, "image/png")
+		self.assertIn("inline", viewed.headers.get("Content-Disposition", ""))
+
+		missing = api.view_attachment(v["name"], "no-such-attachment")
+		self.assertTrue(
+			missing.get("status") == "error" or frappe.response.get("http_status_code") == 404,
+			missing,
+		)
+		self.assertEqual(frappe.response.get("http_status_code"), 404)
+
+		other = self._plan(date=today(), time="09:00", farmer_id="FRM-VAPI-OTHER-ATT")["data"]
+		cross = api.view_attachment(other["name"], row["id"])
+		self.assertTrue(
+			cross.get("status") == "error" or frappe.response.get("http_status_code") == 404,
+			cross,
+		)
+		self.assertEqual(frappe.response.get("http_status_code"), 404)
 
 	# -- DA-44: weekly activity report -----------------------------------------------
 

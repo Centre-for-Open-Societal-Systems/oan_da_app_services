@@ -90,7 +90,9 @@ returned page length unless a cross-page total is added later).
 | POST | `/visits/<id>/cancel` | `{ reason }` |
 | POST | `/visits/<id>/start` | Check-in |
 | POST | `/visits/<id>/submit` | Outcome |
-| POST | `/visits/<id>/attachments` | Multipart evidence |
+| POST | `/visits/<id>/attachments` | Multipart evidence (returns `id` + `name` + meta) |
+| GET | `/visits/<id>/attachments` | List evidence (`id` for view URL, `name` = file name) |
+| GET | `/visits/<id>/attachments/<attachment_id>/view` | Open file inline (no download query) |
 | GET | `/reports/activity` | Weekly report (`week`, optional `da_id`) |
 | GET | `/farmers/<farmer_id>/advisory` | A farmer's Advisory questions and answers (below) |
 
