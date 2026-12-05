@@ -90,8 +90,19 @@ returned page length unless a cross-page total is added later).
 | POST | `/visits/<id>/cancel` | `{ reason }` |
 | POST | `/visits/<id>/start` | Check-in |
 | POST | `/visits/<id>/submit` | Outcome |
-| POST | `/visits/<id>/attachments` | Multipart evidence |
+| POST | `/visits/<id>/attachments` | Multipart evidence (Frappe File or Garage via DA Storage Settings) |
+| GET | `/visits/<id>/attachments/<attachment_name>/view` | Stream evidence (`?download=1` forces download) |
 | GET | `/reports/activity` | Weekly report (`week`, optional `da_id`) |
+
+### Evidence storage
+
+Visit evidence is stored by the shared `da_services.services.storage` helper:
+
+- **Default:** private Frappe `File` (`/private/files/...` on the child `file` field).
+- **External:** when **DA Storage Settings** → *Use External S3 Storage* is on, new uploads go to the configured S3-compatible endpoint (Garage / MinIO / AWS S3). The child `file` field holds `s3://bucket/key`. Existing private files stay readable.
+- Clients open evidence through `view_url` on the attachment payload (or the view route above). The API never returns Garage credentials or a browser-facing Garage URL.
+- Accepted types: JPG/JPEG/PNG/WEBP, PDF, MP3 (voice notes).
+- Max size: DA Storage Settings `da_evidence_max_mb` (default 10).
 | GET | `/farmers/<farmer_id>/advisory` | A farmer's Advisory questions and answers (below) |
 
 ## `GET /farmers/<farmer_id>/advisory`

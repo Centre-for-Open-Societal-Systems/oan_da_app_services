@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import get_datetime, getdate, now_datetime
 
+from da_services.services import storage
 from da_services.services.notifications import notify_da
 
 PLANNED = "Planned"
@@ -53,6 +54,17 @@ class DAVisit(Document):
 		self._validate_transition()
 		self._validate_plan()
 		self._validate_client_op_id()
+
+	def after_delete(self):
+		"""Drop evidence blobs (Frappe File or Garage) so hard-delete does not orphan storage."""
+		for row in self.get("attachments") or []:
+			pointer = (row.file or "").strip()
+			if not pointer:
+				continue
+			storage.delete_object(
+				file_name=storage.frappe_file_name_for(pointer),
+				file_url=pointer,
+			)
 
 	# -- rules -------------------------------------------------------------------
 

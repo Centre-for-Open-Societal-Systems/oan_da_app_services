@@ -33,6 +33,7 @@ from da_services.services import constants as C
 from da_services.services import geo
 
 SETTINGS_DOCTYPE = "DA Services Settings"
+STORAGE_SETTINGS_DOCTYPE = "DA Storage Settings"
 
 # filter_by key -> the doctype its User Permissions are on.
 GEO_FILTER_DOCTYPES = {
