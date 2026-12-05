@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # deploy-helm-dev.sh - Install or upgrade the `da-services` Helm release on the oan_dev k3s node (develop)
 # or the QA cluster (staging, DEPLOY_ENV=staging, credential oan-qa-kubeconfig).
-# Called by Jenkins after the DA node deploy and "Package chart". Same as oan_a2c's ci/deploy-helm-dev.sh.
+# Called by Jenkins after "Push image" and "Package chart". Same as oan_a2c's ci/deploy-helm-dev.sh.
 #
 # Runs on the deploy agent with the kubeconfig Jenkins holds as `oan-dev-kubeconfig` (oan-helm chart
 # oan-cluster-access, which must list this namespace); the agent needs helm and kubectl, no AWS access:
