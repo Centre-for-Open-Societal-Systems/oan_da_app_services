@@ -18,6 +18,7 @@
   "da_registry_intake_form_id",
   "da_registry_import_data_model_id",
   "grievance_base_url",
+  "a2c_api_domain",
   "grievance_max_files",
   "grievance_max_file_size_mb",
   "grievance_timeout_seconds",
@@ -102,6 +103,12 @@
    "fieldname": "grievance_base_url",
    "fieldtype": "Data",
    "label": "Grievance Base URL"
+  },
+  {
+   "description": "A2C (Access to Credit) API host (e.g. a2c-service.development.oanstaging.com or https://…). Loan list calls use /v1/loan-applications.",
+   "fieldname": "a2c_api_domain",
+   "fieldtype": "Data",
+   "label": "A2C API Domain"
   },
   {
    "default": "10",
