@@ -6,7 +6,8 @@ Workflow, while the document is in a state with a transition: ``reference_doctyp
 with ``frappe.get_list``, so Frappe's own rules apply: DocPerm read (Desk User) and the
 Workflow Action permission query (only Open actions whose permitted roles the caller holds;
 Administrator sees all). Any doctype a Workflow is applied to shows up. Only the Workflow
-Action's own fields are returned.
+Action's own fields are returned, with ``owner_full_name``: the full name of its ``owner``
+(the user whose save created it).
 
 Acting (``apply_action`` / ``apply_bulk_action``) goes through Frappe's
 ``frappe.model.workflow.apply_workflow``: the action must be a transition of the document's
@@ -37,6 +38,7 @@ FIELDS = (
 	"user",
 	"completed_by",
 	"completed_by_role",
+	"owner",
 	"creation",
 	"modified",
 )
@@ -74,8 +76,29 @@ def list_workflow_actions(
 	total = frappe.get_list(DOCTYPE, filters=filters, fields=[{"COUNT": "*", "as": "total"}], order_by="")[
 		0
 	].total
-	items = [{**row, "creation": _text(row.creation), "modified": _text(row.modified)} for row in rows]
+	owners = _full_names({row.owner for row in rows})
+	items = [
+		{
+			**row,
+			"owner_full_name": owners.get(row.owner) or row.owner,
+			"creation": _text(row.creation),
+			"modified": _text(row.modified),
+		}
+		for row in rows
+	]
 	return {"items": items, "total": total}
+
+
+def _full_names(users: set[str]) -> dict[str, str]:
+	"""{user: full name}, in one query."""
+	users = {u for u in users if u}
+	if not users:
+		return {}
+	return {
+		u.name: u.full_name
+		for u in frappe.get_all("User", filters={"name": ("in", list(users))}, fields=["name", "full_name"])
+		if u.full_name
+	}
 
 
 def _text(value) -> str | None:

@@ -28,7 +28,7 @@ own rules apply:
 
 ## Response
 
-Newest first; only the Workflow Action's own fields. `meta.total` counts every matching action, not
+Newest first; the Workflow Action's own fields, plus `owner_full_name`. `meta.total` counts every matching action, not
 only the page.
 
 ```json
@@ -44,6 +44,8 @@ only the page.
       "user": null,
       "completed_by": null,
       "completed_by_role": null,
+      "owner": "da1@iam.internal",
+      "owner_full_name": "Meseret Bekele",
       "creation": "2026-12-04 09:40:00.123456",
       "modified": "2026-12-04 09:40:00.123456"
     }
@@ -60,6 +62,7 @@ only the page.
 | `status` | `Open`, or `Completed` once someone acted. |
 | `user` | Frappe's per-user field; usually empty, since actions are by role. |
 | `completed_by`, `completed_by_role` | Who acted, and with which role, once `Completed`. |
+| `owner`, `owner_full_name` | The user whose save created the action (usually who submitted or last moved the document), and their full name (the user id when they have none). |
 | `creation`, `modified` | When the action was created and last changed. |
 
 Anything about the document itself (who it is about, where, who started it) is read from the document

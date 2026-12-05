@@ -123,7 +123,7 @@
        }
       ],
       "url": "{{base_url}}/api/v1/da-services/approvals?limit=50&start=0",
-      "description": "The Open Workflow Actions of any doctype with a Workflow whose permitted roles the caller holds, newest first. Each item is the Workflow Action's own fields: name, reference_doctype, reference_name, workflow_state, status, user, completed_by, completed_by_role, creation, modified."
+      "description": "The Open Workflow Actions of any doctype with a Workflow whose permitted roles the caller holds, newest first. Each item is the Workflow Action's own fields: name, reference_doctype, reference_name, workflow_state, status, user, completed_by, completed_by_role, owner, owner_full_name (the owner's full name), creation, modified."
      },
      "event": [
       {
@@ -139,7 +139,7 @@
          "});",
          "pm.test(\"items carry only the Workflow Action fields\", function () {",
          "  (body.data || []).forEach(function (i) {",
-         "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"creation\", \"modified\");",
+         "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"owner\", \"owner_full_name\", \"creation\", \"modified\");",
          "  });",
          "});",
          "const first = (body.data || [])[0];",
@@ -185,7 +185,7 @@
          "});",
          "pm.test(\"items carry only the Workflow Action fields\", function () {",
          "  (body.data || []).forEach(function (i) {",
-         "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"creation\", \"modified\");",
+         "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"owner\", \"owner_full_name\", \"creation\", \"modified\");",
          "  });",
          "});",
          "if ((body.data || []).length) { pm.collectionVariables.set(\"workflow_action_id\", body.data[0].name); }",
@@ -223,7 +223,7 @@
          "});",
          "pm.test(\"items carry only the Workflow Action fields\", function () {",
          "  (body.data || []).forEach(function (i) {",
-         "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"creation\", \"modified\");",
+         "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"owner\", \"owner_full_name\", \"creation\", \"modified\");",
          "  });",
          "});",
          "if ((body.data || []).length) { pm.collectionVariables.set(\"workflow_action_id\", body.data[0].name); }"

@@ -81,9 +81,16 @@ class TestWorkflowActions(IntegrationTestCase):
 				"user",
 				"completed_by",
 				"completed_by_role",
+				"owner",
+				"owner_full_name",
 				"creation",
 				"modified",
 			},
+		)
+		# The actions were inserted as Administrator.
+		self.assertEqual(
+			(item["owner"], item["owner_full_name"]),
+			("Administrator", frappe.db.get_value("User", "Administrator", "full_name") or "Administrator"),
 		)
 		self.assertEqual(
 			(item["reference_doctype"], item["reference_name"], item["workflow_state"], item["status"]),

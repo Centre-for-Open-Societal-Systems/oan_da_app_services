@@ -29,7 +29,8 @@ def list_workflow_actions(**kwargs):
 
 	Response (the Workflow Action fields only):
 		{"data": [{"name", "reference_doctype", "reference_name", "workflow_state", "status",
-		           "user", "completed_by", "completed_by_role", "creation", "modified"}],
+		           "user", "completed_by", "completed_by_role", "owner", "owner_full_name",
+		           "creation", "modified"}],
 		 "meta": {"total": 12, "limit": 50, "start": 0}}
 
 	403 without read permission on Workflow Action (Desk User).
