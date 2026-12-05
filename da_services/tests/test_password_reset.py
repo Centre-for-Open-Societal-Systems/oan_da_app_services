@@ -68,10 +68,10 @@ class TestPasswordReset(IntegrationTestCase):
 		self.revoke = MagicMock()
 		self.sms_configured = MagicMock(return_value=False)  # OAN Messaging: off unless a test says so
 		self.enqueue = MagicMock()
-		self.send_sms_now = MagicMock()
+		self.send_sms = MagicMock()
 		for target, mock in (
-			("da_services.services.password_reset.send_now.is_configured", self.sms_configured),
-			("da_services.services.password_reset.send_now.send_sms_now", self.send_sms_now),
+			("da_services.services.password_reset.sms_enabled", self.sms_configured),
+			("da_services.services.password_reset.send_sms", self.send_sms),
 			("da_services.services.password_reset.frappe.enqueue", self.enqueue),
 			("da_services.services.password_reset.keycloak_admin.set_password", self.set_password),
 			("da_services.services.password_reset.keycloak_admin.end_session", self.end_session),
@@ -177,13 +177,11 @@ class TestPasswordReset(IntegrationTestCase):
 		self.assertIsNotNone(job["expires_at"].tzinfo)
 		self.assertLessEqual((job["expires_at"] - job["issued_at"]).total_seconds(), 5 * 60)
 
-		# The job hands the SMS to the connector as an otp message keyed by the delivery id.
+		# The job hands the SMS straight to OAN Messaging's send_sms hook (never the outbox).
 		job.pop("queue"), job.pop("enqueue_after_commit")
 		svc.send_otp_sms(**job)
-		sent = self.send_sms_now.call_args.kwargs
-		self.assertEqual(
-			(sent["idempotency_key"], sent["recipient"], sent["purpose"], sent["text"]),
-			(job["delivery_id"], self.user.mobile, "otp", job["text"]),
+		self.send_sms.assert_called_once_with(
+			receiver_list=[self.user.mobile], msg=job["text"], success_msg=False
 		)
 
 		out, _status = self._call(api.verify, username=self.user.username, otp=otp, new_password=NEW)
@@ -191,7 +189,7 @@ class TestPasswordReset(IntegrationTestCase):
 		self.set_password.assert_called_once_with(self.user.username, NEW)
 
 	def test_a_failed_sms_is_logged_without_the_code(self):
-		self.send_sms_now.side_effect = RuntimeError("OAN said no")
+		self.send_sms.side_effect = RuntimeError("OAN said no")
 		with patch("da_services.services.password_reset.frappe.log_error") as log_error:
 			svc.send_otp_sms(
 				delivery_id="d-1",

@@ -15,7 +15,7 @@ FROM frappe/build:${FRAPPE_BRANCH} AS builder
 ARG FRAPPE_BRANCH=version-16
 ARG FRAPPE_PATH=https://github.com/frappe/frappe
 # JSON list of {"url": ..., "branch": ...} installed before the app itself.
-ARG EXTRA_APPS_JSON='[{"url": "https://github.com/Centre-for-Open-Societal-Systems/oan_auth_service", "branch": "develop"}, {"url": "https://github.com/Centre-for-Open-Societal-Systems/oan_messaging_connector", "branch": "develop"}]'
+ARG EXTRA_APPS_JSON='[{"url": "https://github.com/Centre-for-Open-Societal-Systems/oan_auth_service", "branch": "develop"}, {"url": "https://github.com/Centre-for-Open-Societal-Systems/oan_messaging_service", "branch": "develop"}]'
 # Commit(s) the EXTRA_APPS_JSON branches point at, resolved by CI. Only used to invalidate
 # the cached bench layer: without it a new oan_auth_service commit is never picked up.
 ARG APPS_REVISION=""

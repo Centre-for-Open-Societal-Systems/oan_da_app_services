@@ -61,21 +61,20 @@ All of these are set in DA Services Settings > Password Reset.
 
 ### Fixed OTP and SMS
 
-OTPs are sent by SMS through **OAN Messaging**, using the `oan_messaging_connector` app (a
+OTPs are sent by SMS through **OAN Messaging**, using the `oan_messaging_service` app (a
 `required_apps` entry of DA Services):
 
 - With **Use Fixed OTP** off (the default), each OTP is a random 6-digit code. `_new_otp` enqueues
-  `send_otp_sms` on the `short` queue **after the OTP row commits**. The job calls the connector's
-  `send_sms_now` with purpose `otp`, a fresh UUID4 as the idempotency key, the user's `mobile_no`, and an
-  expiry equal to the OTP's own expiry (**OTP Valid Minutes**; settings refuse more than 30, the OAN
-  Messaging limit for `otp` messages). The SMS text is one part:
+  `send_otp_sms` on the `short` queue **after the OTP row commits**. The job calls OAN Messaging's
+  `sms_hook.send_sms` directly with the user's `mobile_no`; OTPs never go through the outbox, since it
+  stores the text. **OTP Valid Minutes** is at most 30. The SMS text is one part:
   "Your OpenAgriNet password code is 123456. It expires in 5 minutes. Do not share it."
 - The code is never stored: it exists only in the job's arguments. A failed send is written to the Error
   Log with the delivery id, never the number or the code; the user asks for a new code.
 - A success response means the SMS job was queued, not that the SMS was delivered.
-- If OAN Messaging is disabled or not configured on the site (**OAN Messaging Settings**, or
-  `oan_messaging_enabled` / `oan_messaging_base_url` / `oan_messaging_token` in `site_config.json`),
-  every endpoint answers `503 SERVICE_UNAVAILABLE`.
+- If OAN Messaging is disabled or its SMS credentials are not set on the site (**OAN Messaging
+  Settings**: Enabled, client secret, certificate and key), every endpoint answers
+  `503 SERVICE_UNAVAILABLE`.
 - A `mobile_no` that is not an Ethiopian mobile number (`09…`, `07…`, `+2519…`, `+2517…`) is refused with
   `400 NO_MOBILE`, since OAN Messaging would not accept it.
 - A request inside **OTP Resend Seconds** keeps the open OTP and sends no new SMS.

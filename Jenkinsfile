@@ -20,6 +20,8 @@ pipeline {
         // resolved to a commit at build time so a new commit there rebuilds the bench layer.
         AUTH_APP_URL    = 'https://github.com/Centre-for-Open-Societal-Systems/oan_auth_service'
         AUTH_APP_BRANCH = 'develop'
+        MSG_APP_URL     = 'https://github.com/Centre-for-Open-Societal-Systems/oan_messaging_service'
+        MSG_APP_BRANCH  = 'develop'
         // develop is also installed on the oan_dev k3s node (stage "develop → oan_dev (helm)"), from the same
         // image pushed again under this repository with the tag <__version__>-develop.<build>.
         ECR_REPO        = 'eoan/oan-da-services/da-services'
@@ -93,6 +95,11 @@ pipeline {
                     if (!env.AUTH_APP_REV) {
                         error("Cannot resolve ${env.AUTH_APP_URL} ${env.AUTH_APP_BRANCH}")
                     }
+                    env.MSG_APP_REV = sh(returnStdout: true,
+                        script: 'git ls-remote "$MSG_APP_URL" "refs/heads/$MSG_APP_BRANCH" | cut -f1').trim()
+                    if (!env.MSG_APP_REV) {
+                        error("Cannot resolve ${env.MSG_APP_URL} ${env.MSG_APP_BRANCH}")
+                    }
                 }
                 withCredentials([sshUserPrivateKey(
                     credentialsId: 'da-node-ssh-key',
@@ -109,9 +116,11 @@ tar -czf - . | ssh -o StrictHostKeyChecking=no -i "$SSH_KEY" "$SSH_USER@$DA_NODE
 
 ssh -o StrictHostKeyChecking=no -i "$SSH_KEY" "$SSH_USER@$DA_NODE" \
     bash -s -- "$BUILD_DIR" "$FULL_IMAGE" "$IMAGE_REPO:$TARGET_ENV" "$GIT_SHA" \
-        "$AUTH_APP_URL" "$AUTH_APP_BRANCH" "$AUTH_APP_REV" <<'ENDSSH'
+        "$AUTH_APP_URL" "$AUTH_APP_BRANCH" "$AUTH_APP_REV" \
+        "$MSG_APP_URL" "$MSG_APP_BRANCH" "$MSG_APP_REV" <<'ENDSSH'
 set -euo pipefail
 CTX="$1"; IMAGE="$2"; MOVING="$3"; COMMIT="$4"; AUTH_URL="$5"; AUTH_BRANCH="$6"; AUTH_REV="$7"
+MSG_URL="$8"; MSG_BRANCH="$9"; MSG_REV="${10}"
 
 # The build shares the root disk with k3s, and kubelet starts evicting pods below 10% free.
 avail_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
@@ -121,16 +130,18 @@ if [ "$avail_gb" -lt 15 ]; then
     exit 1
 fi
 
-APPS_JSON=$(printf '[{"url": "%s", "branch": "%s"}]' "$AUTH_URL" "$AUTH_BRANCH")
-echo "Building $IMAGE (da_services $COMMIT, oan_auth_service $AUTH_BRANCH@$AUTH_REV)"
+APPS_JSON=$(printf '[{"url": "%s", "branch": "%s"}, {"url": "%s", "branch": "%s"}]' \
+    "$AUTH_URL" "$AUTH_BRANCH" "$MSG_URL" "$MSG_BRANCH")
+echo "Building $IMAGE (da_services $COMMIT, oan_auth_service $AUTH_BRANCH@$AUTH_REV, oan_messaging_service $MSG_BRANCH@$MSG_REV)"
 sudo docker build --pull \
     -t "$IMAGE" \
     -t "$MOVING" \
     --build-arg "EXTRA_APPS_JSON=$APPS_JSON" \
-    --build-arg "APPS_REVISION=$AUTH_REV" \
+    --build-arg "APPS_REVISION=$AUTH_REV-$MSG_REV" \
     --label "org.opencontainers.image.revision=$COMMIT" \
     --label "org.opencontainers.image.source=https://github.com/Centre-for-Open-Societal-Systems/oan_da_app_services" \
     --label "oan.auth-service.revision=$AUTH_REV" \
+    --label "oan.messaging-service.revision=$MSG_REV" \
     "$CTX"
 rm -rf "$CTX"
 ENDSSH
