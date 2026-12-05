@@ -70,7 +70,7 @@ Authorization: Bearer <same token>
 
 All routes return the A2C JSON body unchanged inside the DA success envelope (`data` = full upstream object). Empty loan lists are forwarded as-is.
 
-Errors: blank Settings domain → **400**; A2C **401** → auth error; A2C **403** / **404** → permission / not found; other A2C 4xx → same status with `UPSTREAM_REJECTED`; connection / A2C 5xx → **503** (or **502** when status is unknown).
+Errors: blank Settings domain → **503** `SERVICE_UNAVAILABLE` (logged for ops); A2C **401** → auth error; A2C **403** / **404** → permission / not found; other A2C 4xx → same status with `UPSTREAM_REJECTED`; connection / A2C 5xx → **503** (or **502** when status is unknown). Non-JSON gateway error pages keep the upstream HTTP status (not mis-mapped to 503).
 
 ## Out of scope
 

@@ -118,6 +118,26 @@ class TestHttpA2CListLoanApplications(unittest.TestCase):
 		self.assertEqual(args[0], f"{BASE}/v1/leads/LD-0345/credit-info")
 		self.assertEqual(kwargs["headers"]["Authorization"], "Bearer fe-token")
 
+	def test_error_status_preserved_without_json(self):
+		for code in (401, 403, 404):
+			with self.subTest(status=code):
+				with patch("da_services.integrations.a2c.client.requests.get") as get:
+					get.return_value = FakeResponse(
+						code,
+						body=ValueError("No JSON"),
+						text="<html>gateway</html>",
+					)
+					with self.assertRaises(A2CError) as ctx:
+						self.client.list_loan_applications("FR-123")
+				self.assertEqual(ctx.exception.status_code, code)
+
+	def test_non_json_success_is_502(self):
+		with patch("da_services.integrations.a2c.client.requests.get") as get:
+			get.return_value = FakeResponse(200, body=ValueError("No JSON"), text="oops")
+			with self.assertRaises(A2CError) as ctx:
+				self.client.list_loan_applications("FR-123")
+		self.assertEqual(ctx.exception.status_code, 502)
+
 
 class TestA2CFactorySettings(IntegrationTestCase):
 	def setUp(self):
@@ -138,7 +158,7 @@ class TestA2CFactorySettings(IntegrationTestCase):
 		frappe.clear_cache()
 		with self.assertRaises(A2CError) as ctx:
 			get_a2c_client()
-		self.assertEqual(ctx.exception.status_code, 400)
+		self.assertEqual(ctx.exception.status_code, 503)
 		self.assertIn("A2C API Domain", str(ctx.exception))
 
 	def test_factory_builds_http_client(self):
@@ -166,14 +186,17 @@ class TestCreditApplicationsApi(IntegrationTestCase):
 		reset_client()
 		frappe.local.response = frappe._dict()
 
-	def test_blank_settings_domain_is_validation_error(self):
+	def test_blank_settings_domain_is_service_unavailable(self):
 		with patch(
 			"da_services.api.v1.credit.get_a2c_client",
-			side_effect=A2CError("DA Services Settings: set A2C API Domain", status_code=400),
+			side_effect=A2CError("DA Services Settings: set A2C API Domain", status_code=503),
 		):
-			body = self.api.list_farmer_credit_applications("FR-123")
-		self.assertEqual(error_code(body), "VALIDATION_ERROR")
-		self.assertIn("A2C API Domain", body.get("message") or "")
+			with patch("da_services.api.v1.credit.frappe.log_error") as log_error:
+				body = self.api.list_farmer_credit_applications("FR-123")
+		self.assertEqual(error_code(body), "SERVICE_UNAVAILABLE")
+		self.assertEqual(frappe.response.get("http_status_code"), 503)
+		log_error.assert_called_once()
+		self.assertEqual(log_error.call_args.kwargs.get("title"), "A2C is not configured")
 
 	def test_a2c_403_is_permission_denied(self):
 		client = Mock()

@@ -20,8 +20,6 @@ def credit_error_response(exc: A2CError):
 	"""Map A2C errors so config/authz/not-found are distinct from outages."""
 	status = exc.status_code or 0
 
-	if status == 400:
-		frappe.throw(str(exc) or _("A2C is not configured."), frappe.ValidationError)
 	if status == 401:
 		frappe.throw(_("A2C authentication failed. Sign in again."), frappe.AuthenticationError)
 	if status == 403:
@@ -29,16 +27,20 @@ def credit_error_response(exc: A2CError):
 	if status == 404:
 		frappe.throw(_("Credit record not found."), frappe.DoesNotExistError)
 
-	frappe.log_error(title="A2C Credit Applications Failed", message=str(exc))
+	# Blank Settings / upstream 5xx / network: ops signal + FE outage.
 	if status >= 500:
+		title = "A2C is not configured" if "A2C API Domain" in str(exc) else "A2C Credit Applications Failed"
+		frappe.log_error(title=title, message=str(exc))
 		frappe.response["http_status_code"] = 503
 		return error_response(str(UNAVAILABLE_MESSAGE), "SERVICE_UNAVAILABLE")
 
-	# Other upstream 4xx (e.g. 409/422): keep A2C status, do not call it an outage.
+	# Other upstream 4xx (e.g. 400/409/422): keep A2C status, do not call it an outage.
 	if 400 <= status < 500:
+		frappe.log_error(title="A2C Credit Applications Failed", message=str(exc))
 		frappe.response["http_status_code"] = status
 		return error_response(str(exc) or str(UNAVAILABLE_MESSAGE), "UPSTREAM_REJECTED")
 
+	frappe.log_error(title="A2C Credit Applications Failed", message=str(exc))
 	frappe.response["http_status_code"] = 502
 	return error_response(str(UNAVAILABLE_MESSAGE), "BAD_GATEWAY")
 

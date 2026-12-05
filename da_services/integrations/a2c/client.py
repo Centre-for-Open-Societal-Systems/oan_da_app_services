@@ -66,6 +66,10 @@ class HttpA2CClient:
 		except (requests.ConnectionError, requests.Timeout) as exc:
 			raise A2CError(str(exc), status_code=503) from exc
 
+		# Status first so HTML/non-JSON gateway errors keep 401/403/404 (not 502).
+		if response.status_code >= 400:
+			raise A2CError(f"A2C HTTP {response.status_code}", status_code=response.status_code)
+
 		try:
 			body = response.json()
 		except ValueError as exc:
@@ -74,13 +78,7 @@ class HttpA2CClient:
 				status_code=502,
 			) from exc
 
-		if response.status_code < 400:
-			return body if isinstance(body, dict) else {"data": body}
-
-		detail = ""
-		if isinstance(body, dict):
-			detail = str(body.get("message") or body.get("error") or "")
-		raise A2CError(detail or f"A2C HTTP {response.status_code}", status_code=response.status_code)
+		return body if isinstance(body, dict) else {"data": body}
 
 
 def get_a2c_client() -> HttpA2CClient:
@@ -89,7 +87,8 @@ def get_a2c_client() -> HttpA2CClient:
 	try:
 		base_url = base_url_from_domain(settings.get("a2c_api_domain"), "A2C API Domain")
 	except StaffAPIError as exc:
-		raise A2CError(str(exc), status_code=400) from exc
+		# Missing Settings is a site config gap (ops), not bad caller input.
+		raise A2CError(str(exc), status_code=503) from exc
 
 	# Rebuild when Settings domain changes (cache is per process).
 	if cached_client is not None and cached_client.base_url == base_url:

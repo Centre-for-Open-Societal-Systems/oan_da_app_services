@@ -216,12 +216,12 @@ Captured for `LD-0345`:
 
 | HTTP | When | FE action |
 | --- | --- | --- |
-| 400 | Blank `farmer_id` / `application_id` / `lead_id`, or A2C API Domain not set | Fix caller / ask ops to set **A2C API Domain**. |
+| 400 | Blank `farmer_id` / `application_id` / `lead_id` (caller input) | Fix the request. |
 | 401 | Missing/expired SSO token, or A2C auth failure | Re-run SSO login; show sign-in again. |
 | 403 | A2C refused this farmer/application for the caller | Show not allowed; do not retry as an outage. |
 | 404 | A2C reported not found | Show empty / not found. |
 | 4xx (other) | A2C client error (`UPSTREAM_REJECTED`) | Show A2C message; do not treat as downtime. |
-| 502 / 503 | A2C unreachable or upstream 5xx | Show “Access to Credit is unavailable. Try again shortly.” |
+| 502 / 503 | Blank **A2C API Domain**, A2C unreachable, or upstream 5xx | Show “Access to Credit is unavailable. Try again shortly.” Ops: set Desk **A2C API Domain**. |
 
 ## Do not
 
