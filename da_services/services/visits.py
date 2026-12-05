@@ -29,6 +29,7 @@ from da_services.da_services.doctype.da_visit.da_visit import (
 from da_services.services import constants as C
 from da_services.services import storage
 from da_services.services import visit_specializations as spec_svc
+from da_services.services.utils import STORAGE_SETTINGS_DOCTYPE
 
 # Keep in sync with da_services.api.router.PREFIX (avoid importing the API layer here).
 _API_PREFIX = "/api/v1/da-services"
@@ -404,8 +405,8 @@ DEFAULT_EVIDENCE_MAX_MB = 10
 
 
 def _evidence_max_bytes() -> int:
-	"""Max evidence size from DA Services Settings; default 10 MB when unset or non-positive."""
-	settings = frappe.get_cached_doc("DA Services Settings")
+	"""Max evidence size from DA Storage Settings; default 10 MB when unset or non-positive."""
+	settings = frappe.get_cached_doc(STORAGE_SETTINGS_DOCTYPE)
 	mb = settings.get("da_evidence_max_mb")
 	try:
 		mb_int = int(mb) if mb not in (None, "") else 0

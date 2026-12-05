@@ -978,7 +978,7 @@
               ]
             },
             "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments",
-            "description": "multipart/form-data. Rate limit: 60/min per user. Accepted: JPG/PNG/WEBP/PDF/MP3 (voice). CLI uses fixtures/plot.png; in Postman Desktop pick a local file if needed.\n\nStores the blob in Frappe private File or Garage (S3) per DA Services Settings.use_external_storage. Response includes view_url for open/download."
+            "description": "multipart/form-data. Rate limit: 60/min per user. Accepted: JPG/PNG/WEBP/PDF/MP3 (voice). CLI uses fixtures/plot.png; in Postman Desktop pick a local file if needed.\n\nStores the blob in Frappe private File or Garage (S3) per DA Storage Settings.use_external_storage. Response includes view_url for open/download."
           },
           "response": []
         },

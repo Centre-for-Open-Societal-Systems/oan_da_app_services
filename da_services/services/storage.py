@@ -14,7 +14,7 @@ import frappe
 from botocore.config import Config as BotocoreConfig
 from frappe.utils import cint
 
-from da_services.services.utils import SETTINGS_DOCTYPE
+from da_services.services.utils import STORAGE_SETTINGS_DOCTYPE
 
 S3_URI_PREFIX = "s3://"
 
@@ -185,6 +185,6 @@ def _s3_client(settings):
 
 def _get_settings():
 	try:
-		return frappe.get_cached_doc(SETTINGS_DOCTYPE)
+		return frappe.get_cached_doc(STORAGE_SETTINGS_DOCTYPE)
 	except frappe.DoesNotExistError:
 		return None

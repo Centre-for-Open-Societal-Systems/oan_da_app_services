@@ -869,7 +869,7 @@ document.
 10. **ODK**: form ids/versions, context fields, Central status interface, duplicate keys.
 11. **Leave policy**: entitlements, accrual, carry-over per leave type (ATI policy).
 12. **KPI set**: the approved five KPIs behind 30/25/20/15/10 and the Data Accuracy KPI formula inputs.
-13. **Attachments**: dual-mode storage is Settings-backed (`use_external_storage` + S3 fields on DA Services Settings → Garage/S3 for new DA-owned blobs; legacy private Files remain readable). Retention and anonymisation rules for photos/GPS (ATI/MoA policy) are still open.
+13. **Attachments**: dual-mode storage is Settings-backed (`use_external_storage` + S3 fields on DA Storage Settings → Garage/S3 for new DA-owned blobs; legacy private Files remain readable). Retention and anonymisation rules for photos/GPS (ATI/MoA policy) are still open.
 14. **Route prefix**: `/api/v1/da-services/` agreed with Pushkar; API doc to follow this model.
 15. **Priority list source** *(UI)*: which system raises "Armyworm infestation" style alerts for the planner (Agrilearn, ODK survey result, plant-health signal, Supervisor flag)?
 16. **Voucher flag** *(UI)*: "Input voucher redeemed this season" comes from which system?

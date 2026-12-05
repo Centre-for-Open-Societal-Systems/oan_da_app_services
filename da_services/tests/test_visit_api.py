@@ -662,18 +662,18 @@ class TestVisitAPI(IntegrationTestCase):
 			svc.add_attachment(v["name"], content=_png("red"), filename="script.exe")
 		with self.assertRaises(frappe.ValidationError):  # not a PDF inside
 			svc.add_attachment(v["name"], content=b"hello", filename="doc.pdf")
-		settings = frappe.get_single("DA Services Settings")
+		settings = frappe.get_single("DA Storage Settings")
 		previous = settings.da_evidence_max_mb
 		settings.da_evidence_max_mb = 1
 		settings.save(ignore_permissions=True)
-		frappe.clear_cache(doctype="DA Services Settings")
+		frappe.clear_cache(doctype="DA Storage Settings")
 		try:
 			with self.assertRaises(frappe.ValidationError):  # over the size limit
 				svc.add_attachment(v["name"], content=b"\x00" * (1024 * 1024 + 1), filename="big.pdf")
 		finally:
 			settings.da_evidence_max_mb = previous if previous not in (None, "", 0) else 10
 			settings.save(ignore_permissions=True)
-			frappe.clear_cache(doctype="DA Services Settings")
+			frappe.clear_cache(doctype="DA Storage Settings")
 		with self.assertRaises(frappe.ValidationError):  # PDF header but no PDF inside
 			svc.add_attachment(v["name"], content=b"%PDF-1.4 minimal", filename="cert.pdf")
 		row = svc.add_attachment(v["name"], content=_pdf(), filename="cert.pdf", kind="Document")

@@ -278,7 +278,7 @@ visitsCompleted "14 / 16", farmersReached, advisoriesIssued, issuesRaised, follo
 | Header | `GET /visits/{id}` | ours |
 | Save draft | device (`visit-outcome:{id}` draft key) | device |
 | Submit visit report | `POST /visits/{id}/submit {purpose, farmer_response, observed, advice_given, inputs_actions, next_action {type: Follow-up visit / Task / None, note, date}, evidence[] file ids, client_op_id}` → `physical_status = Physical Visit Complete`; server creates the follow-up `DA Task` and, for a follow-up visit, a Planned `DA Visit` | ours |
-| Evidence upload (geo-tagged) | `POST /visits/{id}/attachments` (multipart + `lat, lng, captured_at, content_hash, kind`; JPG/PNG/WEBP/PDF/MP3) → row with `file` pointer + `view_url` | ours: DA Visit Attachment (Frappe File or Garage per Settings) |
+| Evidence upload (geo-tagged) | `POST /visits/{id}/attachments` (multipart + `lat, lng, captured_at, content_hash, kind`; JPG/PNG/WEBP/PDF/MP3) → row with `file` pointer + `view_url` | ours: DA Visit Attachment (Frappe File or Garage per DA Storage Settings) |
 | Open / download evidence | `GET /visits/{id}/attachments/{attachment_name}/view[?download=1]` → raw file | ours; Visit DocPerm; streams File or Garage bytes |
 | Weekly activity report | `GET /reports/activity?week=2026-W26` → `{visits_completed, visits_planned, farmers_reached, advisories_issued, issues_raised, follow_ups, outcomes[]}` | derived from DA Visit, DA Task, DA Grievance Link, DA Internal Issue |
 | Export | `GET /reports/activity/export?week=&format=pdf|xlsx` | ours |
