@@ -582,8 +582,9 @@ Registry. Access is Role DocPerm + User Permissions on Region / Zone / Woreda / 
 ```
 
 `agent` is the full name of the assignment's `user`, and `assigned_by` is the full name of its `owner`.
-`assignment_status` is `state`, and `geofence` is `geofence_result`. Four fields are fixed for now: `farmers` is 0,
-`status` is `Active`, `mode` is `Automatic`, and `geofence_reason` and `flagged` are null. `meta.total` counts every
+`assignment_status` is `state`, and `geofence` is `geofence_result`. `farmers` is the DA Kebele `farmer_count` of the row's
+Kebele, else the sum over its Woreda's Kebeles, else its Region's (0 with none; the daily farmer count sync fills
+DA Kebele from the Farmer Registry). Three fields are fixed for now: `status` is `Active`, `mode` is `Automatic`, and `geofence_reason` and `flagged` are null. `meta.total` counts every
 matching row, not just the current page.
 
 **Assign** — `POST /api/v1/da-services/assignments` → 201, `data` is one row in the list shape above.
