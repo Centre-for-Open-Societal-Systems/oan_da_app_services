@@ -207,9 +207,9 @@ for a farmer it should say Farmer Registry.
 
 | Element | Fields | API | Source |
 |---|---|---|---|
-| Active credit application | `ref, lender, amount, tenure, product, currentStage (0–4), stages[] {at, actor}`; stages Submitted / Document review / Credit assessment / Final approval / Disbursement | `GET /farmers/{id}/credit-applications` | Credit service (partner bank), mirrored read-only; **no contract yet** |
-| New credit application | `product (Seasonal input loan / Livestock working capital / Irrigation equipment)`, `amount`, `tenure (6/12/18/24)`, `purpose`, `docs[]`; requires farmer Fayda `Verified` and active consent | `POST /farmers/{id}/credit-applications` (+ `client_op_id`, offline queue) | ours: `DA Credit Application Link` (new, §3) → Credit service |
-| Documents / Add note / Statement buttons | bank-mirrored record | `GET .../credit-applications/{ref}/documents` | Credit service |
+| Active credit application | A2C loan list row fields as returned (`application_id`, `status`, `stage_label`, `loan_amount`, `bank`, `farmer_id`, …) | `GET /farmers/{id}/credit-applications` | A2C pass-through (DA-345); FE sends A2C `farmer_id` (`FR-…`); host = Settings `a2c_api_domain` |
+| New credit application | `product (Seasonal input loan / Livestock working capital / Irrigation equipment)`, `amount`, `tenure (6/12/18/24)`, `purpose`, `docs[]`; requires farmer Fayda `Verified` and active consent | `POST /farmers/{id}/credit-applications` (+ `client_op_id`, offline queue) | **not implemented** |
+| Documents / Add note / Statement buttons | bank-mirrored record | `GET .../credit-applications/{ref}/documents` | **not implemented** |
 | Marketplace: record a service payment `{service (6-item catalogue), category, provider, date, payee, amount, method (Mobile money / Bank transfer / Cash (receipted)), notes}` | `POST /farmers/{id}/service-payments` | ours: `DA Service Payment` (new, §3); gateway WIP, no funds move |
 
 ### 2.6 Plan a visit (modal; from profile, planner, priority list)
@@ -652,7 +652,7 @@ permission or an out-of-scope Link → 403.
 | 5 | `GET /farmers`, `GET /farmers/{id}`, `/plots`, `/crops`, `/documents`, `/check-duplicate`, `GET /farmers/priority` | farmers, planner | Nikky (Farmer Registry adapter) |
 | 6 | `POST /farmers` | register farmer | Nikky |
 | 7 | `GET/POST /farmers/{id}/advisory-notes`, `POST /farmers/{id}/change-requests`, `GET /farmers/{id}/consents`, `POST .../withdraw` | farmer profile | Nikky |
-| 8 | `GET/POST /farmers/{id}/credit-applications`, `POST /farmers/{id}/service-payments` | services | later (no contracts) |
+| 8 | `GET /farmers/{id}/credit-applications` (POST credit + service-payments later) | services Credit tile | DA-345 A2C pass-through GET; POST still later |
 | 9 | `GET /visits`, `GET /visits/{id}`, `POST /visits`, `/reschedule`, `/start`, `/submit`, `/attachments` | visits | Nikky |
 | 10 | `GET /tasks`, `POST /tasks/{id}/done` | dashboard tasks | Nikky |
 | 11 | `GET /reports/activity`, `/export` | outcome page | Nikky |

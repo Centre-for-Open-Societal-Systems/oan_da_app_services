@@ -1,0 +1,141 @@
+{
+  "info": {
+    "_postman_id": "oan-da-a2c",
+    "name": "OAN DA A2C",
+    "description": "DA Services Credit pass-through (DA-345). Always sign in with POST /api/v1/da-services/sso/login (username, password, key) so the same Keycloak Bearer reaches A2C. GET farmers/{id}/credit-applications forwards farmer_id to A2C /v1/loan-applications. Set A2C API Domain on DA Services Settings. Authorization: Bearer {{access_token}}. Guide: docs/a2c-integration.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8200" },
+    { "key": "usr", "value": "" },
+    { "key": "pwd", "value": "" },
+    { "key": "sso_key", "value": "agent" },
+    { "key": "access_token", "value": "" },
+    { "key": "csrf_token", "value": "" },
+    { "key": "farmer_id", "value": "FR-851263989531" }
+  ],
+  "item": [
+    {
+      "name": "0. Sign in",
+      "item": [
+        {
+          "name": "SSO Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('SSO Login returns 200', function () { pm.response.to.have.status(200); });",
+                  "const jsonData = pm.response.json() || {};",
+                  "const payload = jsonData.data || {};",
+                  "pm.test('SSO Login returns access_token', function () {",
+                  "  pm.expect(payload.access_token, 'data.access_token').to.be.a('string').and.not.empty;",
+                  "});",
+                  "function save(key, value) {",
+                  "  if (!value) return;",
+                  "  pm.collectionVariables.set(key, value);",
+                  "  if (pm.environment.name) pm.environment.set(key, value);",
+                  "}",
+                  "save('access_token', payload.access_token);",
+                  "save('csrf_token', payload.csrf_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{usr}}\",\n  \"password\": \"{{pwd}}\",\n  \"key\": \"{{sso_key}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/sso/login",
+            "description": "Required. Keycloak login through OAN IAM. Set usr, pwd, sso_key in the environment (agent). Local /api/v1/auth/login tokens are rejected by A2C."
+          },
+          "response": [
+            {
+              "name": "SSO Login success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  { "key": "Accept", "value": "application/json" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{base_url}}/api/v1/da-services/sso/login",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"username\": \"{{usr}}\",\n  \"password\": \"{{pwd}}\",\n  \"key\": \"{{sso_key}}\"\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"access_token\": \"ACCESS_TOKEN\",\n    \"csrf_token\": \"CSRF_TOKEN\",\n    \"user\": {\n      \"user\": \"user@iam.internal\",\n      \"roles\": [\"Development Agent\"]\n    }\n  },\n  \"meta\": { \"api_version\": \"v1\" },\n  \"request_id\": \"00000000-0000-4000-8000-000000000001\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Credit applications",
+      "item": [
+        {
+          "name": "GET credit-applications",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Has upstream payload', function () {",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/credit-applications",
+            "description": "Pass-through to A2C GET /v1/loan-applications?farmer_id=. Forwards the SSO Bearer. Response data is the A2C JSON body."
+          },
+          "response": [
+            {
+              "name": "Empty loan list",
+              "originalRequest": {
+                "method": "GET",
+                "header": [{ "key": "Accept", "value": "application/json" }],
+                "url": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/credit-applications"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"status\": \"success\",\n    \"message\": \"Loan applications retrieved successfully\",\n    \"data\": [],\n    \"pagination\": {\n      \"page\": 1,\n      \"limit\": 20,\n      \"total\": 0,\n      \"total_pages\": 0,\n      \"has_next\": false\n    },\n    \"meta\": {},\n    \"request_id\": \"00000000-0000-4000-8000-000000000002\"\n  },\n  \"meta\": { \"api_version\": \"v1\" },\n  \"request_id\": \"00000000-0000-4000-8000-000000000003\"\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
