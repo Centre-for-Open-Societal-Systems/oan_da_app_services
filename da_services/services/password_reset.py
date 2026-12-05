@@ -7,10 +7,10 @@ user's Keycloak, Frappe and oan_auth sessions.
 Settings: DA Services Settings > Password Reset (login option, OTP validity, attempts, resend
 window, timeouts). The Keycloak realm comes only from there, never from the caller.
 
-OTP: a random 6-digit code sent by SMS through OAN Messaging (``oan_messaging_connector``
-``send_sms_now``), from a job enqueued after the OTP row commits; the code lives only in that
+OTP: a random 6-digit code sent by SMS through OAN Messaging (``oan_messaging_service``
+``sms_hook.send_sms``), from a job enqueued after the OTP row commits; the code lives only in that
 job's arguments, and only an HMAC of it is stored. ``use_fixed_otp`` (development only) makes
-every OTP ``fixed_otp`` and sends nothing. With neither (connector disabled or not configured)
+every OTP ``fixed_otp`` and sends nothing. With neither (OAN Messaging disabled or not configured)
 the APIs answer 503.
 
 Forgot (signed out, row purpose ``Reset``):
@@ -51,8 +51,9 @@ from frappe.utils import (
 )
 from frappe.utils.password import get_decrypted_password, get_encryption_key, set_encrypted_password
 from oan_auth_service.api.v1.auth import revoke_all_for_user
-from oan_messaging_connector import send_now
-from oan_messaging_connector.sms import clean_mobile
+from oan_messaging_service.outbox import enabled as sms_enabled
+from oan_messaging_service.sms import clean_mobile
+from oan_messaging_service.sms_hook import send_sms
 
 from da_services.da_services.doctype.da_password_reset_otp.da_password_reset_otp import (
 	DOCTYPE,
@@ -116,7 +117,7 @@ def _otp_hash(user: str, otp: str) -> str:
 
 def _sms_available() -> bool:
 	try:
-		return send_now.is_configured()
+		return sms_enabled()
 	except Exception:
 		frappe.log_error(title="Password reset: OAN Messaging settings unreadable")
 		return False
@@ -130,7 +131,7 @@ def _aware(value: datetime) -> datetime:
 def _new_otp(cfg: Config, *, mobile: str, issued_at: datetime, expires_at: datetime) -> str:
 	"""Create the OTP and, unless it is the fixed development OTP, send it by SMS to ``mobile``.
 
-	The SMS goes through ``oan_messaging_connector.send_now.send_sms_now`` from a job enqueued
+	The SMS goes through ``oan_messaging_service.sms_hook.send_sms`` from a job enqueued
 	after the transaction commits, so no SMS leaves for an OTP row that was rolled back, and the
 	code is never written to the database (only in the job's arguments).
 	"""
@@ -160,17 +161,10 @@ def send_otp_sms(
 	*, delivery_id: str, mobile: str, text: str, issued_at: datetime, expires_at: datetime
 ) -> None:
 	"""Background job: submit the OTP SMS to OAN Messaging. Failures are logged without the
-	number or the text (the connector's errors never contain them); the user asks again."""
+	number or the text (OAN Messaging's errors never contain them); the user asks again."""
 	try:
-		send_now.send_sms_now(
-			idempotency_key=delivery_id,
-			recipient=mobile,
-			text=text,
-			source_reference=f"da_services:password-otp:{delivery_id}",
-			purpose="otp",
-			expires_at=expires_at,
-			first_submitted_at=issued_at,
-		)
+		# OTPs bypass the outbox (it stores the text), so they go through the send_sms hook directly.
+		send_sms(receiver_list=[mobile], msg=text, success_msg=False)
 	except Exception as exc:
 		frappe.log_error(
 			title=f"Password reset OTP SMS not sent ({exc.__class__.__name__})",

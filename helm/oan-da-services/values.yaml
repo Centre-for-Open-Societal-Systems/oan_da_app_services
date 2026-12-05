@@ -139,7 +139,7 @@ frappe:
       adminExistingSecret: oan-da-services-admin
       installApps:
       - oan_auth_service
-      - oan_messaging_connector
+      - oan_messaging_service
       - da_services
 
 # Public base domain of the environment, used to build the hosts in iamServices. Set per environment.
