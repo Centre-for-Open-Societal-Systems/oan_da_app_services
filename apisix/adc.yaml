@@ -424,6 +424,7 @@ services:
     - /v1/da-services/agents/my-team
     - /v1/da-services/agents/my-team/tree
     - /v1/da-services/approvals
+    - /v1/da-services/approvals/:reference_doctype/:reference_name
     - /v1/da-services/assignments
     - /v1/da-services/assignments/coverage
     - /v1/da-services/attendance-punches

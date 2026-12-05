@@ -1,11 +1,14 @@
 """v1 Workflow: the approvals inbox.
 
 GET  /api/v1/da-services/approvals                Workflow Actions waiting on the caller
+GET  /api/v1/da-services/approvals/<doctype>/<name> One document with its actions and history
 POST /api/v1/da-services/approvals/action         Approve / reject one document
 POST /api/v1/da-services/approvals/bulk_action    Approve / reject several documents
 """
 
 from __future__ import annotations
+
+from urllib.parse import unquote
 
 import frappe
 from oan_auth_service.api.utils import handle_api_errors, success_response
@@ -101,3 +104,31 @@ def apply_bulk_action(**kwargs):
 	b = request_fields(kwargs, "update_action", "documents", "remark", json_keys=("documents",))
 	data = svc.apply_bulk_action(b.get("documents"), b.get("update_action"), b.get("remark"))
 	return success_response(data=data)
+
+
+@route(
+	"/approvals/<reference_doctype>/<reference_name>",
+	methods=("GET",),
+	summary="One document awaiting approval, with its actions and history",
+)
+@frappe.whitelist()
+@handle_api_errors
+def get_document(reference_doctype: str, reference_name: str, **kwargs):
+	"""One document of a doctype with an active workflow, read with ``frappe.get_doc``.
+
+	Path: the doctype (URL-encoded, e.g. ``DA%20Kebele%20Assignment``) and the document name,
+	as ``reference_doctype`` / ``reference_name`` of GET /approvals.
+
+	Response:
+		{"data": {"reference_doctype", "reference_name", "workflow_state",
+		          "actions": ["Approve", "Reject"],      # what the caller may do now
+		          "document": {...every field the caller may read...},
+		          "history": [{"type": "Workflow" | "Comment", "content", "by", "by_full_name", "at"}]}}
+
+	Errors:
+		400: the doctype has no active workflow
+		403: no read permission on the document (DocPerm or User Permissions)
+		404: the document does not exist
+	"""
+	# WSGI already decodes the path; unquote again in case a proxy passed it still encoded.
+	return success_response(data=svc.get_document(unquote(reference_doctype), unquote(reference_name)))

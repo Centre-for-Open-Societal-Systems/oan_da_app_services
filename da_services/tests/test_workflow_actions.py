@@ -235,6 +235,37 @@ class TestApprovalActions(IntegrationTestCase):
 			)
 		)
 
+	def test_get_document_returns_the_document_its_actions_and_history(self):
+		with as_user(SUP):
+			api.apply_action(
+				update_action="approve",
+				reference_doctype="Note",
+				reference_name=self.notes[1],
+				remark="zztest remark: detail",
+			)
+			pending = api.get_document(reference_doctype="Note", reference_name=self.notes[0])
+			approved = api.get_document(reference_doctype="Note", reference_name=self.notes[1])
+		self.assertEqual(pending["status"], "success", pending)
+		data = pending["data"]
+		self.assertEqual((data["reference_name"], data["workflow_state"]), (self.notes[0], PENDING))
+		self.assertEqual(data["actions"], ["Approve", "Reject"])
+		self.assertEqual(data["document"]["title"], "zztest-wf-0")
+		self.assertEqual(data["history"], [])
+
+		data = approved["data"]
+		self.assertEqual((data["workflow_state"], data["actions"]), (APPROVED, []))
+		history = {(h["type"], h["content"]) for h in data["history"]}
+		self.assertIn(("Workflow", APPROVED), history)
+		self.assertIn(("Comment", "zztest remark: detail"), history)
+		self.assertTrue(all(h["by"] == SUP and h["by_full_name"] for h in data["history"]))
+
+	def test_get_document_refusals(self):
+		with as_user(SUP):
+			missing = api.get_document(reference_doctype="Note", reference_name="zz-no-such-note")
+			no_workflow = api.get_document(reference_doctype="ToDo", reference_name=self.notes[0])
+		self.assertEqual(missing.get("code"), "NOT_FOUND", missing)
+		self.assertEqual(no_workflow.get("code"), "VALIDATION_ERROR", no_workflow)
+
 	def test_refusals(self):
 		cases = {
 			"unknown action": ({"update_action": "publish"}, "VALIDATION_ERROR"),
@@ -285,6 +316,9 @@ class TestApprovalActions(IntegrationTestCase):
 			)
 		self.assertEqual(out.get("code"), "PERMISSION_DENIED", out)
 		self.assertEqual(self._state(self.notes[0]), PENDING)
+		with as_user(da):
+			out = api.get_document(reference_doctype="Note", reference_name=self.notes[0])
+		self.assertEqual(out.get("code"), "PERMISSION_DENIED", out)
 
 	def test_bulk_applies_each_and_reports_the_failures(self):
 		with as_user(SUP):

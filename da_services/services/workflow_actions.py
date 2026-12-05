@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.model.workflow import apply_workflow, get_transitions, get_workflow_name
+from frappe.model.workflow import WorkflowStateError, apply_workflow, get_transitions, get_workflow_name
 
 DOCTYPE = "Workflow Action"
 # update_action -> the workflow action it applies (matched to the transitions, ignoring case)
@@ -103,6 +103,73 @@ def _full_names(users: set[str]) -> dict[str, str]:
 
 def _text(value) -> str | None:
 	return str(value) if value else None
+
+
+# ---------------------------------------------------------------- one document
+
+# The document's audit trail: Frappe's own Workflow comments (each state change) and remarks.
+HISTORY_TYPES = ("Workflow", "Comment")
+
+
+def get_document(reference_doctype: str, reference_name: str) -> dict:
+	"""One document of a doctype with an active workflow, for the approval detail screen.
+
+	``frappe.get_doc`` does not check permission, so read permission is checked here (DocPerm and
+	User Permissions) and fields above the caller's permlevel are removed.
+
+	Returns ``{"reference_doctype", "reference_name", "workflow_state", "actions", "document",
+	"history"}``: ``actions`` are the workflow actions the caller may take now, ``history`` the
+	Workflow comments and remarks, oldest first.
+
+	Raises ValidationError (no active workflow), DoesNotExistError or PermissionError.
+	"""
+	reference_doctype = (reference_doctype or "").strip()
+	reference_name = (reference_name or "").strip()
+	if not reference_doctype or not reference_name:
+		frappe.throw(_("reference_doctype and reference_name are required."), frappe.ValidationError)
+	if not frappe.db.exists("DocType", reference_doctype) or not get_workflow_name(reference_doctype):
+		frappe.throw(_("{0} has no active workflow.").format(reference_doctype), frappe.ValidationError)
+
+	doc = frappe.get_doc(reference_doctype, reference_name)
+	doc.check_permission("read")
+	doc.apply_fieldlevel_read_permissions()
+	state = doc.get(_state_field(reference_doctype))
+	try:
+		actions = [t.action for t in get_transitions(doc)] if state else []
+	except WorkflowStateError:
+		actions = []
+	return {
+		"reference_doctype": doc.doctype,
+		"reference_name": doc.name,
+		"workflow_state": state,
+		"actions": list(dict.fromkeys(actions)),  # two transitions may share an action
+		"document": doc.as_dict(convert_dates_to_str=True, no_private_properties=True),
+		"history": _history(doc.doctype, doc.name),
+	}
+
+
+def _history(reference_doctype: str, reference_name: str) -> list[dict]:
+	rows = frappe.get_all(
+		"Comment",
+		filters={
+			"reference_doctype": reference_doctype,
+			"reference_name": reference_name,
+			"comment_type": ("in", HISTORY_TYPES),
+		},
+		fields=["comment_type", "content", "comment_email", "creation"],
+		order_by="creation asc",
+	)
+	names = _full_names({row.comment_email for row in rows})
+	return [
+		{
+			"type": row.comment_type,
+			"content": frappe.utils.strip_html(row.content or ""),
+			"by": row.comment_email,
+			"by_full_name": names.get(row.comment_email) or row.comment_email,
+			"at": _text(row.creation),
+		}
+		for row in rows
+	]
 
 
 # ---------------------------------------------------------------- acting
