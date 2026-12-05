@@ -38,7 +38,7 @@ Frontend nav (`NAV_GROUPS`), DA items in bold:
 |---|---|---|
 | | **/dashboard** | all |
 | Farmer Management | **/farmers**, **/beneficiaries**, **/grievances** | DA, Supervisor (+Executive on /farmers, +Admin on the other two) |
-| Agent Registry | **/my-teams** | DA only |
+| Agent Registry | **/my-teams** | every role (team by DA Hierarchy) |
 | | /agents, /visits, /assignments, /approvals, /registry-sync | officers (Supervisor sees /visits and /assignments) |
 | | **/feedback** | DA, Supervisor, Admin |
 | Communication | **/knowledge**, **/broadcast** | all / DA, Comms, Admin |
@@ -357,7 +357,7 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 `PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType. Contract:
 [beneficiary-integration.md](beneficiary-integration.md).
 
-### 2.12 My Teams (`/my-teams`, DA only)
+### 2.12 My Teams (`/my-teams`)
 
 | Element | API | Source |
 |---|---|---|
@@ -365,7 +365,7 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Team table: `fullName, daId, kebele, specialisation, educationTier, farmerCount, activeStatus, phone, joinedAt` (same Woreda, not Separated, me first) | same → `members[]` | Registry projection (DA Agent Reference) |
 | Today's attendance per team member | `GET /agents/my-team` → each agent's `check_in` / `check_out` (`HH:MM:SS` or `null`; first Punch In / last Punch Out of the site day, joined on the agent's `user`) | ours: DA Attendance Punch |
 | Farmers per team member | `GET /agents/my-team` → each agent's `farmer_count` (the `farmer_count` of the agent's DA Hierarchy node, joined on `user`; `null` with no node or no bound User) | ours: DA Hierarchy, set daily from the Farmer Registry |
-| Team grid (DA): `da_id, full_name, fayda_id, specialisation, kebele, farmer_count` — the DAs under the DA's supervisor, the DA included (`team` = `peers`; `self` with no supervisor) | `GET /agents/my-team` → `agents[]` | ours: DA Hierarchy only (no Registry call). `da_id` = the node's DA-ID (`User.username`); `fayda_id` and `specialisation` (a DA_SPECIALISATION code) = the node's DA Record fields, filled from the DA Registry record by the User sync (`services/da_registry_assignment_sync.py`), which also fills the node's `mobile_number` (not returned here); `farmer_count` as above |
+| Team grid (every role): `da_id, full_name, fayda_id, specialisation, phone, position, region / zone / woreda / kebele` (+ `_name`), `farmer_count` — Admin: every DA (`team` = `all`); Supervisor: the DAs in their Woreda (`woreda`); a manager: their reports (`reports`); a DA: the DAs under their supervisor, the DA included (`peers`; `self` with no supervisor) | `GET /agents/my-team` → `agents[]` | ours: DA Hierarchy only, for every role (no Registry call). A DA = a node with a user and nobody under it. `da_id` = the node's DA-ID (`User.username`); `fayda_id`, `specialisation` (a DA_SPECIALISATION code) and `phone` (`mobile_number`) = the node's DA Record fields, filled from the DA Registry record by the User sync (`services/da_registry_assignment_sync.py`); `position` = the node's `designation`; area names from the geo masters; `fayda_status` is not on the node (`null`); `farmer_count` as above |
 
 Read-only; no row links. Requires the Registry projection to carry `phone`, `specialisation`, `joined_at`,
 `farmer_count` (added to `DAReference` in DA-197; mock values until the registry contract lands).

@@ -206,16 +206,19 @@ def list_my_team(
 
 	Team selector (the DA Hierarchy: who reports to whom):
 	- Admin (OAN Administrator / System Manager / Administrator): every DA ("all")
-	- Supervisor: every DA posted to their Woreda ("woreda"); the Woreda comes from their DA
-	  Hierarchy node, else their DA Woreda User Permissions, else their own DA record
+	- Supervisor: every DA in their Woreda ("woreda"); the Woreda comes from their DA
+	  Hierarchy node, else their DA Woreda User Permissions
 	- someone else with people under them (e.g. an Executive): their reports, at every level
 	  ("reports")
 	- a DA (nobody under them): the DAs under their boss, them included ("peers"), or just
-	  themselves with no boss ("self"); read from the DA Hierarchy alone (no DA Registry call):
-	  DA-ID from User.username, Fayda ID / Specialisation (a code) / Farmer Count from the node
+	  themselves with no boss ("self")
 	- no DA Hierarchy node: an empty list ("none")
 
-	Each team member bound to a DA record (User.username) is listed with that record.
+	Every team is read from the DA Hierarchy alone, with no DA Registry call. A DA is a node
+	with a user and nobody under it. DA-ID comes from User.username; Fayda ID, Specialisation
+	(a code), phone (mobile_number), position (designation), the area codes and Farmer Count
+	from the node; area names from the geo masters. fayda_status is not on the node, so it is
+	null.
 
 	Query parameters (each filter: one value or several, comma-separated; a DA matches any of them):
 	- region / woreda / kebele: Narrow within the team (codes; "unassigned" = no area at that level)
