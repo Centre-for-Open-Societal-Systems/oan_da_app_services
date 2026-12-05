@@ -80,6 +80,44 @@ class TestHttpA2CListLoanApplications(unittest.TestCase):
 				self.client.list_loan_applications("FR-123")
 		self.assertEqual(ctx.exception.status_code, 401)
 
+	def test_full_profile_forwards_application_id(self):
+		upstream = {
+			"status": "success",
+			"message": "Full profile retrieved successfully",
+			"data": {"application_id": "APP-1", "status": "Submitted"},
+		}
+		with patch("da_services.integrations.a2c.client.requests.get") as get:
+			get.return_value = FakeResponse(200, upstream)
+			body = self.client.get_loan_application_full_profile("APP-1")
+
+		self.assertEqual(body, upstream)
+		args, kwargs = get.call_args
+		self.assertEqual(args[0], f"{BASE}/v1/loan-applications/APP-1/full-profile")
+		self.assertIsNone(kwargs.get("params"))
+		self.assertEqual(kwargs["headers"]["Authorization"], "Bearer fe-token")
+
+	def test_full_profile_encodes_application_id(self):
+		with patch("da_services.integrations.a2c.client.requests.get") as get:
+			get.return_value = FakeResponse(200, {"status": "success", "data": {}})
+			self.client.get_loan_application_full_profile("APP/2026")
+		args, _kwargs = get.call_args
+		self.assertEqual(args[0], f"{BASE}/v1/loan-applications/APP%2F2026/full-profile")
+
+	def test_lead_credit_info_forwards_lead_id(self):
+		upstream = {
+			"status": "success",
+			"message": "Lead credit information retrieved successfully",
+			"data": [{"name": "LCR-1", "loan_amount": 78000.0}],
+		}
+		with patch("da_services.integrations.a2c.client.requests.get") as get:
+			get.return_value = FakeResponse(200, upstream)
+			body = self.client.get_lead_credit_info("LD-0345")
+
+		self.assertEqual(body, upstream)
+		args, kwargs = get.call_args
+		self.assertEqual(args[0], f"{BASE}/v1/leads/LD-0345/credit-info")
+		self.assertEqual(kwargs["headers"]["Authorization"], "Bearer fe-token")
+
 
 class TestA2CFactorySettings(IntegrationTestCase):
 	def setUp(self):
@@ -159,3 +197,46 @@ class TestCreditApplicationsApi(IntegrationTestCase):
 				body = self.api.list_farmer_credit_applications("FR-123")
 		self.assertEqual(error_code(body), "SERVICE_UNAVAILABLE")
 		self.assertEqual(frappe.response.get("http_status_code"), 503)
+
+	def test_full_profile_success(self):
+		upstream = {
+			"status": "success",
+			"message": "Full profile retrieved successfully",
+			"data": {"application_id": "APP-1", "status": "Submitted"},
+		}
+		client = Mock()
+		client.get_loan_application_full_profile.return_value = upstream
+		with patch("da_services.api.v1.credit.get_a2c_client", return_value=client):
+			body = self.api.get_credit_application_full_profile("FR-123", "APP-1")
+		self.assertEqual(body.get("status"), "success")
+		self.assertEqual(body.get("data"), upstream)
+		client.get_loan_application_full_profile.assert_called_once_with("APP-1")
+
+	def test_full_profile_blank_application_id(self):
+		body = self.api.get_credit_application_full_profile("FR-123", "  ")
+		self.assertEqual(error_code(body), "VALIDATION_ERROR")
+
+	def test_full_profile_404(self):
+		client = Mock()
+		client.get_loan_application_full_profile.side_effect = A2CError("missing", status_code=404)
+		with patch("da_services.api.v1.credit.get_a2c_client", return_value=client):
+			body = self.api.get_credit_application_full_profile("FR-123", "APP-MISSING")
+		self.assertEqual(error_code(body), "NOT_FOUND")
+
+	def test_lead_credit_info_success(self):
+		upstream = {
+			"status": "success",
+			"message": "Lead credit information retrieved successfully",
+			"data": [{"name": "LCR-1", "loan_amount": 78000.0}],
+		}
+		client = Mock()
+		client.get_lead_credit_info.return_value = upstream
+		with patch("da_services.api.v1.credit.get_a2c_client", return_value=client):
+			body = self.api.get_lead_credit_info("FR-123", "LD-0345")
+		self.assertEqual(body.get("status"), "success")
+		self.assertEqual(body.get("data"), upstream)
+		client.get_lead_credit_info.assert_called_once_with("LD-0345")
+
+	def test_lead_credit_info_blank_lead_id(self):
+		body = self.api.get_lead_credit_info("FR-123", "  ")
+		self.assertEqual(error_code(body), "VALIDATION_ERROR")

@@ -1,4 +1,4 @@
-"""GET /farmers/{farmer_id}/credit-applications — A2C loan list pass-through.
+"""Credit pass-through: A2C loan list, full-profile, and lead credit-info.
 
 Forwards the caller's Bearer token upstream and returns A2C's body unchanged.
 """
@@ -61,6 +61,56 @@ def list_farmer_credit_applications(farmer_id: str, page=None, page_size=None):
 			page=cint(page) or 1,
 			page_size=cint(page_size) or 20,
 		)
+	except A2CError as exc:
+		return credit_error_response(exc)
+
+	return success_response(data=data)
+
+
+@route(
+	"/farmers/<farmer_id>/credit-applications/<application_id>/full-profile",
+	methods=("GET",),
+	summary="Credit application full profile (A2C pass-through)",
+)
+@frappe.whitelist()
+@handle_api_errors
+def get_credit_application_full_profile(farmer_id: str, application_id: str):
+	# farmer_id keeps the FE path under the farmer Credit tab; A2C full-profile
+	# is keyed only by application_id.
+	farmer_id = (farmer_id or "").strip()
+	application_id = (application_id or "").strip()
+	if not farmer_id:
+		frappe.throw(_("farmer_id is required."), frappe.ValidationError)
+	if not application_id:
+		frappe.throw(_("application_id is required."), frappe.ValidationError)
+
+	try:
+		data = get_a2c_client().get_loan_application_full_profile(application_id)
+	except A2CError as exc:
+		return credit_error_response(exc)
+
+	return success_response(data=data)
+
+
+@route(
+	"/farmers/<farmer_id>/leads/<lead_id>/credit-info",
+	methods=("GET",),
+	summary="Lead credit info (A2C pass-through)",
+)
+@frappe.whitelist()
+@handle_api_errors
+def get_lead_credit_info(farmer_id: str, lead_id: str):
+	# farmer_id keeps the path under the farmer Credit tab; A2C credit-info
+	# is keyed only by lead_id (from the list row).
+	farmer_id = (farmer_id or "").strip()
+	lead_id = (lead_id or "").strip()
+	if not farmer_id:
+		frappe.throw(_("farmer_id is required."), frappe.ValidationError)
+	if not lead_id:
+		frappe.throw(_("lead_id is required."), frappe.ValidationError)
+
+	try:
+		data = get_a2c_client().get_lead_credit_info(lead_id)
 	except A2CError as exc:
 		return credit_error_response(exc)
 

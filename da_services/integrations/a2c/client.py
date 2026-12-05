@@ -6,6 +6,7 @@ One outbound GET per call; upstream JSON is returned unchanged.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 import frappe
 import requests
@@ -14,6 +15,7 @@ from da_services.services.utils import SETTINGS_DOCTYPE, StaffAPIError, base_url
 
 DEFAULT_TIMEOUT = 20
 LOAN_APPLICATIONS_PATH = "/v1/loan-applications"
+LEADS_PATH = "/v1/leads"
 
 cached_client: HttpA2CClient | None = None
 
@@ -36,14 +38,28 @@ class HttpA2CClient:
 		page: int = 1,
 		page_size: int = 20,
 	) -> dict[str, Any]:
+		return self.get(
+			LOAN_APPLICATIONS_PATH,
+			params={"farmer_id": farmer_id, "page": page, "page_size": page_size},
+		)
+
+	def get_loan_application_full_profile(self, application_id: str) -> dict[str, Any]:
+		path = f"{LOAN_APPLICATIONS_PATH}/{quote(application_id, safe='')}/full-profile"
+		return self.get(path)
+
+	def get_lead_credit_info(self, lead_id: str) -> dict[str, Any]:
+		path = f"{LEADS_PATH}/{quote(lead_id, safe='')}/credit-info"
+		return self.get(path)
+
+	def get(self, path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
 		auth = (frappe.get_request_header("Authorization") or "").strip()
 		if not auth:
 			raise A2CError("Missing Authorization header", status_code=401)
 
 		try:
 			response = requests.get(
-				f"{self.base_url}{LOAN_APPLICATIONS_PATH}",
-				params={"farmer_id": farmer_id, "page": page, "page_size": page_size},
+				f"{self.base_url}{path}",
+				params=params,
 				headers={"Accept": "application/json", "Authorization": auth},
 				timeout=self.timeout,
 			)
