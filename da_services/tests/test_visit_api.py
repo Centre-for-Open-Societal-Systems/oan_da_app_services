@@ -123,6 +123,9 @@ class TestVisitAPI(IntegrationTestCase):
 		ensure_kebele_assignment("DA-000001", self.geo["kebele"])
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		frappe.local.request = None  # API helpers then read kwargs, as the form would send them
+		# view_attachment briefly sets response type=download; never leak it across tests
+		if getattr(frappe.local, "response", None) is not None:
+			frappe.local.response.pop("type", None)
 
 	def _stamp(self, name: str, *, foreign: bool = False) -> None:
 		if foreign:
@@ -157,9 +160,10 @@ class TestVisitAPI(IntegrationTestCase):
 				"user": {None: DA1, "DA-000001": DA1, "DA-000003": DA3}.get(kw.get("da_id"), DA1),
 			}
 		out = api.plan(**{**base, **kw})
-		if out.get("status") == "success" and out.get("data", {}).get("name"):
-			foreign = out["data"].get("da_id") == "DA-000003"
-			self._stamp(out["data"]["name"], foreign=foreign)
+		data = out.get("data") if isinstance(out.get("data"), dict) else None
+		if data and data.get("name") and out.get("status") != "error":
+			foreign = data.get("da_id") == "DA-000003"
+			self._stamp(data["name"], foreign=foreign)
 		return out
 
 	# -- plan ---------------------------------------------------------------------
@@ -616,8 +620,9 @@ class TestVisitAPI(IntegrationTestCase):
 			self.assertEqual(meta["name"], row["name"])
 			self.assertTrue(content.startswith(b"\x89PNG"))
 			out = api.view_attachment(v["name"], row["name"])
-			self.assertEqual(frappe.response.get("type"), "download")
 			self.assertEqual(out.get_data(), content)
+			# download flag is cleared after the call so later JSON endpoints keep their envelope
+			self.assertNotEqual(frappe.response.get("type"), "download")
 			# after_delete must drop the Garage object so hard-delete does not orphan storage
 			pointer = row["file"]
 			frappe.delete_doc("DA Visit", v["name"], force=True, ignore_permissions=True)

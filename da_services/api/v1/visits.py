@@ -344,9 +344,20 @@ def add_attachment(visit_id: str, **kwargs):
 	summary="Open or download one visit evidence file",
 )
 @frappe.whitelist()
-@handle_api_errors
 def view_attachment(visit_id: str, attachment_name: str):
 	"""Stream evidence bytes after Visit DocPerm. Use ?download=1 to force attachment disposition."""
+	try:
+		return _stream_attachment(visit_id, attachment_name)
+	finally:
+		# handle_api_errors skips JSON wrapping while type == "download"; clear so later
+		# calls in the same process (tests / reused workers) still get the success envelope.
+		response = getattr(frappe.local, "response", None)
+		if response is not None:
+			response.pop("type", None)
+
+
+@handle_api_errors
+def _stream_attachment(visit_id: str, attachment_name: str):
 	row, content = svc.read_attachment(visit_id, attachment_name)
 	mime_type = svc.evidence_content_type(row.get("file"))
 	response = Response(content, mimetype=mime_type)
