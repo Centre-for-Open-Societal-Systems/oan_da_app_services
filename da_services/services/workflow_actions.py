@@ -23,6 +23,8 @@ import frappe
 from frappe import _
 from frappe.model.workflow import WorkflowStateError, apply_workflow, get_transitions, get_workflow_name
 
+from da_services.services import profile as profile_svc
+
 DOCTYPE = "Workflow Action"
 # update_action -> the workflow action it applies (matched to the transitions, ignoring case)
 UPDATE_ACTIONS = {"approve": "Approve", "reject": "Reject"}
@@ -202,12 +204,20 @@ def apply_action(
 			),
 			frappe.ValidationError,
 		)
+	remark = (remark or "").strip()
+	if doc.doctype == "DA Profile Change Request":
+		# Transitions are role-only; PCR still requires Woreda / self-approval / note rules.
+		profile_svc.assert_may_decide(doc)
+		profile_svc.require_decision_note(transition.action, remark)
 	# The transition's role is the approval right; the approver need not have write permission.
 	doc.flags.ignore_permissions = True
 	doc = apply_workflow(doc, transition.action)
-	remark = (remark or "").strip()
 	if remark:
 		doc.add_comment("Comment", text=remark)
+	if doc.doctype == "DA Profile Change Request":
+		# apply_workflow only moves state; PCR L2 Approve must still push to the registry.
+		profile_svc.after_workflow_action(doc, action=transition.action, remark=remark)
+		doc.reload()
 	return {
 		"reference_doctype": doc.doctype,
 		"reference_name": doc.name,

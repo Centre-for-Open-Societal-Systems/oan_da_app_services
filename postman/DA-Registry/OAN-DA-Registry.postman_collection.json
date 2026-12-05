@@ -700,7 +700,7 @@
                 "change-requests"
               ]
             },
-            "description": "One section per request (Contact, Qualifications [position, specialisation, joined_date; reports_to for a Supervisor], Identity or Location; the education level changes through folder 4), only the fields that change. It goes to the DA's Woreda Supervisor (level 1), then an OAN Administrator (level 2); only then is it sent to the DA Registry. A change of a name or the Fayda ID needs a reason of 10+ characters; a location change sends region, zone, woreda and kebele codes.",
+            "description": "Omit da_id for the caller's own DA (User.username from the login token). One section per request (Contact, Qualifications [position, specialisation, joined_date; reports_to for a Supervisor], Identity or Location; the education level changes through folder 4), only the fields that change. DA → Supervisor → Admin → registry; Admin/Executive sync immediately. A change of a name or the Fayda ID needs a reason of 10+ characters; a location change sends region, zone, woreda and kebele codes.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"changes\": {\n    \"telegram\": \"{{new_telegram}}\",\n    \"alternate_mobile\": \"{{new_alternate_mobile}}\"\n  },\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
@@ -1516,7 +1516,7 @@
                 "decide"
               ]
             },
-            "description": "Level 1, status Pending Supervisor: a Supervisor of the DA's Woreda; Approve, Reject or Request changes. Level 2, status Pending Administrator: an OAN Administrator, never the level-1 approver; Approve or Reject. A note of 5+ characters is needed to reject or request changes. Only the level-2 Approve sends the change to the DA Registry, with the Administrator's own token. It answers at once, without waiting for the registry's decision: Sent to registry, or Registry failed (reason in registry_error). The registry applies a change a few seconds later; read the outcome with 1.5 (GET /profile/change-requests/{id}), which asks the registry and answers Applied once it is. Nobody decides their own request.",
+            "description": "Level 1, status Pending Supervisor: a Supervisor of the DA's Woreda; Approve, Reject or Request changes. Level 2, status Pending Administrator: an OAN Administrator, never the level-1 approver; Approve or Reject. Prefer the Approvals inbox (POST /approvals/action) when a site Workflow is active; this route uses apply_workflow then the same registry side effects. A note of 5+ characters is needed to reject or request changes. Only the level-2 Approve sends the change to the DA Registry. Nobody decides their own request.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"decision\": \"{{decision}}\",\n  \"note\": \"{{decision_note}}\"\n}",
@@ -2212,7 +2212,7 @@
     },
     {
       "name": "4. Request & Update: education records, certificates, family members, photo",
-      "description": "The same two-level approval as folder 1 and 2 (DA -> Supervisor -> OAN Administrator -> DA Registry; a Supervisor's request goes straight to the Administrator). Every request below only creates a DA Profile Change Request; nothing reaches the registry until the level-2 Approve in 2.6. A DA leaves da_id out (their own record is used); a Supervisor sends the da_id of a DA of their Woreda. After a request: run 2.5 as the next approver and 2.6 to decide. Files stay in DA Services until the level-2 Approve, then they are uploaded to the registry with the Administrator's token.",
+      "description": "Profile list/file changes: DA (omit da_id) -> Supervisor -> Admin -> registry; Supervisor (da_id) -> Admin -> registry; Admin/Executive omit da_id and sync to the registry immediately (no Approvals queue). Pending requests use the Approvals Workflow (POST /approvals/action) or POST .../decide. Files stay in DA Services until the final Approve / direct sync, then upload with the Administrator token.",
       "item": [
         {
           "name": "4.1 Read the DA's lists (saves record_id, member_id, document_id)",
@@ -2628,7 +2628,7 @@
                   "key": "da_id",
                   "value": "{{da_id}}",
                   "type": "text",
-                  "description": "Supervisor only; a DA leaves it out"
+                  "description": "Omit for own DA (User.username); Supervisor passes another DA of their Woreda; Admin/Executive omit for self (direct registry sync)"
                 },
                 {
                   "key": "reason",
@@ -3066,7 +3066,7 @@
                   "key": "da_id",
                   "value": "{{da_id}}",
                   "type": "text",
-                  "description": "Supervisor only; a DA leaves it out"
+                  "description": "Omit for own DA (User.username); Supervisor passes another DA of their Woreda; Admin/Executive omit for self (direct registry sync)"
                 },
                 {
                   "key": "reason",

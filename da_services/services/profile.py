@@ -1,28 +1,18 @@
-"""DA profile changes: request, two approvals in DA Services, then the DA Registry (FSD 3.7).
+"""DA profile changes: request, Frappe Workflow approvals, then the DA Registry (FSD 3.7).
 
 The DA Registry owns the DA record. Nobody edits it from DA Services directly: each edit
-is a `DA Profile Change Request`.
+is a ``DA Profile Change Request``.
 
-1. A Supervisor asks for a change on a DA of their Woreda.
-2. Level 1: a Supervisor of the DA's Woreda approves, rejects or asks for changes. A
-   Supervisor's own request has its level 1 already (the Supervisor who sent it).
-3. Level 2: an OAN Administrator approves or rejects; never the person who gave level 1.
-4. On the level-2 approval, in the Administrator's own request, the change is sent to the
-   registry as one change request, with the Administrator's token (user mode). The
-   registry applies it without an approval of its own (or, until that is switched off,
-   holds it at its own stages). The approval answers at once with the request Sent to the
-   registry; the registry's answer is read when the request is opened again (GET
-   /profile/change-requests/<name>) and, at most once a minute per request, when the DA's
-   profile is viewed.
+Submit path (DocPerm + User Permissions, not role-name ladders):
 
-No registry write is ever made in a DA's or a Supervisor's request: with the planned
-registry roles their tokens can read only. Nobody decides a request they sent.
+- Omit ``da_id`` → own DA from ``User.username``.
+- DocPerm **write** plus Region / Zone / Woreda User Permissions → sync to the registry now.
+- DA Woreda User Permission → ``Pending Administrator`` (L1 stamped).
+- Own DA create-only → ``Pending Supervisor``.
 
-Who may do what:
-- Supervisor: view the DAs of their Woreda, send a request for one, decide level 1 for
-  the DAs of their Woreda.
-- OAN Administrator: decide level 2, retry or close a request the registry did not take.
-- Executive: read requests and DA profiles in their Region.
+Approvals: site Workflow via ``POST /approvals/action`` (or ``decide``), then
+``after_workflow_action`` for stamps, notifications, and the registry push when the
+state means send. Nobody decides a request they sent (Frappe self-approval / transitions).
 """
 
 from __future__ import annotations
@@ -31,7 +21,13 @@ import functools
 
 import frappe
 from frappe import _
+from frappe.model.workflow import apply_workflow, get_transitions, get_workflow_name
 from frappe.utils import get_datetime, now_datetime, time_diff_in_seconds, today
+from frappe.workflow.doctype.workflow_action.workflow_action import (
+	clear_workflow_actions,
+	create_workflow_actions_for_roles,
+	get_next_possible_transitions,
+)
 
 from da_services.da_services.doctype.da_profile_change_request import (
 	da_profile_change_request as states,
@@ -57,6 +53,11 @@ LEVEL2_DECISIONS = ("Approve", "Reject")
 NOTE_MIN_LENGTH = 5
 # A profile view asks the registry about a sent change at most this often (per request).
 REGISTRY_CHECK_INTERVAL_SECONDS = 60
+
+# Submit path from DocPerm / User Permissions (not role-name ladders).
+PATH_WRITE = "write"  # DocPerm write → sync now, no Approvals queue
+PATH_WOREDA = "woreda"  # DA Woreda User Permission → Pending Administrator
+PATH_OWN = "own"  # own DA from User.username → Pending Supervisor
 
 
 class AlreadyDecided(frappe.ValidationError):
@@ -389,14 +390,14 @@ def my_profile() -> dict:
 def agent_profile(da_id: str) -> dict:
 	"""A DA's profile for a Supervisor, Executive or Administrator in scope, with open requests.
 
-	``can_request`` says whether this caller may send a change request for the DA: only
-	a Supervisor of the DA's Woreda may.
+	``can_request`` is true when the caller may submit a change for this DA (DocPerm
+	create plus own / Woreda User Permission / unrestricted write).
 	"""
 	ref = get_da_reference(da_id)  # scope: the registry's own posting of the DA
 	if _refresh_registry_results(ref.da_id):
 		ref = get_da_reference(da_id)
 	out = _profile_view(ref)
-	out["can_request"] = _supervises(ref.woreda)
+	out["can_request"] = _may_request(ref)
 	return out
 
 
@@ -441,13 +442,79 @@ def document_link(document_id: str, *, da_id: str | None = None) -> dict:
 
 
 def _supervises(woreda: str | None) -> bool:
-	"""Level-1 decider for this Woreda: a User Permission on exactly this DA Woreda.
+	"""Level-1 scope: a User Permission on exactly this DA Woreda.
+
 	Explicit, not "no User Permission at all": a user with none (an Administrator) would
-	otherwise cover every Woreda and could give level 1 in place of the Supervisor."""
+	otherwise cover every Woreda and could give level 1 in place of the Supervisor.
+	"""
 	if not woreda:
 		return False
 	allowed = frappe.permissions.get_user_permissions(frappe.session.user).get("DA Woreda", [])
 	return any(row.get("doc") == woreda for row in allowed)
+
+
+def _covers_da_geography(ref: DAReference) -> bool:
+	"""Whether PCR Region / Zone / Woreda Links for this DA pass the caller's User Permissions.
+
+	No area User Permission → unrestricted (typical System Manager). Each present allow-
+	doctype must match the DA's value (same rule Frappe uses on insert for those Links).
+	"""
+	allowed = frappe.permissions.get_user_permissions(frappe.session.user)
+	for doctype, value in (
+		("DA Region", ref.region),
+		("DA Zone", ref.zone),
+		("DA Woreda", ref.woreda),
+	):
+		rows = allowed.get(doctype) or []
+		if not rows:
+			continue
+		if not value or not any(row.get("doc") == value for row in rows):
+			return False
+	return True
+
+
+def _may_write_sync(ref: DAReference) -> bool:
+	"""DocPerm write and geography User Permissions cover this DA → direct registry sync."""
+	return _administers() and _covers_da_geography(ref)
+
+
+def _session_username() -> str:
+	return (frappe.db.get_value("User", frappe.session.user, "username") or "").strip()
+
+
+def _is_own_da(ref: DAReference) -> bool:
+	"""True when User.username is this DA's registry DA-ID or record id."""
+	key = _session_username()
+	if not key:
+		return False
+	if key.upper().startswith("DA-"):
+		return key.upper() == (ref.da_id or "").upper()
+	return key == (ref.record_id or "")
+
+
+def _may_request(ref: DAReference) -> bool:
+	"""Whether the caller may submit a profile change for this DA (DocPerm + scope)."""
+	if not frappe.has_permission(DOCTYPE, "create", user=frappe.session.user):
+		return False
+	if _supervises(ref.woreda) or _is_own_da(ref) or _may_write_sync(ref):
+		return True
+	return False
+
+
+def _initiator_label(path: str) -> str:
+	"""Audit-only ``initiated_by_role`` Select value (DocType options). Never used for auth.
+
+	PATH_WRITE still uses ``frappe.get_roles()`` only to label Admin vs Executive on the
+	row; submit authorization is DocPerm write + geography User Permissions.
+	"""
+	if path == PATH_OWN:
+		return C.ROLE_DA
+	if path == PATH_WOREDA:
+		return C.ROLE_SUPERVISOR
+	roles = set(frappe.get_roles())
+	if C.ROLE_EXECUTIVE in roles and C.ROLE_ADMIN not in roles:
+		return C.ROLE_EXECUTIVE
+	return C.ROLE_ADMIN
 
 
 # -- submit / cancel -----------------------------------------------------------------
@@ -460,7 +527,7 @@ def submit_change_request(
 	client_op_id: str | None = None,
 	da_id: str | None = None,
 ) -> dict:
-	"""A Supervisor asks for a change on a DA of their Woreda (``da_id``)."""
+	"""Ask for a scalar profile change (own DA when ``da_id`` is omitted)."""
 	require_permission("DA Profile Change Request", "create")
 	client_op_id = (client_op_id or "").strip() or None
 	if client_op_id:
@@ -468,29 +535,37 @@ def submit_change_request(
 		if existing:
 			return serialize(frappe.get_doc(DOCTYPE, existing))
 
-	ref, as_supervisor = _target(da_id)
+	ref, path = _target(da_id)
 	section, diff = profile_fields.validate_changes(
-		changes, ref=ref, reason=reason, client=get_client(), as_supervisor=as_supervisor
+		changes, ref=ref, reason=reason, client=get_client(), as_supervisor=(path != PATH_OWN)
 	)
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id)
+	return _submit(ref, path, section, diff, reason, client_op_id)
 
 
-def _target(da_id: str | None) -> tuple[DAReference, bool]:
-	"""(the DA a request is about, True: a Supervisor asks), checked for scope.
+def _target(da_id: str | None) -> tuple[DAReference, str]:
+	"""(DA reference, submit path): omit ``da_id`` → own DA from User.username.
 
-	The caller names the DA and must supervise their Woreda (``_supervises``).
+	Path is DocPerm write / Woreda User Permission / own — never a role-name ladder.
 	"""
-	ref = _named_da((da_id or "").strip())
-	if not _supervises(ref.woreda):
-		frappe.throw(_("DA {0} is not posted in your Woreda.").format(ref.da_id), frappe.PermissionError)
+	named = (da_id or "").strip()
+	ref = get_da_reference(named) if named else _own_da()
 	if _refresh_registry_results(ref.da_id):
-		ref = get_da_reference(ref.da_id)  # an earlier change just landed: diff against it
-	return ref, True
+		ref = get_da_reference(ref.da_id)
+
+	# DocPerm write + geo User Permissions → sync now. Own before Woreda: a DA grant also
+	# stamps a DA Woreda User Permission, which must not skip the DA → Supervisor queue.
+	if _may_write_sync(ref):
+		return ref, PATH_WRITE
+	if _is_own_da(ref):
+		return ref, PATH_OWN
+	if _supervises(ref.woreda):
+		return ref, PATH_WOREDA
+	frappe.throw(_("You cannot request a change for DA {0}.").format(ref.da_id), frappe.PermissionError)
 
 
 def _submit(
 	ref: DAReference,
-	as_supervisor: bool,
+	path: str,
 	section: str,
 	diff: dict,
 	reason: str | None,
@@ -505,7 +580,7 @@ def _submit(
 		existing = frappe.db.get_value(DOCTYPE, {"client_op_id": client_op_id}, "name")
 		if existing:
 			return serialize(frappe.get_doc(DOCTYPE, existing))  # the same operation, sent twice
-	out = _create_request(ref, section, diff, reason, client_op_id, as_supervisor, on_created)
+	out = _create_request(ref, section, diff, reason, client_op_id, path, on_created)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	return out
 
@@ -537,11 +612,11 @@ def submit_record_change(
 	client_op_id, done = _submitter(client_op_id)
 	if done:
 		return done
-	ref, as_supervisor = _target(da_id)
+	ref, path = _target(da_id)
 	section, diff = profile_lists.record_change(
 		ref, get_client(), action=action, record_id=record_id, values=values or {}
 	)
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id)
+	return _submit(ref, path, section, diff, reason, client_op_id)
 
 
 def submit_family_change(
@@ -557,11 +632,11 @@ def submit_family_change(
 	client_op_id, done = _submitter(client_op_id)
 	if done:
 		return done
-	ref, as_supervisor = _target(da_id)
+	ref, path = _target(da_id)
 	section, diff = profile_lists.member_change(
 		ref, get_client(), action=action, member_id=member_id, values=values or {}
 	)
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id)
+	return _submit(ref, path, section, diff, reason, client_op_id)
 
 
 def submit_certificate(
@@ -587,7 +662,7 @@ def submit_certificate(
 	if done:
 		return done
 	file_name, _type = profile_lists.check_file(filename, content, photo=False)
-	ref, as_supervisor = _target(da_id)
+	ref, path = _target(da_id)
 	section, diff = profile_lists.certificate_change(
 		ref,
 		record_id=record_id,
@@ -604,7 +679,7 @@ def submit_certificate(
 		profile_lists.attach_file(doc, file_name, content)
 		profile_lists.save_certificate(doc, entry)
 
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id, keep)
+	return _submit(ref, path, section, diff, reason, client_op_id, keep)
 
 
 def submit_certificate_removal(
@@ -619,9 +694,9 @@ def submit_certificate_removal(
 	client_op_id, done = _submitter(client_op_id)
 	if done:
 		return done
-	ref, as_supervisor = _target(da_id)
+	ref, path = _target(da_id)
 	section, diff = profile_lists.certificate_removal(ref, record_id=record_id, document_id=document_id)
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id)
+	return _submit(ref, path, section, diff, reason, client_op_id)
 
 
 def submit_photo(
@@ -640,14 +715,14 @@ def submit_photo(
 	file_name = None
 	if not remove:
 		file_name, _type = profile_lists.check_file(filename, content, photo=True)
-	ref, as_supervisor = _target(da_id)
+	ref, path = _target(da_id)
 	section, diff = profile_lists.photo_change(ref, file_name=file_name)
 
 	def keep(doc):
 		if file_name:
 			profile_lists.attach_file(doc, file_name, content)
 
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id, keep)
+	return _submit(ref, path, section, diff, reason, client_op_id, keep)
 
 
 CERTIFICATE_STATUS = {
@@ -802,7 +877,7 @@ def _create_request(
 	diff: dict,
 	reason: str | None,
 	client_op_id: str | None,
-	as_supervisor: bool,
+	path: str,
 	on_created=None,
 ) -> dict:
 	# One open request per field: a second request may change other fields of the same
@@ -824,42 +899,83 @@ def _create_request(
 
 	supervisors = _woreda_supervisors(ref.woreda)
 	now = now_datetime()
+	# Write / Woreda still need a pending row (controller validate), then land at L2 queue or push.
+	pending_admin = path in (PATH_WRITE, PATH_WOREDA)
+	workflow_on = bool(get_workflow_name(DOCTYPE))
+	# Frappe only allows creating a Workflow document in the first Workflow state.
+	insert_status = (
+		states.PENDING_SUPERVISOR
+		if pending_admin and workflow_on
+		else (states.PENDING_ADMINISTRATOR if pending_admin else states.PENDING_SUPERVISOR)
+	)
 	doc = frappe.get_doc(
 		{
 			"doctype": DOCTYPE,
 			"da_id": ref.da_id,
 			"da_name": ref.full_name or None,
 			"section": section,
-			"status": states.PENDING_ADMINISTRATOR if as_supervisor else states.PENDING_SUPERVISOR,
-			"initiated_by_role": C.ROLE_SUPERVISOR if as_supervisor else C.ROLE_DA,
+			"status": insert_status,
+			"initiated_by_role": _initiator_label(path),
 			"requested_by": frappe.session.user,
 			"reason": (reason or "").strip() or None,
-			"no_supervisor_found": 0 if as_supervisor or supervisors else 1,
+			"no_supervisor_found": 0 if pending_admin or supervisors else 1,
 			"changes": frappe.as_json(diff),
 			"region": ref.region,
 			"zone": ref.zone,
 			"woreda": ref.woreda,
-			# Names as the registry gave them now: lists show them without a lookup.
 			"region_name": ref.region_name,
 			"zone_name": ref.zone_name,
 			"woreda_name": ref.woreda_name,
 			"client_op_id": client_op_id,
 		}
 	)
-	if as_supervisor:
-		# The Supervisor who asks is the request's level 1.
-		doc.update({"l1_by": frappe.session.user, "l1_at": now, "l1_note": _("Requested by the Supervisor")})
-	doc.insert(ignore_permissions=True)
+	if pending_admin:
+		doc.update(
+			{
+				"l1_by": frappe.session.user,
+				"l1_at": now,
+				"l1_note": (
+					_("Synced with write permission")
+					if path == PATH_WRITE
+					else _("Requested by the Supervisor")
+				),
+			}
+		)
+	# DocPerm create (already checked) + User Permissions on Region / Zone / Woreda Links.
+	doc.insert()
+	if pending_admin and workflow_on:
+		_land_pending_administrator(doc, path=path, now=now)
 	if on_created:
 		on_created(doc)
 	audit.record(
 		"profile_change_requested",
 		entity_type=doc.doctype,
 		entity_name=doc.name,
-		details={"initiated_by_role": doc.initiated_by_role, "section": section, "changes": diff},
+		details={
+			"initiated_by_role": doc.initiated_by_role,
+			"section": section,
+			"changes": diff,
+			"path": path,
+		},
 	)
 
-	if as_supervisor:
+	if path == PATH_WRITE:
+		doc.db_set(
+			{
+				"l2_by": frappe.session.user,
+				"l2_at": now,
+				"approver": frappe.session.user,
+				"decided_at": now,
+			},
+			update_modified=False,
+		)
+		_send_to_registry(doc)
+		doc.reload()
+		_clear_open_workflow_actions(doc)
+		_tell_da_outcome(doc)
+		return serialize(doc)
+
+	if path == PATH_WOREDA:
 		_tell_da(doc, _("Your Supervisor asked for a change to your {0}").format(section.lower()))
 		_tell_administrators(doc)
 	elif supervisors:
@@ -988,9 +1104,9 @@ def get_change_request(name: str) -> dict:
 def _decision_level(row) -> int:
 	"""1 or 2: the approval this caller may give on the request now. Raises why not.
 
-	Level 1 is a Supervisor of the DA's Woreda; level 2 an OAN Administrator who did
+	Level 1 is a Supervisor of the DA's Woreda; level 2 a DocPerm write holder who did
 	not give level 1. Nobody decides a request about their own DA record or one they
-	sent. ``decide`` acts on this and the ``can_decide`` flag reports it.
+	sent. ``assert_may_decide`` / ``decide`` act on this and ``can_decide`` reports it.
 	"""
 	name, status = row.get("name"), row.get("status")
 	if row.get("requested_by") == frappe.session.user:
@@ -1007,7 +1123,7 @@ def _decision_level(row) -> int:
 		if not _administers():
 			raise frappe.PermissionError(
 				_(
-					"Change request {0} was already approved by {1} and waits for an OAN Administrator."
+					"Change request {0} was already approved by {1} and waits for a write-permission holder."
 				).format(name, row.get("l1_by"))
 			)
 		if row.get("l1_by") == frappe.session.user:
@@ -1020,6 +1136,24 @@ def _decision_level(row) -> int:
 	)
 
 
+def assert_may_decide(doc) -> int:
+	"""Public gate for Approvals and ``decide``: Woreda / self-approval / L1≠L2. Returns 1 or 2."""
+	return _decision_level(doc)
+
+
+def require_decision_note(decision: str, note: str | None) -> str:
+	"""Shared note rule for Reject / Request changes (``decide`` and ``/approvals/action``)."""
+	note = (note or "").strip()
+	if decision != "Approve" and len(note) < NOTE_MIN_LENGTH:
+		frappe.throw(
+			_("A note of at least {0} characters is required to reject or request changes.").format(
+				NOTE_MIN_LENGTH
+			),
+			frappe.ValidationError,
+		)
+	return note
+
+
 def _allowed_decisions(row) -> list[str]:
 	"""The decisions this caller may give on the request now; none when they may not decide."""
 	try:
@@ -1029,6 +1163,136 @@ def _allowed_decisions(row) -> list[str]:
 	return list(DECISIONS) if level == 1 else list(LEVEL2_DECISIONS)
 
 
+def _workflow_inbox_for_status(doc) -> None:
+	"""Rebuild Open Workflow Actions after a ``db_set`` status jump (no ``apply_workflow``)."""
+	workflow = get_workflow_name(DOCTYPE)
+	if not workflow:
+		return
+	clear_workflow_actions(DOCTYPE, doc.name)
+	transitions = get_next_possible_transitions(workflow, doc.status, doc)
+	if not transitions:
+		return
+	create_workflow_actions_for_roles({t.allowed for t in transitions}, doc)
+
+
+def _land_pending_administrator(doc, *, path: str, now) -> None:
+	"""Move a Workflow insert from the first state to Pending Administrator with L1 stamped.
+
+	Frappe ``validate_workflow`` only allows creating a document in the Workflow's first
+	state; Woreda / write paths need Pending Administrator without the requester Approve.
+	"""
+	updates: dict = {}
+	if doc.status != states.PENDING_ADMINISTRATOR:
+		updates["status"] = states.PENDING_ADMINISTRATOR
+	if not doc.l1_by:
+		updates.update(
+			{
+				"l1_by": frappe.session.user,
+				"l1_at": now,
+				"l1_note": (
+					_("Synced with write permission")
+					if path == PATH_WRITE
+					else _("Requested by the Supervisor")
+				),
+			}
+		)
+	if updates:
+		doc.db_set(updates, update_modified=False)
+		doc.reload()
+	_workflow_inbox_for_status(doc)
+
+
+def _clear_open_workflow_actions(doc) -> None:
+	"""Remove Open Workflow Actions after PATH_WRITE (push uses ``db_set``, not apply_workflow).
+
+	Controller validate forbids inserting already-sent rows; clearing the inbox keeps
+	Admin/Executive direct sync out of Approvals.
+	"""
+	if not get_workflow_name(DOCTYPE):
+		return
+	clear_workflow_actions(DOCTYPE, doc.name)
+
+
+def after_workflow_action(doc, *, action: str, remark: str | None = None) -> None:
+	"""PCR side effects after ``apply_workflow`` (Approvals inbox or thin ``decide``).
+
+	Stamps L1/L2 from the resulting status, notifies, and pushes to the registry when the
+	Workflow lands on ``Sent to registry`` (or an Approve left the row ready to send).
+	"""
+	remark = (remark or "").strip() or None
+	now = now_datetime()
+	status = doc.status
+	user = frappe.session.user
+
+	if action == "Approve":
+		if status == states.PENDING_ADMINISTRATOR:
+			if not doc.l1_by:
+				doc.db_set(
+					{"l1_by": user, "l1_at": now, "l1_note": remark},
+					update_modified=False,
+				)
+			audit.record(
+				"profile_change_level1_decided",
+				entity_type=doc.doctype,
+				entity_name=doc.name,
+				details={"decision": "Approve", "note": remark},
+			)
+			_tell_administrators(doc)
+			_tell_da_outcome(doc)
+			return
+		# L2 Approve: Workflow often sets Sent to registry before the push runs.
+		doc.db_set(
+			{
+				"l2_by": user,
+				"l2_at": now,
+				"l2_note": remark,
+				"approver": user,
+				"decided_at": now,
+				"decision_note": remark,
+			},
+			update_modified=False,
+		)
+		audit.record(
+			"profile_change_level2_decided",
+			entity_type=doc.doctype,
+			entity_name=doc.name,
+			details={"decision": "Approve", "note": remark},
+		)
+		doc.reload()
+		if doc.registry_sync_state in (None, "", "Not sent") and doc.status in (
+			states.PENDING_ADMINISTRATOR,
+			states.SENT_TO_REGISTRY,
+		):
+			_send_to_registry(doc)
+			doc.reload()
+		_tell_da_outcome(doc)
+		return
+
+	# Reject / Request changes (or any non-Approve terminal Workflow action)
+	level = 1 if not doc.l1_by else 2
+	updates = {
+		f"l{level}_by": user,
+		f"l{level}_at": now,
+		f"l{level}_note": remark,
+		"approver": user,
+		"decided_at": now,
+		"decision_note": remark,
+	}
+	if status in (states.REJECTED, states.CHANGES_REQUESTED):
+		pass
+	elif action == "Reject":
+		updates["status"] = states.REJECTED
+	doc.db_set(updates, update_modified=False)
+	audit.record(
+		f"profile_change_level{level}_decided",
+		entity_type=doc.doctype,
+		entity_name=doc.name,
+		details={"decision": action, "note": remark},
+	)
+	doc.reload()
+	_tell_da_outcome(doc)
+
+
 @_in_own_transaction
 def decide(
 	name: str,
@@ -1036,28 +1300,40 @@ def decide(
 	decision: str,
 	note: str | None = None,
 ) -> dict:
-	"""Level 1 (Woreda Supervisor) or level 2 (OAN Administrator), by the request's state.
+	"""Approve / reject a pending request.
 
-	A level-2 approval creates the registry change request and answers at once with the
-	request Sent to the registry. The registry applies it a few seconds later: the screen
-	reads the outcome with GET /profile/change-requests/<name>.
+	When the site has an active Workflow on this DocType, decisions go through
+	``apply_workflow`` then ``after_workflow_action``. Otherwise the status machine below
+	runs (tests and sites without a Workflow fixture).
 	"""
 	if decision not in DECISIONS:
 		frappe.throw(_("decision must be one of {0}.").format(", ".join(DECISIONS)), frappe.ValidationError)
-	note = (note or "").strip()
-	if decision != "Approve" and len(note) < NOTE_MIN_LENGTH:
-		frappe.throw(
-			_("A note of at least {0} characters is required to reject or request changes.").format(
-				NOTE_MIN_LENGTH
-			),
-			frappe.ValidationError,
-		)
+	note = require_decision_note(decision, note)
 
-	# Locked: two Supervisors (or two Administrators) of the same queue cannot both decide.
 	doc = frappe.get_doc(DOCTYPE, name, for_update=True)
-	level = _decision_level(doc)
+	# Woreda / self-approval / L1≠L2 — also when a site Workflow is active (transitions
+	# alone are role-only and would otherwise skip User Permission scope).
+	level = assert_may_decide(doc)
 	if level == 2 and decision not in LEVEL2_DECISIONS:
 		frappe.throw(_("The Administrator can approve or reject."), frappe.ValidationError)
+
+	if get_workflow_name(DOCTYPE):
+		transition = next(
+			(t for t in get_transitions(doc) if (t.action or "").lower() == decision.lower()),
+			None,
+		)
+		if not transition:
+			frappe.throw(
+				_("{0} is not an action you can take on {1} in state {2}.").format(
+					decision, name, doc.status
+				),
+				frappe.ValidationError,
+			)
+		doc.flags.ignore_permissions = True
+		doc = apply_workflow(doc, transition.action)
+		after_workflow_action(doc, action=transition.action, remark=note)
+		doc.reload()
+		return serialize(doc)
 
 	now = now_datetime()
 	doc.update({f"l{level}_by": frappe.session.user, f"l{level}_at": now, f"l{level}_note": note or None})
@@ -1147,6 +1423,20 @@ def error_code(exc: Exception) -> str:
 	return "VALIDATION_ERROR"
 
 
+def submit_response_message(row: dict) -> str:
+	"""Short message after a profile change was submitted (by resulting status, not role)."""
+	status = row.get("status")
+	if status == states.PENDING_SUPERVISOR:
+		return _("Change request sent to your Woreda supervisor")
+	if status == states.PENDING_ADMINISTRATOR:
+		return _("Change request sent to an OAN Administrator")
+	if status in (states.SENT_TO_REGISTRY, states.APPLIED):
+		return _("Change sent to the DA Registry")
+	if status == states.REGISTRY_FAILED:
+		return _("Change could not be applied in the DA Registry")
+	return _("Change request created")
+
+
 def decision_message(row: dict) -> str:
 	"""The answer shown to the person who just acted on a request."""
 	status = row.get("status")
@@ -1172,13 +1462,14 @@ def _send_to_registry(doc) -> None:
 
 	The registry's decision is not waited for: the row is left at Sent to registry.
 
-	Only an OAN Administrator's request reaches this. Nothing is retried in the
-	background: a refusal or an outage leaves the row at Registry failed for the
-	Administrator to retry or close.
+	Only a caller with DocPerm write reaches this. Nothing is retried in the
+	background: a refusal or an outage leaves the row at Registry failed for write
+	holders to retry or close.
 	"""
-	if not _administers() or frappe.session.user != frappe.session.user:
+	if not _administers():
 		frappe.throw(
-			_("Only an OAN Administrator can send a change to the DA Registry."), frappe.PermissionError
+			_("Only a user with write permission can send a change to the DA Registry."),
+			frappe.PermissionError,
 		)
 	client = get_client()
 	doc.db_set(
@@ -1508,7 +1799,7 @@ def _follow_transfer(doc) -> bool:
 	old_kebele = (diff.get("kebele") or {}).get("from")
 	# The Administrator who approved the move reviews the Kebele Assignment (all of them
 	# only when the approver is unknown, as on rows from before the two levels).
-	for user in [doc.l2_by] if doc.l2_by else _administrators():
+	for user in [doc.l2_by] if doc.l2_by else _l2_notify_users():
 		_send(
 			user,
 			doc,
@@ -1589,9 +1880,13 @@ def _woreda_supervisors(woreda: str | None) -> list[str]:
 	return sorted({u for u in rows if u})
 
 
-def _administrators() -> list[str]:
+def _l2_notify_users() -> list[str]:
+	"""Users who may give level-2 (DocPerm write roles: Admin and Executive)."""
 	users = frappe.get_all(
-		"Has Role", filters={"role": C.ROLE_ADMIN, "parenttype": "User"}, pluck="parent", distinct=True
+		"Has Role",
+		filters={"role": ("in", (C.ROLE_ADMIN, C.ROLE_EXECUTIVE)), "parenttype": "User"},
+		pluck="parent",
+		distinct=True,
 	)
 	enabled = (
 		set(frappe.get_all("User", filters={"name": ("in", users), "enabled": 1}, pluck="name"))
@@ -1619,8 +1914,9 @@ def _send(user: str, doc, title: str, *, body: str | None = None, event: str) ->
 
 
 def _tell_administrators(doc) -> None:
+	"""Notify DocPerm write holders (Admin / Executive) waiting on level 2."""
 	title = _("Profile change of DA {0} ({1}) waits for your approval").format(doc.da_id, doc.section)
-	for user in _administrators():
+	for user in _l2_notify_users():
 		if user not in (doc.l1_by, doc.requested_by):
 			_send(user, doc, title, event="profile_change_waiting")
 

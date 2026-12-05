@@ -71,7 +71,7 @@
   {"default": "Pending Supervisor", "fieldname": "status", "fieldtype": "Select", "in_list_view": 1, "in_standard_filter": 1, "label": "Status", "options": "Pending Supervisor\nPending Administrator\nSent to registry\nApplied\nRegistry failed\nRejected\nChanges requested\nCancelled\nClosed", "reqd": 1, "search_index": 1},
   {"fieldname": "col_main", "fieldtype": "Column Break"},
   {"fieldname": "requested_by", "fieldtype": "Link", "label": "Requested By", "options": "User", "read_only": 1},
-  {"default": "Development Agent", "fieldname": "initiated_by_role", "fieldtype": "Select", "in_standard_filter": 1, "label": "Initiated By", "options": "Development Agent\nSupervisor", "read_only": 1},
+  {"default": "Development Agent", "fieldname": "initiated_by_role", "fieldtype": "Select", "in_standard_filter": 1, "label": "Initiated By", "options": "Development Agent\nSupervisor\nOAN Administrator\nExecutive", "read_only": 1},
   {"fieldname": "reason", "fieldtype": "Small Text", "label": "Reason"},
   {"default": "0", "description": "No active Supervisor assignment covered the DA's Woreda when the request was sent: the request waits for one.", "fieldname": "no_supervisor_found", "fieldtype": "Check", "in_standard_filter": 1, "label": "No Supervisor Found", "read_only": 1},
   {"fieldname": "sec_changes", "fieldtype": "Section Break", "label": "Changes"},
@@ -134,7 +134,7 @@
   {"create": 1, "delete": 0, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
   {"read": 1, "report": 1, "role": "Supervisor", "create": 1},
   {"read": 1, "role": "Development Agent", "create": 1},
-  {"read": 1, "report": 1, "role": "Executive"}
+  {"create": 1, "read": 1, "report": 1, "write": 1, "role": "Executive"}
  ],
  "row_format": "Dynamic",
  "sort_field": "modified",

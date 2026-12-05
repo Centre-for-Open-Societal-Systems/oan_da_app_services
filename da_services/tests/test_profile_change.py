@@ -8,10 +8,12 @@ before the second approval and that only an Administrator's request writes to it
 from unittest.mock import patch
 
 import frappe
+from frappe.model.workflow import get_workflow_name
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, now_datetime, today
 
 from da_services.api.v1 import profile_self as api
+from da_services.api.v1 import workflow as approvals_api
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
 from da_services.services import constants as C
 from da_services.services import profile as svc
@@ -24,6 +26,8 @@ from da_services.tests.fixtures import (
 	set_da_registry_id,
 	set_username,
 )
+
+PCR_WF = "ZZTest PCR Approval"
 
 
 def _pdf() -> bytes:
@@ -103,6 +107,98 @@ def _grant(user, role, **kw):
 		setattr(doc, k, v)
 	doc.insert(ignore_permissions=True, ignore_links=True)
 	return doc.name
+
+
+def _ensure_pcr_workflow() -> str | None:
+	"""Active Workflow on PCR for Approvals E2E; returns a prior active name to restore."""
+	prior = get_workflow_name(PCR)
+	if prior and prior != PCR_WF:
+		frappe.db.set_value("Workflow", prior, "is_active", 0)
+	for state in (
+		"Pending Supervisor",
+		"Pending Administrator",
+		"Sent to registry",
+		"Rejected",
+		"Changes requested",
+	):
+		if not frappe.db.exists("Workflow State", state):
+			frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": state}).insert(
+				ignore_permissions=True
+			)
+	for action in ("Approve", "Reject", "Request changes"):
+		if not frappe.db.exists("Workflow Action Master", action):
+			frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": action}).insert(
+				ignore_permissions=True
+			)
+	if frappe.db.exists("Workflow", PCR_WF):
+		frappe.db.set_value("Workflow", PCR_WF, "is_active", 1)
+	else:
+		frappe.get_doc(
+			{
+				"doctype": "Workflow",
+				"workflow_name": PCR_WF,
+				"document_type": PCR,
+				"workflow_state_field": "status",
+				"is_active": 1,
+				"send_email_alert": 0,
+				"states": [
+					{"state": "Pending Supervisor", "doc_status": "0", "allow_edit": C.ROLE_DA},
+					{"state": "Pending Administrator", "doc_status": "0", "allow_edit": C.ROLE_SUPERVISOR},
+					{"state": "Sent to registry", "doc_status": "0", "allow_edit": C.ROLE_ADMIN},
+					{"state": "Rejected", "doc_status": "0", "allow_edit": C.ROLE_ADMIN},
+					{"state": "Changes requested", "doc_status": "0", "allow_edit": C.ROLE_SUPERVISOR},
+				],
+				"transitions": [
+					{
+						"state": "Pending Supervisor",
+						"action": "Approve",
+						"next_state": "Pending Administrator",
+						"allowed": C.ROLE_SUPERVISOR,
+						"allow_self_approval": 0,
+					},
+					{
+						"state": "Pending Supervisor",
+						"action": "Reject",
+						"next_state": "Rejected",
+						"allowed": C.ROLE_SUPERVISOR,
+						"allow_self_approval": 0,
+					},
+					{
+						"state": "Pending Supervisor",
+						"action": "Request changes",
+						"next_state": "Changes requested",
+						"allowed": C.ROLE_SUPERVISOR,
+						"allow_self_approval": 0,
+					},
+					{
+						"state": "Pending Administrator",
+						"action": "Approve",
+						"next_state": "Sent to registry",
+						"allowed": C.ROLE_ADMIN,
+						"allow_self_approval": 0,
+					},
+					{
+						"state": "Pending Administrator",
+						"action": "Reject",
+						"next_state": "Rejected",
+						"allowed": C.ROLE_ADMIN,
+						"allow_self_approval": 0,
+					},
+				],
+			}
+		).insert(ignore_permissions=True)
+	frappe.clear_cache(doctype=PCR)
+	return prior if prior and prior != PCR_WF else None
+
+
+def _drop_pcr_workflow(prior: str | None = None) -> None:
+	frappe.db.delete("Workflow Action", {"reference_doctype": PCR, "reference_name": ("like", "DA-PCR-%")})
+	if frappe.db.exists("Workflow", PCR_WF):
+		frappe.delete_doc("Workflow", PCR_WF, ignore_permissions=True, force=True)
+	if prior and frappe.db.exists("Workflow", prior):
+		frappe.db.set_value("Workflow", prior, "is_active", 1)
+	frappe.clear_cache(doctype=PCR)
+	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 
 class TestProfileChangeRequest(IntegrationTestCase):
@@ -237,9 +333,13 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			self._error(out, 400)
 		self.assertEqual(frappe.db.count(PCR, {"da_id": ("in", TEST_DAS)}), 0)
 
-	def test_an_administrator_cannot_send_a_request(self):
+	def test_an_administrator_syncs_directly_without_approvals(self):
 		frappe.set_user(ADMIN1)
-		self._error(api.submit(changes=dict(CONTACT), da_id="DA-000001"), 403)
+		out = api.submit(changes=dict(CONTACT), reason="Admin update", da_id="DA-000001")
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["requested_by"], ADMIN1)
+		self.assertIn(out["data"]["status"], ("Sent to registry", "Applied", "Registry failed"))
+		self.assertEqual([w[0] for w in self.writers], [ADMIN1])
 
 	# -- two levels -------------------------------------------------------------------------
 
@@ -361,7 +461,62 @@ class TestProfileChangeRequest(IntegrationTestCase):
 	def test_a_supervisor_cannot_request_outside_their_woreda(self):
 		frappe.set_user(SUP)
 		self._error(api.submit(changes={"mobile": "+251911999777"}, da_id="DA-000004"), 403)
-		self._error(api.submit(changes={"mobile": "+251911999777"}), 400)  # no DA named
+		# omit da_id → own DA from User.username; Supervisor has none linked
+		self._error(api.submit(changes={"mobile": "+251911999777"}), 404)
+
+	def test_a_da_omits_da_id_and_waits_for_the_supervisor(self):
+		frappe.set_user(DA1)
+		out = api.submit(changes={"mobile": "+251911999001"}, reason="New SIM")
+		self.assertEqual(out["status"], "success", out)
+		r = out["data"]
+		self.assertEqual(
+			(r["status"], r["initiated_by_role"], r["da_id"], r["requested_by"]),
+			("Pending Supervisor", C.ROLE_DA, "DA-000001", DA1),
+		)
+		self.assertIsNone(r.get("l1_by"))
+		d = self._decide(SUP, r["name"])["data"]
+		self.assertEqual(d["status"], "Pending Administrator")
+		d = self._decide(ADMIN1, r["name"])["data"]
+		self.assertEqual(d["status"], "Sent to registry")
+		self.assertEqual([w[0] for w in self.writers], [ADMIN1])
+
+	def test_approvals_action_pushes_registry_and_enforces_reject_note(self):
+		"""POST /approvals/action → assert_may_decide + note rule + registry push (same as decide)."""
+		frappe.set_user("Administrator")
+		prior = _ensure_pcr_workflow()
+		self.addCleanup(_drop_pcr_workflow, prior)
+
+		frappe.set_user(SUP)
+		submitted = api.submit(changes={"position": "SENIOR_DA"}, reason="Promoted", da_id="DA-000001")
+		self.assertEqual(submitted.get("status"), "success", submitted)
+		name = submitted["data"]["name"]
+		frappe.db.commit()  # nosemgrep
+		self.assertEqual(frappe.db.get_value(PCR, name, "status"), "Pending Administrator")
+
+		with as_user(ADMIN1):
+			short = approvals_api.apply_action(
+				update_action="reject",
+				reference_doctype=PCR,
+				reference_name=name,
+				remark="no",
+			)
+		self.assertEqual(short.get("code"), "VALIDATION_ERROR", short)
+		self.assertEqual(frappe.db.get_value(PCR, name, "status"), "Pending Administrator")
+		self.assertEqual(self.writers, [])
+
+		with as_user(ADMIN1):
+			out = approvals_api.apply_action(
+				update_action="approve",
+				reference_doctype=PCR,
+				reference_name=name,
+				remark="L2 via Approvals",
+			)
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["action"], "Approve")
+		self.assertEqual([w[0] for w in self.writers], [ADMIN1])
+		doc = frappe.get_doc(PCR, name)
+		self.assertEqual(doc.l2_by, ADMIN1)
+		self.assertIn(doc.status, ("Sent to registry", "Applied", "Registry failed"))
 
 	def test_bulk_decide_is_routed(self):
 		from da_services.api.router import ensure_routes_registered
@@ -386,19 +541,14 @@ class TestProfileChangeRequest(IntegrationTestCase):
 				frappe.PermissionError,
 				lambda: svc.submit_photo(filename="me.png", content=PNG, da_id="DA-000001"),
 			)
-		# Who may ask is DA Profile Change Request `create`; an Executive has none.
-		with as_user(EXEC):
-			self._refused(
-				frappe.PermissionError,
-				lambda: svc.submit_family_change(
-					action="add", values={"name": "A B", "relationship": "REL_SON"}
-				),
-			)
+		# DocPerm write → sync without an Approvals queue (Admin / Executive via Desk).
+		set_username(ADMIN1, "DA-000001")
+		self.addCleanup(set_username, DA1, "DA-000001")
 		with as_user(ADMIN1):
-			self._refused(
-				frappe.PermissionError,
-				lambda: svc.submit_photo(filename="me.png", content=PNG, da_id="DA-000001"),
-			)
+			r = svc.submit_photo(filename="me.png", content=PNG, da_id="DA-000001")
+		self.assertEqual(r["requested_by"], ADMIN1)
+		# Photo goes through section change; no Approvals queue.
+		self.assertIn(r["status"], ("Sent to registry", "Applied", "Registry failed"))
 		with as_user(SUP):
 			r = svc.submit_certificate(
 				record_id="qual-000001-1",
@@ -410,6 +560,24 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		self.assertEqual((r["status"], r["initiated_by_role"]), ("Pending Administrator", C.ROLE_SUPERVISOR))
 		with as_user(EXEC):
 			self.assertEqual(len(svc.list_certificates("DA-000001")), 2)
+
+	def test_admin_and_executive_sync_own_profile_without_da_id(self):
+		# username is unique: bind one user at a time to the fixture DA-ID
+		set_username(ADMIN1, "DA-000001")
+		self.addCleanup(set_username, DA1, "DA-000001")
+		frappe.set_user(ADMIN1)
+		out = api.submit(changes={"mobile": "+251911888001"}, reason="Admin SIM")
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["da_id"], "DA-000001")
+		self.assertIn(out["data"]["status"], ("Sent to registry", "Applied", "Registry failed"))
+		self.assertEqual([w[0] for w in self.writers], [ADMIN1])
+		set_username(EXEC, "DA-000001")
+		frappe.set_user(EXEC)
+		# Executive has DocPerm write → direct sync (DA-517), no role if in the service.
+		out = api.submit(changes={"email": "exec-edit@moa.gov.et"}, reason="Exec email")
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["requested_by"], EXEC)
+		self.assertIn(out["data"]["status"], ("Sent to registry", "Applied", "Registry failed"))
 
 	def test_coded_fields_carry_codes_and_the_profile_reads_no_master_data(self):
 		frappe.set_user(SUP)
@@ -444,15 +612,21 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		for name, key in keys.items():
 			self.assertIn(key, d["profile"], name)
 
-	def test_an_executive_reads_a_da_of_their_region_and_cannot_request(self):
+	def test_an_executive_with_write_may_sync_a_da_in_scope(self):
+		# DocPerm write (Desk) → direct registry sync; no Approvals queue (DA-517).
 		frappe.set_user(EXEC)
 		out = api.agent_profile("DA-000001")
 		self.assertEqual(out["status"], "success", out)
-		self.assertFalse(out["data"]["can_request"])
+		self.assertTrue(out["data"]["can_request"])
 		frappe.db.commit()  # nosemgrep
-		self._error(api.submit(changes=dict(CONTACT), reason="New SIM", da_id="DA-000001"), 403)
+		out = api.submit(changes=dict(CONTACT), reason="New SIM", da_id="DA-000001")
+		self.assertEqual(out["status"], "success", out)
+		self.assertIn(out["data"]["status"], ("Sent to registry", "Applied", "Registry failed"))
+		# Region User Permission ET04 only — DA-000004 is ET03.
+		self.assertFalse(api.agent_profile("DA-000004")["data"]["can_request"])
+		self._error(api.submit(changes=dict(CONTACT), reason="Out of region", da_id="DA-000004"), 403)
 		frappe.set_user(ADMIN1)
-		self.assertFalse(api.agent_profile("DA-000001")["data"]["can_request"])  # approves, never asks
+		self.assertTrue(api.agent_profile("DA-000001")["data"]["can_request"])
 
 	def test_ethiopian_year(self):
 		from datetime import date
