@@ -252,9 +252,12 @@ class TestApprovalActions(IntegrationTestCase):
 					}
 				)
 				self.assertEqual(out.get("code"), code, out)
-		# A role without the transition (Executive) cannot act.
+		# A role without the transition (Executive) cannot act. Executive is added first so the
+		# user keeps desk access (read on Note): without any desk role they would get 403 instead.
 		with as_user("Administrator"):
-			frappe.get_doc("User", SUP).remove_roles(C.ROLE_SUPERVISOR)
+			user = frappe.get_doc("User", SUP)
+			user.add_roles(C.ROLE_EXECUTIVE)
+			user.remove_roles(C.ROLE_SUPERVISOR)
 		try:
 			with as_user(SUP):
 				out = api.apply_action(
@@ -262,7 +265,9 @@ class TestApprovalActions(IntegrationTestCase):
 				)
 			self.assertEqual(out.get("code"), "VALIDATION_ERROR", out)
 		finally:
-			frappe.get_doc("User", SUP).add_roles(C.ROLE_SUPERVISOR)
+			user = frappe.get_doc("User", SUP)
+			user.add_roles(C.ROLE_SUPERVISOR)
+			user.remove_roles(C.ROLE_EXECUTIVE)
 		self.assertEqual(self._state(self.notes[0]), PENDING)
 
 	def test_a_user_who_cannot_read_the_document_is_refused(self):
