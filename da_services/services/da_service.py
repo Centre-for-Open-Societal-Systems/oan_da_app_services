@@ -285,11 +285,11 @@ def list_my_team(
 ) -> dict:
 	"""List the Development Agents of the signed-in user's team, from the DA Hierarchy.
 
-	The team is the DA nodes (a user, nobody under them) of the DA Hierarchy subtree under
-	team_root(): the whole tree for an Admin, the caller's reports (every level) for someone
-	with people under them, and the caller's boss's reports (the caller included) for a DA.
-	Every list is read from the DA Hierarchy alone, with no DA Registry call: see
-	_hierarchy_das for the row fields.
+	The team is the DA nodes of the DA Hierarchy subtree under team_root(): the whole tree for
+	an Admin, the caller's reports (every level) for someone with people under them, and the
+	caller's boss's reports (the caller included) for a DA. A DA node has a user and a
+	designation whose DA Position has Is Development Agent ticked. Every list is read from the
+	DA Hierarchy alone, with no DA Registry call: see _hierarchy_das for the row fields.
 
 	Args:
 	    search: Search by DA-ID or full name (case-insensitive partial match)
@@ -309,7 +309,7 @@ def list_my_team(
 	"woreda"); the Woreda is the one on their DA Hierarchy node, else their DA Woreda User
 	Permissions.
 
-	A DA (nobody under them) gets their boss's Development Agents, the DA included (team
+	Someone with nobody under them gets their boss's Development Agents, them included (team
 	"peers"), or just themselves with no boss (team "self").
 
 	Returns:
@@ -331,16 +331,16 @@ def list_my_team(
 	# nodes of a Supervisor's Woreda, the DA's own node with no boss, else the DA nodes under root
 	areas: list[str] = []
 	if team == TEAM_ALL:
-		team_das = _hierarchy_das(_DA_NODES)
+		team_das = _hierarchy_das({})
 	elif C.ROLE_SUPERVISOR in frappe.get_roles(user):
 		root = _own_node(user)
 		areas = _own_woredas(user, root)
 		team = TEAM_WOREDA
-		team_das = _hierarchy_das({**_DA_NODES, "woreda": ("in", areas)}) if areas else []
+		team_das = _hierarchy_das({"woreda": ("in", areas)}) if areas else []
 	elif team == TEAM_SELF:
 		team_das = _hierarchy_das({"name": root.name})
 	elif root:
-		team_das = _hierarchy_das({**_DA_NODES, "lft": (">", root.lft), "rgt": ("<", root.rgt)})
+		team_das = _hierarchy_das({"lft": (">", root.lft), "rgt": ("<", root.rgt)})
 	else:
 		team_das = []
 
@@ -422,8 +422,7 @@ def _own_woredas(user: str, node: dict | None) -> list[str]:
 	return sorted(granted_areas(user)["woredas"])
 
 
-# The DA nodes of the DA Hierarchy: a user, nobody under them.
-_DA_NODES = {"user": ("is", "set"), "is_group": 0}
+POSITION = "DA Position"
 # The DA Record fields of a DA Hierarchy node, for the My Teams list.
 _DA_RECORD_FIELDS = ["fayda_id", "specialisation", "mobile_number"]
 
@@ -435,8 +434,17 @@ class _NodeDA(DAReference):
 	user: str | None = None
 
 
+def _development_agent_positions() -> list[str]:
+	"""The DA Position codes with Is Development Agent ticked (set in Desk, never by the sync)."""
+	return frappe.get_all(POSITION, filters={"is_development_agent": 1}, pluck="name")
+
+
 def _hierarchy_das(filters: dict) -> list[DAReference]:
-	"""The DA Hierarchy nodes matching ``filters``, as DAReference rows for _query.
+	"""The DA nodes of the DA Hierarchy matching ``filters``, as DAReference rows for _query.
+
+	A DA node has a user and a designation whose DA Position has Is Development Agent ticked;
+	with no such position nobody is listed. Where the node sits in the tree (people under it
+	or not) does not matter.
 
 	DA-ID is the node user's ``username`` (empty without one); Fayda ID, Specialisation (a
 	DA_SPECIALISATION code) and the mobile number (phone) are the node's DA Record fields,
@@ -444,9 +452,12 @@ def _hierarchy_das(filters: dict) -> list[DAReference]:
 	node's designation (a DA_POSITION code); region / zone / woreda / kebele names come from
 	the geo masters. farmer_count is added by list_my_team from the same nodes.
 	"""
+	positions = _development_agent_positions()
+	if not positions:
+		return []
 	nodes = frappe.get_all(
 		HIERARCHY,
-		filters=filters,
+		filters={**filters, "user": ("is", "set"), "designation": ("in", positions)},
 		fields=[*_NODE_FIELDS, *_DA_RECORD_FIELDS],
 		order_by="lft asc",
 		limit_page_length=0,

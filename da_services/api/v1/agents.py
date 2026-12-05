@@ -215,7 +215,8 @@ def list_my_team(
 	- no DA Hierarchy node: an empty list ("none")
 
 	Every team is read from the DA Hierarchy alone, with no DA Registry call. A DA is a node
-	with a user and nobody under it. DA-ID comes from User.username; Fayda ID, Specialisation
+	with a user and a designation whose DA Position has Is Development Agent ticked (none
+	ticked: an empty list). DA-ID comes from User.username; Fayda ID, Specialisation
 	(a code), phone (mobile_number), position (designation), the area codes and Farmer Count
 	from the node; area names from the geo masters. fayda_status is not on the node, so it is
 	null.
