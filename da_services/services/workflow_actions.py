@@ -1,0 +1,203 @@
+"""Workflow Actions waiting on the caller: the approvals inbox.
+
+Frappe creates a ``Workflow Action`` row for each document of a doctype with an active
+Workflow, while the document is in a state with a transition: ``reference_doctype`` /
+``reference_name``, its ``workflow_state`` and the roles that may act on it. The list is read
+with ``frappe.get_list``, so Frappe's own rules apply: DocPerm read (Desk User) and the
+Workflow Action permission query (only Open actions whose permitted roles the caller holds;
+Administrator sees all). Any doctype a Workflow is applied to shows up. Only the Workflow
+Action's own fields are returned.
+
+Acting (``apply_action`` / ``apply_bulk_action``) goes through Frappe's
+``frappe.model.workflow.apply_workflow``: the action must be a transition of the document's
+current state allowed to one of the caller's roles (``get_transitions``, which also checks
+read permission and the caller's User Permissions). The transition's role is the approval
+right, so the save that moves the state does not also ask for write permission on the
+document (an approver often only reads it). A remark is added to the document's comments.
+"""
+
+from __future__ import annotations
+
+import frappe
+from frappe import _
+from frappe.model.workflow import apply_workflow, get_transitions, get_workflow_name
+
+DOCTYPE = "Workflow Action"
+# update_action -> the workflow action it applies (matched to the transitions, ignoring case)
+UPDATE_ACTIONS = {"approve": "Approve", "reject": "Reject"}
+# Each document is a full save with its hooks: keep one request well under the gateway timeout.
+BULK_LIMIT = 50
+STATUSES = ("Open", "Completed")
+FIELDS = (
+	"name",
+	"reference_doctype",
+	"reference_name",
+	"workflow_state",
+	"status",
+	"user",
+	"completed_by",
+	"completed_by_role",
+	"creation",
+	"modified",
+)
+
+
+def list_workflow_actions(
+	*,
+	status: str | None = "Open",
+	reference_doctypes: list[str] | None = None,
+	workflow_states: list[str] | None = None,
+	limit: int = 50,
+	start: int = 0,
+) -> dict:
+	"""The Workflow Actions the caller may read, newest first: ``{"items": [...], "total": int}``."""
+	filters: dict = {}
+	if status:
+		if status not in STATUSES:
+			frappe.throw(f"status must be one of {', '.join(STATUSES)}.", frappe.ValidationError)
+		filters["status"] = status
+	if reference_doctypes:
+		filters["reference_doctype"] = ("in", reference_doctypes)
+	if workflow_states:
+		filters["workflow_state"] = ("in", workflow_states)
+
+	rows = frappe.get_list(
+		DOCTYPE,
+		filters=filters,
+		fields=list(FIELDS),
+		order_by="creation desc",
+		limit_start=start,
+		limit_page_length=limit,
+	)
+	# Same permission-aware query, counted. order_by="" drops the default ORDER BY, which
+	# PostgreSQL refuses next to COUNT(*).
+	total = frappe.get_list(DOCTYPE, filters=filters, fields=[{"COUNT": "*", "as": "total"}], order_by="")[
+		0
+	].total
+	items = [{**row, "creation": _text(row.creation), "modified": _text(row.modified)} for row in rows]
+	return {"items": items, "total": total}
+
+
+def _text(value) -> str | None:
+	return str(value) if value else None
+
+
+# ---------------------------------------------------------------- acting
+
+
+def apply_action(
+	reference_doctype: str, reference_name: str, update_action: str, remark: str | None = None
+) -> dict:
+	"""Approve or reject one document with ``apply_workflow``; ``remark`` becomes a comment.
+
+	Raises ValidationError (no workflow, unknown action, not an action of the current state),
+	DoesNotExistError, or PermissionError (no read permission).
+	"""
+	action = _workflow_action(update_action)
+	reference_doctype = (reference_doctype or "").strip()
+	reference_name = (reference_name or "").strip()
+	if not reference_doctype or not reference_name:
+		frappe.throw(_("reference_doctype and reference_name are required."), frappe.ValidationError)
+	if not frappe.db.exists("DocType", reference_doctype) or not get_workflow_name(reference_doctype):
+		frappe.throw(_("{0} has no active workflow.").format(reference_doctype), frappe.ValidationError)
+
+	doc = frappe.get_doc(reference_doctype, reference_name)
+	transition = next(
+		(t for t in get_transitions(doc) if (t.action or "").lower() == action.lower()), None
+	)  # get_transitions checks read permission and keeps the caller's roles' transitions
+	if not transition:
+		frappe.throw(
+			_("{0} is not an action you can take on {1} {2} in state {3}.").format(
+				action, reference_doctype, reference_name, doc.get(_state_field(reference_doctype))
+			),
+			frappe.ValidationError,
+		)
+	# The transition's role is the approval right; the approver need not have write permission.
+	doc.flags.ignore_permissions = True
+	doc = apply_workflow(doc, transition.action)
+	remark = (remark or "").strip()
+	if remark:
+		doc.add_comment("Comment", text=remark)
+	return {
+		"reference_doctype": doc.doctype,
+		"reference_name": doc.name,
+		"action": transition.action,
+		"workflow_state": doc.get(_state_field(doc.doctype)),
+		"remark": remark or None,
+	}
+
+
+def apply_bulk_action(documents: list, update_action: str, remark: str | None = None) -> dict:
+	"""The same action and remark on several documents, each with every rule of
+	``apply_action``. Each document is applied on its own: one that fails is rolled back and
+	reported, the others go on.
+	"""
+	_workflow_action(update_action)  # an unknown action refuses the whole call
+	if not isinstance(documents, list) or not documents:
+		frappe.throw(_("documents must list at least one document."), frappe.ValidationError)
+	if len(documents) > BULK_LIMIT:
+		frappe.throw(_("Update at most {0} documents at once.").format(BULK_LIMIT), frappe.ValidationError)
+
+	succeeded, failed, seen = [], [], set()
+	for item in documents:
+		item = item if isinstance(item, dict) else {}
+		key = (
+			str(item.get("reference_doctype") or "").strip(),
+			str(item.get("reference_name") or "").strip(),
+		)
+		if key in seen:
+			continue
+		seen.add(key)
+		frappe.db.savepoint("approval_action")
+		try:
+			succeeded.append(apply_action(*key, update_action, remark))
+		except Exception as exc:
+			frappe.db.rollback(save_point="approval_action")
+			if not isinstance(
+				exc, frappe.ValidationError | frappe.PermissionError | frappe.DoesNotExistError
+			):
+				frappe.log_error(title=f"Approval {update_action} failed for {key[0]} {key[1]}")
+			failed.append(
+				{
+					"reference_doctype": key[0],
+					"reference_name": key[1],
+					"error": _error_message(exc),
+					"code": _error_code(exc),
+				}
+			)
+		finally:
+			frappe.clear_messages()  # one document's messages are not the next one's
+	return {
+		"succeeded": succeeded,
+		"failed": failed,
+		"summary": {"total": len(seen), "succeeded": len(succeeded), "failed": len(failed)},
+	}
+
+
+def _workflow_action(update_action: str) -> str:
+	action = UPDATE_ACTIONS.get((update_action or "").strip().lower())
+	if not action:
+		frappe.throw(
+			_("update_action must be one of {0}.").format(", ".join(UPDATE_ACTIONS)), frappe.ValidationError
+		)
+	return action
+
+
+def _state_field(doctype: str) -> str:
+	return frappe.get_cached_value("Workflow", get_workflow_name(doctype), "workflow_state_field")
+
+
+def _error_code(exc: Exception) -> str:
+	if isinstance(exc, frappe.PermissionError):
+		return "PERMISSION_DENIED"
+	if isinstance(exc, frappe.DoesNotExistError):
+		return "NOT_FOUND"
+	if isinstance(exc, frappe.ValidationError):
+		return "VALIDATION_ERROR"
+	return "INTERNAL_ERROR"
+
+
+def _error_message(exc: Exception) -> str:
+	if isinstance(exc, frappe.ValidationError | frappe.PermissionError | frappe.DoesNotExistError):
+		return frappe.utils.strip_html(str(exc)) or exc.__class__.__name__
+	return "An unexpected error occurred"

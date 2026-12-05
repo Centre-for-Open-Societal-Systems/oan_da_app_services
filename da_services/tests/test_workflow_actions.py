@@ -1,0 +1,309 @@
+"""GET /approvals (api/v1/workflow.py, services/workflow_actions.py)."""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from da_services.api.v1 import workflow as api
+from da_services.services import constants as C
+from da_services.tests.fixtures import as_user, ensure_geo_masters, ensure_kebele_assignment
+
+DA_ID = "ZZWF-000001"
+SUP = "zztest-wf-sup@da.local"
+KEBELE = "ET04-W01-K01"  # Bako 01
+
+
+def _action(reference_doctype, reference_name, role, state="Pending Supervisor", status="Open"):
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Workflow Action",
+				"reference_doctype": reference_doctype,
+				"reference_name": reference_name,
+				"workflow_state": state,
+				"status": status,
+				"permitted_roles": [{"role": role}],
+			}
+		)
+		.insert(ignore_permissions=True)
+		.name
+	)
+
+
+class TestWorkflowActions(IntegrationTestCase):
+	def setUp(self):
+		frappe.set_user("Administrator")
+		ensure_geo_masters()
+		ensure_kebele_assignment(DA_ID, KEBELE)
+		self.assignment = frappe.db.get_value("DA Kebele Assignment", {"da_id": DA_ID})
+		self.da_user = frappe.db.get_value("DA Kebele Assignment", self.assignment, "user")
+		if not frappe.db.exists("User", SUP):
+			frappe.get_doc(
+				{"doctype": "User", "email": SUP, "first_name": "WF Sup", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
+			frappe.get_doc("User", SUP).add_roles(C.ROLE_SUPERVISOR)
+		self.sup_action = _action("DA Kebele Assignment", self.assignment, C.ROLE_SUPERVISOR)
+		self.admin_action = _action(
+			"DA Kebele Assignment", self.assignment, C.ROLE_ADMIN, "Pending Administrator"
+		)
+		self.done_action = _action(
+			"DA Kebele Assignment", self.assignment, C.ROLE_SUPERVISOR, "Applied", status="Completed"
+		)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.delete("Workflow Action", {"reference_name": self.assignment})
+		frappe.db.delete("DA Kebele Assignment", {"da_id": DA_ID})
+
+	def _items(self, **query):
+		out = api.list_workflow_actions(reference_doctype="DA Kebele Assignment", **query)
+		self.assertEqual(out["status"], "success", out)
+		return {i["name"]: i for i in out["data"]}, out["meta"]
+
+	def test_the_caller_sees_the_open_actions_of_their_roles(self):
+		with as_user(SUP):
+			items, meta = self._items()
+		self.assertIn(self.sup_action, items)
+		self.assertNotIn(self.admin_action, items)  # another role's
+		self.assertNotIn(self.done_action, items)  # completed
+		self.assertEqual(meta["total"], len(items))
+
+	def test_only_the_workflow_action_fields_are_returned(self):
+		with as_user(SUP):
+			item = self._items()[0][self.sup_action]
+		self.assertEqual(
+			set(item),
+			{
+				"name",
+				"reference_doctype",
+				"reference_name",
+				"workflow_state",
+				"status",
+				"user",
+				"completed_by",
+				"completed_by_role",
+				"creation",
+				"modified",
+			},
+		)
+		self.assertEqual(
+			(item["reference_doctype"], item["reference_name"], item["workflow_state"], item["status"]),
+			("DA Kebele Assignment", self.assignment, "Pending Supervisor", "Open"),
+		)
+		self.assertTrue(item["creation"])
+
+	def test_administrator_filters_by_status_and_state(self):
+		items, _meta = self._items(status="all")
+		self.assertTrue({self.sup_action, self.admin_action, self.done_action} <= set(items))
+		items, _meta = self._items(status="Completed")
+		self.assertEqual(set(items) & {self.sup_action, self.done_action}, {self.done_action})
+		items, _meta = self._items(workflow_state="Pending Administrator")
+		self.assertIn(self.admin_action, items)
+		self.assertNotIn(self.sup_action, items)
+		self.assertEqual(api.list_workflow_actions(status="Nope")["code"], "VALIDATION_ERROR")
+
+	def test_a_user_without_desk_access_is_refused(self):
+		with as_user(self.da_user):
+			out = api.list_workflow_actions()
+		self.assertEqual(out.get("code"), "PERMISSION_DENIED", out)
+
+
+# -- POST /approvals/action and /approvals/bulk_action ---------------------------------------
+
+WF = "ZZTest Note Approval"
+WF_FIELD = "zz_approval_state"
+PENDING, APPROVED, REJECTED = "ZZ Pending", "ZZ Approved", "ZZ Rejected"
+
+
+def _ensure_note_workflow():
+	"""A workflow on Note: ZZ Pending --Approve/Reject (Supervisor)--> ZZ Approved / ZZ Rejected."""
+	for state in (PENDING, APPROVED, REJECTED):
+		if not frappe.db.exists("Workflow State", state):
+			frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": state}).insert(
+				ignore_permissions=True
+			)
+	for action in ("Approve", "Reject"):
+		if not frappe.db.exists("Workflow Action Master", action):
+			frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": action}).insert(
+				ignore_permissions=True
+			)
+	if frappe.db.exists("Workflow", WF):
+		return
+	frappe.get_doc(
+		{
+			"doctype": "Workflow",
+			"workflow_name": WF,
+			"document_type": "Note",
+			"workflow_state_field": WF_FIELD,
+			"is_active": 1,
+			"send_email_alert": 0,
+			"states": [
+				{"state": PENDING, "doc_status": "0", "allow_edit": "Desk User"},
+				{"state": APPROVED, "doc_status": "0", "allow_edit": "System Manager"},
+				{"state": REJECTED, "doc_status": "0", "allow_edit": "System Manager"},
+			],
+			"transitions": [
+				{
+					"state": PENDING,
+					"action": "Approve",
+					"next_state": APPROVED,
+					"allowed": C.ROLE_SUPERVISOR,
+					"allow_self_approval": 1,
+				},
+				{
+					"state": PENDING,
+					"action": "Reject",
+					"next_state": REJECTED,
+					"allowed": C.ROLE_SUPERVISOR,
+					"allow_self_approval": 1,
+				},
+			],
+		}
+	).insert(ignore_permissions=True)
+
+
+def _drop_note_workflow():
+	frappe.db.delete("Note", {"title": ("like", "zztest-wf-%")})
+	frappe.db.delete("Comment", {"reference_doctype": "Note", "content": ("like", "zztest remark%")})
+	if frappe.db.exists("Workflow", WF):
+		frappe.delete_doc("Workflow", WF, ignore_permissions=True, force=True)
+	if frappe.db.exists("Custom Field", {"dt": "Note", "fieldname": WF_FIELD}):
+		frappe.delete_doc(
+			"Custom Field",
+			frappe.db.get_value("Custom Field", {"dt": "Note", "fieldname": WF_FIELD}),
+			ignore_permissions=True,
+			force=True,
+		)
+	for state in (PENDING, APPROVED, REJECTED):
+		if frappe.db.exists("Workflow State", state):
+			frappe.delete_doc("Workflow State", state, ignore_permissions=True, force=True)
+	frappe.clear_cache(doctype="Note")
+	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+
+
+class TestApprovalActions(IntegrationTestCase):
+	def setUp(self):
+		frappe.set_user("Administrator")
+		_drop_note_workflow()
+		self.addCleanup(_drop_note_workflow)
+		_ensure_note_workflow()
+		if not frappe.db.exists("User", SUP):
+			frappe.get_doc(
+				{"doctype": "User", "email": SUP, "first_name": "WF Sup", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
+			frappe.get_doc("User", SUP).add_roles(C.ROLE_SUPERVISOR)
+		# Notes made by Administrator: the Supervisor may read them but not write them.
+		self.notes = [
+			frappe.get_doc({"doctype": "Note", "title": f"zztest-wf-{i}", "public": 1}).insert().name
+			for i in range(3)
+		]
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+
+	def _state(self, name):
+		return frappe.db.get_value("Note", name, WF_FIELD)
+
+	def _remarks(self, name):
+		return frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Note", "reference_name": name, "comment_type": "Comment"},
+			pluck="content",
+		)
+
+	def test_approve_moves_the_state_and_adds_the_remark(self):
+		self.assertEqual(self._state(self.notes[0]), PENDING)
+		with as_user(SUP):
+			out = api.apply_action(
+				update_action="Approve",  # matched ignoring case
+				reference_doctype="Note",
+				reference_name=self.notes[0],
+				remark="zztest remark: looks right",
+			)
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual((out["data"]["action"], out["data"]["workflow_state"]), ("Approve", APPROVED))
+		self.assertEqual(self._state(self.notes[0]), APPROVED)
+		self.assertIn("zztest remark: looks right", self._remarks(self.notes[0]))
+		# Frappe's own Workflow comment for the trail
+		self.assertTrue(
+			frappe.db.exists(
+				"Comment", {"reference_name": self.notes[0], "comment_type": "Workflow", "content": APPROVED}
+			)
+		)
+
+	def test_refusals(self):
+		cases = {
+			"unknown action": ({"update_action": "publish"}, "VALIDATION_ERROR"),
+			"no workflow": ({"reference_doctype": "ToDo"}, "VALIDATION_ERROR"),
+			"missing document": ({"reference_name": "zz-no-such-note"}, "NOT_FOUND"),
+		}
+		for label, (body, code) in cases.items():
+			with self.subTest(label), as_user(SUP):
+				out = api.apply_action(
+					**{
+						"update_action": "reject",
+						"reference_doctype": "Note",
+						"reference_name": self.notes[0],
+						**body,
+					}
+				)
+				self.assertEqual(out.get("code"), code, out)
+		# A role without the transition (Executive) cannot act.
+		with as_user("Administrator"):
+			frappe.get_doc("User", SUP).remove_roles(C.ROLE_SUPERVISOR)
+		try:
+			with as_user(SUP):
+				out = api.apply_action(
+					update_action="approve", reference_doctype="Note", reference_name=self.notes[0]
+				)
+			self.assertEqual(out.get("code"), "VALIDATION_ERROR", out)
+		finally:
+			frappe.get_doc("User", SUP).add_roles(C.ROLE_SUPERVISOR)
+		self.assertEqual(self._state(self.notes[0]), PENDING)
+
+	def test_a_user_who_cannot_read_the_document_is_refused(self):
+		# A Development Agent has no desk access: no read on Note.
+		da = "zztest-wf-da@da.local"
+		if not frappe.db.exists("User", da):
+			frappe.get_doc(
+				{"doctype": "User", "email": da, "first_name": "WF DA", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
+			frappe.get_doc("User", da).add_roles(C.ROLE_DA)
+		self.addCleanup(lambda: frappe.delete_doc("User", da, ignore_permissions=True, force=True))
+		with as_user(da):
+			out = api.apply_action(
+				update_action="approve", reference_doctype="Note", reference_name=self.notes[0]
+			)
+		self.assertEqual(out.get("code"), "PERMISSION_DENIED", out)
+		self.assertEqual(self._state(self.notes[0]), PENDING)
+
+	def test_bulk_applies_each_and_reports_the_failures(self):
+		with as_user(SUP):
+			api.apply_action(update_action="approve", reference_doctype="Note", reference_name=self.notes[2])
+			out = api.apply_bulk_action(
+				update_action="reject",
+				documents=[
+					{"reference_doctype": "Note", "reference_name": self.notes[0]},
+					{"reference_doctype": "Note", "reference_name": self.notes[1]},
+					{"reference_doctype": "Note", "reference_name": self.notes[2]},  # already approved
+					{"reference_doctype": "Note", "reference_name": self.notes[0]},  # repeated: once
+				],
+				remark="zztest remark: bulk",
+			)
+		self.assertEqual(out["status"], "success", out)
+		data = out["data"]
+		self.assertEqual(data["summary"], {"total": 3, "succeeded": 2, "failed": 1})
+		self.assertEqual([f["reference_name"] for f in data["failed"]], [self.notes[2]])
+		self.assertEqual(data["failed"][0]["code"], "VALIDATION_ERROR")
+		self.assertEqual((self._state(self.notes[0]), self._state(self.notes[1])), (REJECTED, REJECTED))
+		self.assertEqual(self._state(self.notes[2]), APPROVED)
+		self.assertIn("zztest remark: bulk", self._remarks(self.notes[1]))
+		self.assertNotIn("zztest remark: bulk", self._remarks(self.notes[2]))  # rolled back
+
+	def test_bulk_refuses_an_unknown_action_or_too_many(self):
+		with as_user(SUP):
+			self.assertEqual(
+				api.apply_bulk_action(update_action="x", documents=[{"reference_doctype": "Note"}])["code"],
+				"VALIDATION_ERROR",
+			)
+			too_many = [{"reference_doctype": "Note", "reference_name": str(i)} for i in range(51)]
+			self.assertEqual(
+				api.apply_bulk_action(update_action="approve", documents=too_many)["code"], "VALIDATION_ERROR"
+			)

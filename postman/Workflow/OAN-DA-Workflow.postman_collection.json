@@ -1,0 +1,471 @@
+{
+ "info": {
+  "_postman_id": "oan-da-workflow",
+  "name": "OAN DA Workflow",
+  "description": "Approvals inbox: the Frappe Workflow Actions waiting on the caller, for any doctype a Workflow is applied to (today DA Profile Change Request and DA Kebele Assignment).\n\nBase path: /api/v1/da-services\n\n## Routes\n- `GET /approvals` — Open actions of the caller's roles (frappe.get_list: Desk User read + Frappe's Workflow Action permission query)\n- `POST /approvals/action` — approve / reject one document (frappe.model.workflow.apply_workflow), remark as a comment\n- `POST /approvals/bulk_action` — the same on up to 50 documents; per-document success / failure\n\n## Run order\n0. Login → 1.1 → 1.2 → 1.3 → 1.4 → 2.1 → 2.2 → 2.3 → 2.4 (2.5 as a Development Agent)\n\nA user without desk access (Development Agent) gets 403.\n\nTokens, usr, and pwd stay empty in the committed environment.",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+ },
+ "auth": {
+  "type": "bearer",
+  "bearer": [
+   {
+    "key": "token",
+    "value": "{{access_token}}",
+    "type": "string"
+   }
+  ]
+ },
+ "variable": [
+  {
+   "key": "base_url",
+   "value": "http://127.0.0.1:8200"
+  },
+  {
+   "key": "usr",
+   "value": ""
+  },
+  {
+   "key": "pwd",
+   "value": ""
+  },
+  {
+   "key": "access_token",
+   "value": ""
+  },
+  {
+   "key": "refresh_token",
+   "value": ""
+  },
+  {
+   "key": "reference_doctype",
+   "value": ""
+  },
+  {
+   "key": "reference_name",
+   "value": ""
+  },
+  {
+   "key": "reference_doctype_2",
+   "value": ""
+  },
+  {
+   "key": "reference_name_2",
+   "value": ""
+  }
+ ],
+ "item": [
+  {
+   "name": "0. Auth",
+   "item": [
+    {
+     "name": "Login",
+     "request": {
+      "auth": {
+       "type": "noauth"
+      },
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"usr\": \"{{usr}}\",\n  \"pwd\": \"{{pwd}}\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/auth/login",
+      "description": "Public login. Stores access_token. Set usr/pwd in the environment: a Supervisor, Executive or OAN Administrator (Workflow Action needs desk access)."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"Login returns 200\", function () { pm.response.to.have.status(200); });",
+         "const payload = (pm.response.json() || {}).data || {};",
+         "function save(key, value) {",
+         "    if (!value) return;",
+         "    pm.collectionVariables.set(key, value);",
+         "    if (pm.environment.name) pm.environment.set(key, value);",
+         "}",
+         "save(\"access_token\", payload.access_token);",
+         "save(\"refresh_token\", payload.refresh_token);"
+        ]
+       }
+      }
+     ],
+     "response": []
+    }
+   ]
+  },
+  {
+   "name": "1. Workflow Actions",
+   "item": [
+    {
+     "name": "1.1 Open actions waiting on me",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{base_url}}/api/v1/da-services/approvals?limit=50&start=0",
+      "description": "The Open Workflow Actions of any doctype with a Workflow whose permitted roles the caller holds, newest first. Each item is the Workflow Action's own fields: name, reference_doctype, reference_name, workflow_state, status, user, completed_by, completed_by_role, creation, modified."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+         "const body = pm.response.json() || {};",
+         "pm.test(\"data is a list with meta.total\", function () {",
+         "  pm.expect(body.data).to.be.an(\"array\");",
+         "  pm.expect(body.meta.total).to.be.a(\"number\");",
+         "});",
+         "pm.test(\"items carry only the Workflow Action fields\", function () {",
+         "  (body.data || []).forEach(function (i) {",
+         "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"creation\", \"modified\");",
+         "  });",
+         "});",
+         "const first = (body.data || [])[0];",
+         "if (first) {",
+         "  pm.collectionVariables.set(\"reference_doctype\", first.reference_doctype);",
+         "  pm.collectionVariables.set(\"reference_name\", first.reference_name);",
+         "}",
+         "const second = (body.data || [])[1];",
+         "if (second) {",
+         "  pm.collectionVariables.set(\"reference_doctype_2\", second.reference_doctype);",
+         "  pm.collectionVariables.set(\"reference_name_2\", second.reference_name);",
+         "}"
+        ]
+       }
+      }
+     ],
+     "response": []
+    },
+    {
+     "name": "1.2 Filter by doctype and state",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{base_url}}/api/v1/da-services/approvals?reference_doctype=DA Profile Change Request,DA Kebele Assignment&workflow_state=Pending Supervisor",
+      "description": "reference_doctype and workflow_state are multi-select: comma-separated, a JSON array, or repeated."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+         "const body = pm.response.json() || {};",
+         "pm.test(\"data is a list with meta.total\", function () {",
+         "  pm.expect(body.data).to.be.an(\"array\");",
+         "  pm.expect(body.meta.total).to.be.a(\"number\");",
+         "});",
+         "pm.test(\"items carry only the Workflow Action fields\", function () {",
+         "  (body.data || []).forEach(function (i) {",
+         "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"creation\", \"modified\");",
+         "  });",
+         "});",
+         "if ((body.data || []).length) { pm.collectionVariables.set(\"workflow_action_id\", body.data[0].name); }",
+         "pm.test(\"only the asked states\", function () { (body.data || []).forEach(function (i) { pm.expect(i.workflow_state).to.eql(\"Pending Supervisor\"); }); });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    },
+    {
+     "name": "1.3 All statuses (Administrator)",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{base_url}}/api/v1/da-services/approvals?status=all",
+      "description": "status: Open (default), Completed or all. Frappe's Workflow Action rule shows a non-Administrator only Open actions of their roles, so Completed and all add rows for Administrator only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+         "const body = pm.response.json() || {};",
+         "pm.test(\"data is a list with meta.total\", function () {",
+         "  pm.expect(body.data).to.be.an(\"array\");",
+         "  pm.expect(body.meta.total).to.be.a(\"number\");",
+         "});",
+         "pm.test(\"items carry only the Workflow Action fields\", function () {",
+         "  (body.data || []).forEach(function (i) {",
+         "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"creation\", \"modified\");",
+         "  });",
+         "});",
+         "if ((body.data || []).length) { pm.collectionVariables.set(\"workflow_action_id\", body.data[0].name); }"
+        ]
+       }
+      }
+     ],
+     "response": []
+    },
+    {
+     "name": "1.4 Invalid status (400)",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{base_url}}/api/v1/da-services/approvals?status=Nope",
+      "description": "status outside Open / Completed / all is a 400 VALIDATION_ERROR."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"400\", function () { pm.response.to.have.status(400); });",
+         "pm.test(\"VALIDATION_ERROR\", function () { pm.expect((pm.response.json() || {}).code).to.eql(\"VALIDATION_ERROR\"); });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    }
+   ]
+  },
+  {
+   "name": "2. Act",
+   "item": [
+    {
+     "name": "2.1 Approve one",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"update_action\": \"approve\",\n  \"reference_doctype\": \"{{reference_doctype}}\",\n  \"reference_name\": \"{{reference_name}}\",\n  \"remark\": \"Checked; approved\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/da-services/approvals/action",
+      "description": "Approve one document with frappe.model.workflow.apply_workflow; remark is added to its comments. Run 1.1 first (it stores the first action's document). 400 when Approve is not an action of the current state for your roles."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"200\", function () { pm.response.to.have.status(200); });",
+         "const d = (pm.response.json() || {}).data || {};",
+         "pm.test(\"Approve applied\", function () { pm.expect(d.action).to.eql(\"Approve\"); pm.expect(d.workflow_state).to.be.ok; });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    },
+    {
+     "name": "2.2 Reject one",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"update_action\": \"reject\",\n  \"reference_doctype\": \"{{reference_doctype_2}}\",\n  \"reference_name\": \"{{reference_name_2}}\",\n  \"remark\": \"Kebele boundary is wrong\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/da-services/approvals/action",
+      "description": "Reject one document (the second item of 1.1)."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"200 or 400 (already decided)\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 400]); });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    },
+    {
+     "name": "2.3 Bulk action",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"update_action\": \"reject\",\n  \"documents\": [\n    {\n      \"reference_doctype\": \"{{reference_doctype}}\",\n      \"reference_name\": \"{{reference_name}}\"\n    },\n    {\n      \"reference_doctype\": \"{{reference_doctype_2}}\",\n      \"reference_name\": \"{{reference_name_2}}\"\n    }\n  ],\n  \"remark\": \"Bulk rejected after review\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/da-services/approvals/bulk_action",
+      "description": "The same action and remark on up to 50 documents (doctypes may be mixed). Each is applied on its own; failures are rolled back and listed. Here both were already decided by 2.1 / 2.2, so expect them in failed."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"200\", function () { pm.response.to.have.status(200); });",
+         "const d = (pm.response.json() || {}).data || {};",
+         "pm.test(\"summary adds up\", function () { pm.expect(d.summary.succeeded + d.summary.failed).to.eql(d.summary.total); });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    },
+    {
+     "name": "2.4 Unknown update_action (400)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"update_action\": \"publish\",\n  \"reference_doctype\": \"{{reference_doctype}}\",\n  \"reference_name\": \"{{reference_name}}\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/da-services/approvals/action",
+      "description": "update_action must be approve or reject."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"400\", function () { pm.response.to.have.status(400); });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    },
+    {
+     "name": "2.5 No read permission (403)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"update_action\": \"approve\",\n  \"reference_doctype\": \"{{reference_doctype}}\",\n  \"reference_name\": \"{{reference_name}}\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "url": "{{base_url}}/api/v1/da-services/approvals/action",
+      "description": "Log in (0. Login) as a Development Agent first: without read permission on the document the call is 403 PERMISSION_DENIED and nothing changes."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"403\", function () { pm.response.to.have.status(403); });",
+         "pm.test(\"PERMISSION_DENIED\", function () { pm.expect((pm.response.json() || {}).code).to.eql(\"PERMISSION_DENIED\"); });"
+        ]
+       }
+      }
+     ],
+     "response": []
+    }
+   ]
+  }
+ ]
+}
