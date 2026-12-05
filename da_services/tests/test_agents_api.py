@@ -484,6 +484,9 @@ class TestMyTeamAPI(IntegrationTestCase):
 	    |   |-- DA3  (DA-000003)
 	    |   `-- DA4  (DA-000004)
 	    `-- LONE (no boss, no DA record)
+
+	DA1-4 and LONE hold DA_POS (Is Development Agent ticked); the Supervisors and the Executive
+	hold BOSS_POS (not ticked).
 	"""
 
 	METHOD = "da_services.api.v1.agents.list_my_team"
@@ -492,6 +495,8 @@ class TestMyTeamAPI(IntegrationTestCase):
 	DA4 = "agents-api-da4@da.local"
 	LONE = "agents-api-lone@da.local"
 	NOBODY = "agents-api-nobody@da.local"  # signed in, no DA Hierarchy node
+	DA_POS = "AGENTS_API_DA"  # a DA Position with Is Development Agent ticked
+	BOSS_POS = "AGENTS_API_BOSS"  # a DA Position without it
 	# children before parents, for teardown
 	NODES = ()
 
@@ -523,6 +528,12 @@ class TestMyTeamAPI(IntegrationTestCase):
 			set_username(u, da_id)
 
 		frappe.db.delete("DA Attendance Punch", {"user": ("in", self.NODES)})
+		for code, is_da in ((self.DA_POS, 1), (self.BOSS_POS, 0)):
+			if not frappe.db.exists("DA Position", code):
+				frappe.get_doc(
+					{"doctype": "DA Position", "position_code": code, "position_name": code}
+				).insert(ignore_permissions=True)
+			frappe.db.set_value("DA Position", code, "is_development_agent", is_da)
 		ensure_root()
 		self._node(EXEC_ET04, ROOT, group=True)
 		self._node(SUP_W01, EXEC_ET04, group=True)
@@ -535,6 +546,24 @@ class TestMyTeamAPI(IntegrationTestCase):
 		# The Supervisors' Woredas, on their nodes
 		frappe.db.set_value("DA Hierarchy", {"user": SUP_W01}, "woreda", "ET04-W01")
 		frappe.db.set_value("DA Hierarchy", {"user": SUP_W02}, "woreda", "ET03-W02")
+		# The DA nodes' area and DA Record fields (what the User sync copies from the DA Registry)
+		for u, region, zone, woreda, kebele, specialisation in (
+			(DA1, "ET04", "ET04-Z01", "ET04-W01", "ET04-W01-K03", "CROP_PRODUCTION"),
+			(DA2, "ET04", "ET04-Z01", "ET04-W01", "ET04-W01-K07", "LIVESTOCK"),
+			(self.DA3, "ET03", "ET03-Z02", "ET03-W02", None, "NATURAL_RESOURCES"),
+			(self.DA4, "ET03", "ET03-Z02", "ET03-W02", "ET03-W02-K01", "CROP_PRODUCTION"),
+		):
+			frappe.db.set_value(
+				"DA Hierarchy",
+				u,
+				{
+					"region": region,
+					"zone": zone,
+					"woreda": woreda,
+					"kebele": kebele,
+					"specialisation": specialisation,
+				},
+			)
 
 		MockDARegistryClient.reset()
 		frappe.db.commit()
@@ -543,6 +572,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.delete("DA Attendance Punch", {"user": ("in", self.NODES)})
 		self._delete_nodes()
+		frappe.db.delete("DA Position", {"name": ("in", [self.DA_POS, self.BOSS_POS])})
 		# Free the DA-IDs again: they are unique, and the local demo users hold them
 		for u in (DA1, DA2, self.DA3, self.DA4, self.LONE, SUP_W01):
 			frappe.db.set_value("User", u, "da_registry_id", None)
@@ -559,6 +589,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 				"full_name": user.split("@")[0],
 				"parent_da_hierarchy": parent,
 				"is_group": 1 if group else 0,
+				"designation": self.BOSS_POS if group else self.DA_POS,
 			}
 		).insert(ignore_permissions=True)
 
@@ -580,6 +611,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual(response["status"], "success", response.get("message"))
 		data = response["data"]
 		data["ids"] = {a["da_id"] for a in data["agents"]}
+		data["users"] = {a["user"] for a in data["agents"]}
 		return data
 
 	def _tree(self, user):
@@ -602,10 +634,12 @@ class TestMyTeamAPI(IntegrationTestCase):
 	# ========== Team by the DA Hierarchy ==========
 
 	def test_admin_sees_every_da(self):
+		"""Every DA node of the tree (a DA position), LONE too; not the Supervisors or the Executive."""
 		data = self._team(ADMIN)
 		self.assertEqual(data["team"], "all")
 		self.assertEqual(data["root"]["name"], ROOT)
-		self.assertEqual(data["ids"], {"DA-000001", "DA-000002", "DA-000003", "DA-000004"})
+		self.assertTrue({DA1, DA2, self.DA3, self.DA4, self.LONE} <= data["users"])
+		self.assertFalse({SUP_W01, SUP_W02, EXEC_ET04} & data["users"])
 
 	def test_administrator_user_sees_every_da(self):
 		self.assertEqual(self._team("Administrator")["team"], "all")
@@ -627,13 +661,12 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual(self._team(SUP_W01)["ids"], {"DA-000001", "DA-000002"})
 		self.assertEqual(self._team(SUP_W02)["ids"], {"DA-000003", "DA-000004"})
 
-	def test_supervisor_woreda_falls_back_to_own_record(self):
+	def test_supervisor_woreda_falls_back_to_woreda_permissions(self):
 		frappe.db.set_value("DA Hierarchy", {"user": SUP_W01}, "woreda", None)
-		self._drop_woreda_permissions(SUP_W01)
-		set_da_registry_id(SUP_W01, "DA-000003")
-		set_username(SUP_W01, "DA-000003")
 		frappe.db.commit()
-		data = self._team(SUP_W01)
+		granted = {"regions": set(), "zones": set(), "woredas": {"ET03-W02"}, "kebeles": set()}
+		with patch("da_services.services.da_service.granted_areas", return_value=granted):
+			data = self._team(SUP_W01)
 		self.assertEqual((data["areas"], data["ids"]), (["ET03-W02"], {"DA-000003", "DA-000004"}))
 
 	def test_supervisor_without_woreda_gets_empty_list(self):
@@ -661,29 +694,62 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual(self._team(self.DA4)["ids"], {"DA-000003", "DA-000004"})
 
 	def test_da_list_comes_from_the_hierarchy_alone(self):
-		"""Fayda ID, Specialisation, Farmer Count and Kebele from the nodes; no DA Registry call."""
+		"""Fayda ID, Specialisation, phone, position, Farmer Count and Kebele from the nodes."""
 		self._da_record(
-			DA1, fayda_id="FN-1", specialisation="LIVESTOCK", farmer_count=7, kebele="ET04-W01-K03"
+			DA1,
+			fayda_id="FN-1",
+			specialisation="LIVESTOCK",
+			farmer_count=7,
+			kebele="ET04-W01-K03",
+			mobile_number="+251911000001",
 		)
-		with patch.object(MockDARegistryClient, "list_das") as list_das:
-			data = self._team(DA1)
-		list_das.assert_not_called()
+		data = self._team(DA1)
 		da1 = next(a for a in data["agents"] if a["da_id"] == "DA-000001")
 		self.assertEqual(
 			(da1["full_name"], da1["fayda_id"], da1["specialisation"], da1["farmer_count"], da1["kebele"]),
 			(DA1.split("@")[0], "FN-1", "LIVESTOCK", 7, "ET04-W01-K03"),
 		)
-		self.assertEqual(da1["user"], DA1)
+		self.assertEqual(
+			(da1["user"], da1["phone"], da1["position"], da1["fayda_status"]),
+			(DA1, "+251911000001", self.DA_POS, None),
+		)
 
-	def test_da_list_leaves_out_the_people_with_reports(self):
-		"""A group node under the same boss (someone with reports) is not one of the DA's agents."""
+	def test_no_team_calls_the_da_registry(self):
+		"""Admin, Supervisor, manager, DA and lone DA: every list is read from the DA Hierarchy."""
+		with patch.object(MockDARegistryClient, "list_das") as list_das:
+			teams = {u: self._team(u)["team"] for u in (ADMIN, SUP_W01, EXEC_ET04, DA1, self.LONE)}
+		list_das.assert_not_called()
+		self.assertEqual(list(teams.values()), ["all", "woreda", "reports", "peers", "self"], teams)
+
+	def test_area_names_come_from_the_geo_masters(self):
+		"""region_name etc. are the geo master names of the node's codes; null without a master row."""
+		names = {
+			"ET04": frappe.db.get_value("DA Region", "ET04", "region_name"),
+			"ET04-W01": frappe.db.get_value("DA Woreda", "ET04-W01", "woreda_name"),
+		}
+		da1 = next(a for a in self._team(ADMIN)["agents"] if a["user"] == DA1)
+		self.assertEqual((da1["region_name"], da1["woreda_name"]), (names["ET04"], names["ET04-W01"]))
+
+	def test_a_da_is_picked_by_the_position_flag_not_the_tree(self):
+		"""LONE moved under SUP_W01 as a group (people under it) is still a DA by its position;
+		a node whose position is not a Development Agent is left out."""
 		doc = frappe.get_doc("DA Hierarchy", self.LONE)
 		doc.parent_da_hierarchy = SUP_W01
 		doc.is_group = 1
 		doc.save(ignore_permissions=True)
 		frappe.db.commit()
-		users = {a["user"] for a in self._team(DA1)["agents"]}
-		self.assertEqual(users, {DA1, DA2})  # not LONE (a group), not SUP_W01 (the boss)
+		self.assertEqual(self._team(DA1)["users"], {DA1, DA2, self.LONE})  # not SUP_W01 (the boss)
+		frappe.db.set_value("DA Hierarchy", DA2, "designation", self.BOSS_POS)
+		frappe.db.commit()
+		self.assertEqual(self._team(DA1)["users"], {DA1, self.LONE})
+
+	def test_with_no_position_ticked_nobody_is_listed(self):
+		"""Is Development Agent is set in Desk; untick it and the DAs leave every list."""
+		frappe.db.set_value("DA Position", self.DA_POS, "is_development_agent", 0)
+		frappe.db.commit()
+		self.assertFalse({DA1, DA2, self.DA3, self.DA4, self.LONE} & self._team(ADMIN)["users"])
+		self.assertEqual(self._team(DA1)["total"], 0)
+		self.assertEqual(self._team(SUP_W01)["total"], 0)
 
 	def test_da_without_boss_sees_only_self(self):
 		"""Straight under the root: just them, never the whole tree."""
@@ -695,13 +761,13 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual(data["ids"], {"DA-000004"})
 
 	def test_da_filters_search_and_facets_use_the_nodes(self):
-		self._da_record(DA1, kebele="ET04-W01-K03", specialisation="LIVESTOCK")
-		self.assertEqual(self._team(DA1, kebele="ET04-W01-K03")["ids"], {"DA-000001"})
-		self.assertEqual(self._team(DA1, specialisation="LIVESTOCK")["ids"], {"DA-000001"})
+		self._da_record(DA1, kebele="ET04-W01-K05", specialisation="NATURAL_RESOURCES")
+		self.assertEqual(self._team(DA1, kebele="ET04-W01-K05")["ids"], {"DA-000001"})
+		self.assertEqual(self._team(DA1, specialisation="NATURAL_RESOURCES")["ids"], {"DA-000001"})
 		self.assertEqual(self._team(DA1, search="000002")["ids"], {"DA-000002"})
 		facets = self._team(DA1)["facets"]
 		self.assertEqual(
-			{f["value"]: f["count"] for f in facets["kebele"]}, {"ET04-W01-K03": 1, "unassigned": 1}
+			{f["value"]: f["count"] for f in facets["kebele"]}, {"ET04-W01-K05": 1, "ET04-W01-K07": 1}
 		)
 
 	def test_filter_by_specialisation(self):
@@ -738,7 +804,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 
 	def test_filters_cannot_widen_the_team(self):
 		self.assertEqual(self._team(DA1, kebele="ET03-W02-K01")["ids"], set())
-		self.assertEqual(self._team(DA1, kebele="ET04-W01-K07")["ids"], set())
+		self.assertEqual(self._team(DA1, woreda="ET03-W02")["ids"], set())
 		self.assertEqual(self._team(SUP_W01, region="ET03")["ids"], set())
 
 	def test_facets_cover_only_the_team(self):
@@ -808,7 +874,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 		"""active_status, education_tier and approval_status: not on agents, not in facets, not filters."""
 		hidden = {"active_status", "education_tier", "approval_status"}
 		data = self._team(ADMIN, active_status="Separated", education_tier="Bogus")
-		self.assertEqual(data["ids"], {"DA-000001", "DA-000002", "DA-000003", "DA-000004"})
+		self.assertTrue({DA1, DA2, self.DA3, self.DA4, self.LONE} <= data["users"])
 		self.assertFalse(hidden & set(data["facets"]))
 		for agent in data["agents"]:
 			self.assertFalse(hidden & set(agent), agent)

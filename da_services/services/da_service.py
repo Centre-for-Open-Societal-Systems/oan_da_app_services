@@ -2,12 +2,14 @@
 
 DA listing with filters, search, paging and filter facets:
 - list_agents / search_agents: every DA the registry returns
-- list_my_team / my_team_tree: the signed-in user's team from the DA Hierarchy (Admin: the
-  whole tree; a manager: their reports; a DA: their boss's reports, read from the DA Hierarchy
-  alone)
+- list_my_team / my_team_tree: the signed-in user's team, read from the DA Hierarchy alone
+  (Admin: the whole tree; a Supervisor: their Woreda; a manager: their reports; a DA: their
+  boss's reports)
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 import frappe
 from frappe import _
@@ -17,6 +19,7 @@ from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
 from da_services.integrations.da_registry.client import get_client
 from da_services.integrations.da_registry.schemas import DAReference
 from da_services.services import constants as C
+from da_services.services import geo
 from da_services.utils.permissions import granted_areas
 
 # Filters the agent lists accept. Each takes one value or several (comma-separated).
@@ -141,8 +144,11 @@ def _query(
 	paginated_das = filtered_das[start : start + limit]
 
 	# Step 8: Convert to dicts for API response, each with the portal User bound to the DA record
+	# (a DA Hierarchy row carries its node's user)
 	users = _users_of([da.da_id for da in paginated_das])
-	agents = [{**to_dict(da), "user": users.get(da.da_id)} for da in paginated_das]
+	agents = [
+		{**to_dict(da), "user": getattr(da, "user", None) or users.get(da.da_id)} for da in paginated_das
+	]
 
 	return {"agents": agents, "total": total, "facets": facets}
 
@@ -279,12 +285,11 @@ def list_my_team(
 ) -> dict:
 	"""List the Development Agents of the signed-in user's team, from the DA Hierarchy.
 
-	The team is the DA Hierarchy subtree under team_root(): the whole tree for an Admin, the
-	caller's reports (every level) for someone with people under them, and the caller's boss's
-	reports (the caller included) for a DA. Each team member with a DA record
-	(User.username) is listed with that record from the DA Registry; an Admin gets every
-	DA the registry returns. A DA's list is read from the DA Hierarchy alone (no registry
-	call): see _hierarchy_das.
+	The team is the DA nodes of the DA Hierarchy subtree under team_root(): the whole tree for
+	an Admin, the caller's reports (every level) for someone with people under them, and the
+	caller's boss's reports (the caller included) for a DA. A DA node has a user and a
+	designation whose DA Position has Is Development Agent ticked. Every list is read from the
+	DA Hierarchy alone, with no DA Registry call: see _hierarchy_das for the row fields.
 
 	Args:
 	    search: Search by DA-ID or full name (case-insensitive partial match)
@@ -300,13 +305,12 @@ def list_my_team(
 	the ``farmer_count`` of the agent's DA Hierarchy node (set daily by the hierarchy farmer
 	count sync), null when the agent has no bound User or no node.
 
-	A Supervisor gets an area instead of a subtree: every Development Agent posted to their
-	Woreda (team "woreda"); the Woreda is the one on their DA Hierarchy node, else their DA
-	Woreda User Permissions, else their own DA record.
+	A Supervisor gets an area instead of a subtree: every DA node in their Woreda (team
+	"woreda"); the Woreda is the one on their DA Hierarchy node, else their DA Woreda User
+	Permissions.
 
-	A DA (nobody under them) gets their boss's Development Agents, the DA included (team
-	"peers"), or just themselves with no boss (team "self"): the DA Hierarchy nodes with their
-	Fayda ID and Specialisation fields (farmer_count as for every team, above).
+	Someone with nobody under them gets their boss's Development Agents, them included (team
+	"peers"), or just themselves with no boss (team "self").
 
 	Returns:
 	    {"team": "all" | "woreda" | "reports" | "peers" | "self" | "none", "root": {node} | None,
@@ -319,28 +323,24 @@ def list_my_team(
 	    >>> print(f"{team['total']} agents under {team['root']['name']}")
 	"""
 	user = user or frappe.session.user
-	registry_client = get_client()
 
 	# Step 1: The node whose subtree is the team
 	team, root = team_root(user)
 
-	# Step 2: The team's DAs: every registry DA for an Admin, the Supervisor's Woreda, a DA's
-	# team from the DA Hierarchy, else the DA records of the subtree's users
+	# Step 2: The team's DAs, from the DA Hierarchy alone: every DA node for an Admin, the DA
+	# nodes of a Supervisor's Woreda, the DA's own node with no boss, else the DA nodes under root
 	areas: list[str] = []
 	if team == TEAM_ALL:
-		team_das = registry_client.list_das()
+		team_das = _hierarchy_das({})
 	elif C.ROLE_SUPERVISOR in frappe.get_roles(user):
 		root = _own_node(user)
-		all_das = registry_client.list_das()
-		areas = _own_woredas(user, all_das, root)
+		areas = _own_woredas(user, root)
 		team = TEAM_WOREDA
-		team_das = [da for da in all_das if da.woreda in areas]
-	elif team in (TEAM_PEERS, TEAM_SELF):
-		team_das = _hierarchy_das(root, team)
+		team_das = _hierarchy_das({"woreda": ("in", areas)}) if areas else []
+	elif team == TEAM_SELF:
+		team_das = _hierarchy_das({"name": root.name})
 	elif root:
-		members = [root.user] if team == TEAM_SELF else [n.user for n in _team_nodes(root)]
-		da_ids = set(_da_ids_of(members).values())
-		team_das = [da for da in registry_client.list_das() if da.da_id in da_ids]
+		team_das = _hierarchy_das({"lft": (">", root.lft), "rgt": ("<", root.rgt)})
 	else:
 		team_das = []
 
@@ -415,42 +415,58 @@ def _own_node(user: str) -> dict | None:
 	return frappe.db.get_value(HIERARCHY, {"user": user}, _NODE_FIELDS, as_dict=True)
 
 
-def _own_woredas(user: str, das: list, node: dict | None) -> list[str]:
-	"""A Supervisor's Woredas: their DA Hierarchy node, else their DA Woreda User Permissions,
-	else their own DA record."""
+def _own_woredas(user: str, node: dict | None) -> list[str]:
+	"""A Supervisor's Woredas: their DA Hierarchy node, else their DA Woreda User Permissions."""
 	if node and node.woreda:
 		return [node.woreda]
-	granted = sorted(granted_areas(user)["woredas"])
-	if granted:
-		return granted
-	da_id = _da_ids_of([user]).get(user)
-	record = next((da for da in das if da.da_id == da_id), None) if da_id else None
-	return [record.woreda] if record and record.woreda else []
+	return sorted(granted_areas(user)["woredas"])
 
 
-# The DA Record fields of a DA Hierarchy node, for a DA's My Teams list.
-_DA_RECORD_FIELDS = ["fayda_id", "specialisation"]
+POSITION = "DA Position"
+# The DA Record fields of a DA Hierarchy node, for the My Teams list.
+_DA_RECORD_FIELDS = ["fayda_id", "specialisation", "mobile_number"]
 
 
-def _hierarchy_das(root: dict, team: str) -> list[DAReference]:
-	"""A DA's team from the DA Hierarchy alone, as DAReference rows for _query.
+@dataclass(frozen=True)
+class _NodeDA(DAReference):
+	"""A DA Hierarchy node as a DAReference, with the node's user."""
 
-	"peers": the nodes under the DA's boss (``root``) with nobody under them, the DA included;
-	"self": the DA's own node. DA-ID is the node user's ``username`` (empty without one); Fayda
-	ID and Specialisation (a DA_SPECIALISATION code) are the node's DA Record fields, filled
-	from the DA Registry by services/da_registry_assignment_sync.py. farmer_count is added by
-	list_my_team from the same nodes.
+	user: str | None = None
+
+
+def _development_agent_positions() -> list[str]:
+	"""The DA Position codes with Is Development Agent ticked (set in Desk, never by the sync)."""
+	return frappe.get_all(POSITION, filters={"is_development_agent": 1}, pluck="name")
+
+
+def _hierarchy_das(filters: dict) -> list[DAReference]:
+	"""The DA nodes of the DA Hierarchy matching ``filters``, as DAReference rows for _query.
+
+	A DA node has a user and a designation whose DA Position has Is Development Agent ticked;
+	with no such position nobody is listed. Where the node sits in the tree (people under it
+	or not) does not matter.
+
+	DA-ID is the node user's ``username`` (empty without one); Fayda ID, Specialisation (a
+	DA_SPECIALISATION code) and the mobile number (phone) are the node's DA Record fields,
+	filled from the DA Registry by services/da_registry_assignment_sync.py; position is the
+	node's designation (a DA_POSITION code); region / zone / woreda / kebele names come from
+	the geo masters. farmer_count is added by list_my_team from the same nodes.
 	"""
-	if team == TEAM_SELF:
-		filters = {"name": root.name}
-	else:
-		filters = {"lft": (">", root.lft), "rgt": ("<", root.rgt), "user": ("is", "set"), "is_group": 0}
+	positions = _development_agent_positions()
+	if not positions:
+		return []
 	nodes = frappe.get_all(
-		HIERARCHY, filters=filters, fields=[*_NODE_FIELDS, *_DA_RECORD_FIELDS], order_by="lft asc"
+		HIERARCHY,
+		filters={**filters, "user": ("is", "set"), "designation": ("in", positions)},
+		fields=[*_NODE_FIELDS, *_DA_RECORD_FIELDS],
+		order_by="lft asc",
+		limit_page_length=0,
 	)
 	da_ids = _da_ids_of([n.user for n in nodes if n.user])
+	names = _area_names(nodes)
 	return [
-		DAReference(
+		_NodeDA(
+			user=n.user,
 			da_id=da_ids.get(n.user) or "",
 			full_name=n.full_name or n.user or n.name,
 			active_status="",
@@ -459,11 +475,34 @@ def _hierarchy_das(root: dict, team: str) -> list[DAReference]:
 			zone=n.zone,
 			woreda=n.woreda,
 			kebele=n.kebele,
+			region_name=names.get(("region", n.region)),
+			zone_name=names.get(("zone", n.zone)),
+			woreda_name=names.get(("woreda", n.woreda)),
+			kebele_name=names.get(("kebele", n.kebele)),
+			phone=n.mobile_number,
+			position=n.designation,
 			specialisation=n.specialisation,
 			fayda_id=n.fayda_id,
 		)
 		for n in nodes
 	]
+
+
+def _area_names(nodes: list[dict]) -> dict[tuple[str, str], str]:
+	"""(level, code) -> the area's name in its geo master, for the areas on ``nodes``."""
+	names = {}
+	for level, doctype in geo.LEVEL_DOCTYPE.items():
+		codes = {n[level] for n in nodes if n.get(level)}
+		if not codes:
+			continue
+		rows = frappe.get_all(
+			doctype,
+			filters={"name": ("in", list(codes))},
+			fields=["name", geo.NAME_FIELD[doctype]],
+			as_list=True,
+		)
+		names.update({(level, code): name for code, name in rows if name})
+	return names
 
 
 def my_team_tree(user: str | None = None) -> dict:
