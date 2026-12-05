@@ -151,7 +151,8 @@ Why not `frappe.model.workflow.bulk_workflow_approval`: it takes one doctype, re
 are desk pop-ups), takes no remark, and from 20 documents on runs in a background job, so the caller cannot
 learn the outcome. It calls `apply_workflow` for each document too, so it is not faster.
 
-**DA Profile Change Request:** its own decision logic (`POST /profile/change-requests/<id>/decide`) also
-records the level-1 / level-2 decision fields, notifies the DA and Administrators, and pushes an approved
-request to the DA Registry. `apply_workflow` only moves the state, so approving a profile change here at
-level 2 sets "Sent to registry" without sending it.
+**DA Profile Change Request:** before `apply_workflow`, DA Services runs the same gates as
+`POST /profile/change-requests/<id>/decide` (`assert_may_decide`, reject/request-changes note length).
+After the transition, the same side effects run: level stamps, notifications, and on level-2 Approve a
+push to the DA Registry (`profile.after_workflow_action`). Approve / Reject on `/approvals/action` and
+on `/profile/change-requests/<id>/decide` therefore stay aligned when a site Workflow is active.

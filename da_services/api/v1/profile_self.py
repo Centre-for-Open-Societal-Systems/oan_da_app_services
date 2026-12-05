@@ -22,10 +22,10 @@ POST /api/v1/da-services/profile/change-requests/<id>/sync-local Administrator (
 POST /api/v1/da-services/profile/change-requests/<id>/retry     Administrator
 POST /api/v1/da-services/profile/change-requests/<id>/close     Administrator {note}
 
-A Supervisor asks for a change on a DA of their Woreda (``da_id``). Every section can be changed: Contact, Qualifications,
-Identity and Location (services/profile_fields.py). A change reaches the DA Registry only
-after the Woreda Supervisor (level 1) and then an OAN Administrator (level 2) approve it,
-and it is sent in the Administrator's request with the Administrator's token.
+Omit ``da_id`` for the caller's own DA (resolved from User.username). A Supervisor may
+pass ``da_id`` for a DA of their Woreda. Every section can be changed: Contact, Qualifications,
+Identity and Location (services/profile_fields.py). DA and Supervisor requests wait in the
+Frappe Workflow (Approvals inbox); Admin / Executive sync straight to the DA Registry.
 
 Every change request in an answer says what the caller may do with it (``can_decide``,
 ``allowed_decisions``, ``can_cancel``, ``can_retry``, ``can_close``, ``can_sync_local``).
@@ -46,7 +46,6 @@ from oan_auth_service.api.utils import error_response, handle_api_errors, succes
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields, truthy
 from da_services.integrations.da_registry.client import DARegistryNotConfigured
-from da_services.services import constants as C
 from da_services.services import profile as svc
 from da_services.services import profile_lists
 from da_services.utils.permissions import require_permission
@@ -148,12 +147,7 @@ def _upload(field: str = "file") -> tuple[str, bytes]:
 
 def _created(out: dict) -> dict:
 	frappe.response["http_status_code"] = 201
-	message = (
-		"Change request sent to an OAN Administrator"
-		if out["initiated_by_role"] == C.ROLE_SUPERVISOR
-		else "Change request sent to your Woreda supervisor"
-	)
-	return success_response(data=out, message=message)
+	return success_response(data=out, message=svc.submit_response_message(out))
 
 
 @route(
@@ -339,12 +333,7 @@ def submit(**kwargs):
 		client_op_id=b.get("client_op_id"),
 		da_id=b.get("da_id"),
 	)
-	message = (
-		"Change request sent to an OAN Administrator"
-		if out["initiated_by_role"] == C.ROLE_SUPERVISOR
-		else "Change request sent to your Woreda supervisor"
-	)
-	return success_response(data=out, message=message)
+	return success_response(data=out, message=svc.submit_response_message(out))
 
 
 @route("/profile/change-requests", methods=("GET",), summary="Profile change requests in my scope")
