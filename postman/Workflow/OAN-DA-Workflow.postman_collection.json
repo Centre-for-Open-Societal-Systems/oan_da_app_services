@@ -259,6 +259,42 @@
       }
      ],
      "response": []
+    },
+    {
+     "name": "1.5 One document: detail, actions and history",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Accept",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{base_url}}/api/v1/da-services/approvals/{{reference_doctype}}/{{reference_name}}",
+      "description": "One document of a doctype with an active workflow, read with frappe.get_doc after a read-permission check (fields above the caller's permlevel removed). Path: reference_doctype and reference_name from 1.1 (Postman URL-encodes the space in the doctype). data: reference_doctype, reference_name, workflow_state, actions (the workflow actions the caller may take now), document (every readable field) and history (Workflow comments and remarks, oldest first: type, content, by, by_full_name, at). 400 when the doctype has no active workflow, 403 without read permission, 404 when the document does not exist."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+         "const data = (pm.response.json() || {}).data || {};",
+         "pm.test(\"document, actions and history\", function () {",
+         "  pm.expect(data).to.have.all.keys(\"reference_doctype\", \"reference_name\", \"workflow_state\", \"actions\", \"document\", \"history\");",
+         "  pm.expect(data.reference_name).to.eql(pm.collectionVariables.get(\"reference_name\"));",
+         "  pm.expect(data.actions).to.be.an(\"array\");",
+         "  pm.expect(data.document.name).to.eql(data.reference_name);",
+         "  (data.history || []).forEach(function (h) {",
+         "    pm.expect(h).to.have.all.keys(\"type\", \"content\", \"by\", \"by_full_name\", \"at\");",
+         "  });",
+         "});"
+        ]
+       }
+      }
+     ],
+     "response": []
     }
    ]
   },

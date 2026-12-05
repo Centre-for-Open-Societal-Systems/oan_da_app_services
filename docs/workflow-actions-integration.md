@@ -68,6 +68,40 @@ only the page.
 Anything about the document itself (who it is about, where, who started it) is read from the document
 by the UI, with `reference_doctype` / `reference_name`.
 
+## One document: `GET /approvals/{reference_doctype}/{reference_name}`
+
+The detail screen: the document a Workflow Action points at, read with `frappe.get_doc`. Use
+`reference_doctype` / `reference_name` from the list; URL-encode the doctype
+(`/approvals/DA%20Kebele%20Assignment/DA-KAS-2026-0000001`).
+
+- Only for a doctype with an active workflow.
+- `frappe.get_doc` checks no permission, so the endpoint checks read permission (DocPerm and User
+  Permissions) and removes the fields above the caller's permlevel.
+
+```json
+{"data": {"reference_doctype": "DA Kebele Assignment", "reference_name": "DA-KAS-2026-0000001",
+          "workflow_state": "Pending Supervisor",
+          "actions": ["Approve", "Reject"],
+          "document": {"name": "DA-KAS-2026-0000001", "doctype": "DA Kebele Assignment", "...": "..."},
+          "history": [{"type": "Workflow", "content": "Pending Supervisor", "by": "da1@iam.internal",
+                       "by_full_name": "Meseret Bekele", "at": "2026-12-04 09:40:00.123456"},
+                      {"type": "Comment", "content": "Checked on site", "by": "...", "by_full_name": "...",
+                       "at": "..."}]}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `workflow_state` | The document's current state. |
+| `actions` | The workflow actions the caller may take now (their roles' transitions of the current state); empty when there are none. Show Approve / Reject from this. |
+| `document` | Every field of the document the caller may read, child tables included; dates as text. |
+| `history` | The audit trail, oldest first: Frappe's **Workflow** comments (each state change, `content` is the new state) and remarks (**Comment**, HTML removed), with who and when. |
+
+| Status | When |
+| --- | --- |
+| 400 `VALIDATION_ERROR` | the doctype has no active workflow |
+| 403 `PERMISSION_DENIED` | no read permission on the document |
+| 404 `NOT_FOUND` | the document does not exist |
+
 ## Approve or reject one document: `POST /approvals/action`
 
 ```json
