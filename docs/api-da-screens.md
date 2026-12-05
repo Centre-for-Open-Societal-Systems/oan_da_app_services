@@ -46,6 +46,8 @@ Frontend nav (`NAV_GROUPS`), DA items in bold:
 | Performance | **/performance**, **/surveys** | DA, Supervisor, Executive (+ Admin on /surveys) |
 | Administration | /admin/users, /admin/reports, /admin/settings | Admin (reports: officers) |
 
+Approvals inbox (`/approvals`): `GET /approvals?status&reference_doctype&workflow_state&limit&start` lists the Open Frappe Workflow Actions of the caller's roles (Workflow Action fields, plus `owner_full_name`), for any doctype with a Workflow; Approve / Reject (one, or the checked ones) are `POST /approvals/action {update_action, reference_doctype, reference_name, remark}` and `POST /approvals/bulk_action {update_action, documents[], remark}` (Frappe `apply_workflow`) (see [workflow-actions-integration.md](workflow-actions-integration.md)).
+
 Routes without a nav item that the DA still uses: `/farmers/new`, `/farmers/{id}`, `/farmers/{id}/services`,
 `/visits` and `/visits/{id}` (planner, reached from the dashboard), `/visits/{id}/outcome`, `/assignments`
 (tab on My Farmers), `/sync`, `/profile`, `/knowledge/{id}`, `/surveys/{id}`.
@@ -582,8 +584,9 @@ Registry. Access is Role DocPerm + User Permissions on Region / Zone / Woreda / 
 ```
 
 `agent` is the full name of the assignment's `user`, and `assigned_by` is the full name of its `owner`.
-`assignment_status` is `state`, and `geofence` is `geofence_result`. Four fields are fixed for now: `farmers` is 0,
-`status` is `Active`, `mode` is `Automatic`, and `geofence_reason` and `flagged` are null. `meta.total` counts every
+`assignment_status` is `state`, and `geofence` is `geofence_result`. `farmers` is the DA Kebele `farmer_count` of the row's
+Kebele, else the sum over its Woreda's Kebeles, else its Region's (0 with none; the daily farmer count sync fills
+DA Kebele from the Farmer Registry). Three fields are fixed for now: `status` is `Active`, `mode` is `Automatic`, and `geofence_reason` and `flagged` are null. `meta.total` counts every
 matching row, not just the current page.
 
 **Assign** — `POST /api/v1/da-services/assignments` → 201, `data` is one row in the list shape above.

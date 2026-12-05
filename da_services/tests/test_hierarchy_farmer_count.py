@@ -1,4 +1,5 @@
-"""DA Hierarchy farmer_count from the Farmer Registry (services/hierarchy_farmer_count.py)."""
+"""Farmer counts: DA Kebele from the Farmer Registry, rolled up the DA Hierarchy
+(services/hierarchy_farmer_count.py)."""
 
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from frappe.tests import IntegrationTestCase
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
 from da_services.integrations.da_farmer_registry import FarmerRegistryError
 from da_services.integrations.sso import SSOLoginResult
+from da_services.services import constants as C
 from da_services.services import hierarchy_farmer_count
 from da_services.services.hierarchy_farmer_count import RegistryCounter
 from da_services.tests.fixtures import ensure_geo_masters
@@ -24,15 +26,17 @@ WOREDA_FILTER = {
 
 
 class FakeCounter:
+	"""Counts by Kebele name; any other Kebele on the site counts 0."""
+
 	def __init__(self, counts, fail=()):
 		self.counts, self.fail, self.calls = counts, fail, []
 
 	def count(self, filter_by):
 		self.calls.append(filter_by)
-		if filter_by.get("kebele_name", {}).get("eq") in self.fail:
+		kebele = filter_by.get("kebele_name", {}).get("eq")
+		if kebele in self.fail:
 			raise FarmerRegistryError("down", kind="unavailable")
-		# Other nodes already on the site may sit anywhere; they count 0 here.
-		return self.counts.get(filter_by.get("kebele_name", {}).get("eq"), 0) if filter_by else 0
+		return self.counts.get(kebele, 0)
 
 
 def _node(user, location, is_group=0):
@@ -73,28 +77,44 @@ class TestHierarchyFarmerCount(IntegrationTestCase):
 	def _count(self, name):
 		return frappe.db.get_value("DA Hierarchy", name, "farmer_count")
 
-	def test_counts_by_location_names_and_skips_root(self):
-		fake = FakeCounter({None: 40, "Bako 01": 7})
-		hierarchy_farmer_count.sync_farmer_counts(fake)
+	def _kebele_count(self, name):
+		return frappe.db.get_value("DA Kebele", name, "farmer_count")
 
-		self.assertEqual(self._count(WOREDA_USER), 40)
-		self.assertEqual(self._count(WOREDA_USER_2), 40)
-		self.assertEqual(self._count(KEBELE_USER), 7)
-		self.assertEqual(self._count(ROOT), 0)
-		self.assertIn(WOREDA_FILTER, fake.calls)
+	def test_kebeles_are_counted_by_their_whole_chain(self):
+		fake = FakeCounter({"Bako 01": 7, "Bako 02": 5})
+		result = hierarchy_farmer_count.sync_farmer_counts(fake)
+
+		self.assertEqual((self._kebele_count("ET04-W01-K01"), self._kebele_count("ET04-W01-K02")), (7, 5))
+		self.assertEqual(self._kebele_count("ET04-W01-K03"), 0)
 		self.assertIn({**WOREDA_FILTER, "kebele_name": {"eq": "Bako 01"}}, fake.calls)
-		# Two nodes on the same woreda share one call.
-		self.assertEqual(fake.calls.count(WOREDA_FILTER), 1)
+		# One call per Kebele, never for a Woreda or the Not Assigned placeholder.
+		self.assertTrue(all("kebele_name" in call for call in fake.calls))
+		self.assertNotIn({"kebele_name": {"eq": "Not Assigned"}}, fake.calls)
+		self.assertEqual(result["kebeles"]["failed"], 0)
 
-	def test_failed_location_keeps_old_count(self):
-		frappe.db.set_value("DA Hierarchy", KEBELE_USER, "farmer_count", 3, update_modified=False)
-		fake = FakeCounter({None: 40}, fail=("Bako 01",))
+	def test_nodes_sum_the_kebele_counts_of_their_location(self):
+		hierarchy_farmer_count.sync_farmer_counts(FakeCounter({"Bako 01": 7, "Bako 02": 5}))
+
+		self.assertEqual(self._count(KEBELE_USER), 7)  # its Kebele
+		self.assertEqual(self._count(WOREDA_USER), 12)  # the Woreda's Kebeles
+		self.assertEqual(self._count(WOREDA_USER_2), 12)
+		self.assertEqual(self._count(ROOT), 0)  # the root is skipped
+
+		# A Not Assigned Kebele is not a place: the node counts its Woreda.
+		frappe.db.set_value("DA Hierarchy", KEBELE_USER, "kebele", C.NOT_ASSIGNED_KEBELE)
+		hierarchy_farmer_count.sync_hierarchy_farmer_counts()
+		self.assertEqual(self._count(KEBELE_USER), 12)
+
+	def test_failed_kebele_keeps_its_old_count_and_the_rest_go_on(self):
+		frappe.db.set_value("DA Kebele", "ET04-W01-K01", "farmer_count", 3, update_modified=False)
+		fake = FakeCounter({"Bako 02": 5}, fail=("Bako 01",))
 		with patch.object(frappe, "log_error"):
 			result = hierarchy_farmer_count.sync_farmer_counts(fake)
 
-		self.assertEqual(self._count(KEBELE_USER), 3)
-		self.assertEqual(self._count(WOREDA_USER), 40)
-		self.assertGreaterEqual(result["failed"], 1)
+		self.assertEqual((self._kebele_count("ET04-W01-K01"), self._kebele_count("ET04-W01-K02")), (3, 5))
+		self.assertEqual(result["kebeles"]["failed"], 1)
+		self.assertEqual(self._count(KEBELE_USER), 3)  # the old Kebele count
+		self.assertEqual(self._count(WOREDA_USER), 8)
 
 	def test_counter_logs_in_with_master_sync_account_and_retries_once(self):
 		tokens = SSOLoginResult(access_token="tok", csrf_token="csrf", user={})

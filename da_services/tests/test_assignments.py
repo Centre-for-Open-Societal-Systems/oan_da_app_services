@@ -117,6 +117,8 @@ class TestAssignments(IntegrationTestCase):
 				doc.boundary_geojson = json.dumps(BOX)
 			doc.insert(ignore_permissions=True, ignore_links=True)
 		ensure_geo_masters()  # DA Kebele Assignment.kebele links to DA Kebele
+		# farmers comes from DA Kebele.farmer_count: start the test Kebeles at 0.
+		frappe.db.set_value("DA Kebele", {"name": ("like", "ET0%-W0%-K0%")}, "farmer_count", 0)
 		_user(DA1, [C.ROLE_DA])
 		_user(SUP, [C.ROLE_SUPERVISOR])
 		_user(EXEC, [C.ROLE_EXECUTIVE])
@@ -271,6 +273,40 @@ class TestAssignments(IntegrationTestCase):
 				"flagged": None,
 			},
 		)
+
+	def test_farmers_is_the_da_kebele_count_of_the_kebele_else_woreda_else_region(self):
+		from da_services.services import geo
+		from da_services.services.hierarchy_farmer_count import farmers_by_location
+
+		for kebele, farmers in (("ET04-W01-K03", 11), ("ET04-W01-K01", 4), ("ET04-W09-K01", 6)):
+			frappe.db.set_value("DA Kebele", kebele, "farmer_count", farmers, update_modified=False)
+		self._seed_three()
+
+		rows = {r["kebele"]: r["farmers"] for r in api.list_assignments()["data"]}
+		self.assertEqual((rows["ET04-W01-K03"], rows["ET04-W09-K01"], rows["ET03-W02-K01"]), (11, 6, 0))
+		self.assertEqual(self._post(DA1, "ET04-W01-K01")["data"]["farmers"], 4)  # POST too
+
+		in_region = sum(
+			k.farmer_count
+			for k in frappe.get_all(
+				"DA Kebele",
+				filters={"is_active": 1, "name": ("!=", C.NOT_ASSIGNED_KEBELE)},
+				fields=["name", "farmer_count"],
+			)
+			if geo.ancestors_of_kebele(k.name)["region"] == "ET04"
+		)
+		self.assertEqual(
+			farmers_by_location(
+				[
+					{"woreda": "ET04-W01"},  # no Kebele: the Woreda's sum
+					{"kebele": C.NOT_ASSIGNED_KEBELE, "woreda": "ET04-W01"},  # not a place
+					{"region": "ET04"},  # the Region's sum
+					{},
+				]
+			),
+			[15, 15, in_region, 0],
+		)
+		self.assertGreaterEqual(in_region, 21)
 
 	def test_list_multi_select_filters(self):
 		self._seed_three()

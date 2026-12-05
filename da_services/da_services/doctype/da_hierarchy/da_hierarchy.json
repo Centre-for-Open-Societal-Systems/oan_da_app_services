@@ -108,7 +108,7 @@
   },
   {
    "default": "0",
-   "description": "Farmers the Farmer Registry lists at this node's Region / Zone / Woreda / Kebele. Updated daily by the farmer count sync.",
+   "description": "The DA Kebele farmer counts summed for this node's Kebele, else its Woreda / Zone / Region. Updated daily by the farmer count sync.",
    "fieldname": "farmer_count",
    "fieldtype": "Int",
    "in_list_view": 1,

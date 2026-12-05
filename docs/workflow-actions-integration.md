@@ -1,0 +1,123 @@
+# Workflow Actions (approvals inbox)
+
+`GET /api/v1/da-services/approvals` lists the Frappe **Workflow Actions** waiting on the caller, for
+any doctype a Workflow is applied to. Today that is **DA Profile Change Request** and **DA Kebele
+Assignment**; a doctype that gets a Workflow later shows up without a code change.
+
+Code: `da_services/api/v1/workflow.py` (endpoints), `da_services/services/workflow_actions.py` (list and actions). Tests: `da_services/tests/test_workflow_actions.py` (the action tests run on a temporary workflow on Frappe's Note, since the DA workflows live in the site database, not in this repo). Postman: `postman/Workflow/`.
+
+## Who sees what
+
+Frappe creates one `Workflow Action` row per document while it is in a state with a transition, with
+the roles allowed to act (`permitted_roles`). The list is read with `frappe.get_list`, so only Frappe's
+own rules apply:
+
+- DocPerm read on Workflow Action is for **Desk User**: Supervisor, Executive and OAN Administrator have
+  desk access; a Development Agent does not and gets `403 PERMISSION_DENIED`.
+- Frappe's Workflow Action permission query shows a user only the **Open** actions whose permitted roles
+  they hold. Administrator sees every action.
+
+## Request
+
+| Query | Default | Notes |
+| --- | --- | --- |
+| `status` | `Open` | `Open`, `Completed` or `all`. Anything else is `400 VALIDATION_ERROR`. `Completed` / `all` only add rows for Administrator. |
+| `reference_doctype` | | Multi-select (comma-separated, JSON array or repeated): e.g. `DA Profile Change Request`. |
+| `workflow_state` | | Multi-select: e.g. `Pending Supervisor`. |
+| `limit`, `start` | 50, 0 | `limit` at most 500. |
+
+## Response
+
+Newest first; the Workflow Action's own fields, plus `owner_full_name`. `meta.total` counts every matching action, not
+only the page.
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "name": "8f1c2a7d3e",
+      "reference_doctype": "DA Profile Change Request",
+      "reference_name": "DA-PCR-2026-0000012",
+      "workflow_state": "Pending Supervisor",
+      "status": "Open",
+      "user": null,
+      "completed_by": null,
+      "completed_by_role": null,
+      "owner": "da1@iam.internal",
+      "owner_full_name": "Meseret Bekele",
+      "creation": "2026-12-04 09:40:00.123456",
+      "modified": "2026-12-04 09:40:00.123456"
+    }
+  ],
+  "meta": {"total": 5, "limit": 50, "start": 0}
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The Workflow Action id. |
+| `reference_doctype`, `reference_name` | The document waiting for an action. |
+| `workflow_state` | The document's state when the action was created (the badge). |
+| `status` | `Open`, or `Completed` once someone acted. |
+| `user` | Frappe's per-user field; usually empty, since actions are by role. |
+| `completed_by`, `completed_by_role` | Who acted, and with which role, once `Completed`. |
+| `owner`, `owner_full_name` | The user whose save created the action (usually who submitted or last moved the document), and their full name (the user id when they have none). |
+| `creation`, `modified` | When the action was created and last changed. |
+
+Anything about the document itself (who it is about, where, who started it) is read from the document
+by the UI, with `reference_doctype` / `reference_name`.
+
+## Approve or reject one document: `POST /approvals/action`
+
+```json
+{"update_action": "approve", "reference_doctype": "DA Kebele Assignment",
+ "reference_name": "DA-KAS-2026-0000001", "remark": "Checked on site"}
+```
+
+- `update_action`: `approve` or `reject` (any case), applied as the workflow action `Approve` / `Reject`.
+- Applied with Frappe's `frappe.model.workflow.apply_workflow`. The action must be a transition of the
+  document's current state allowed to one of the caller's roles (`get_transitions`, which also checks read
+  permission and the caller's User Permissions); Frappe's self-approval rule applies.
+- The transition's role is the approval right: the save that moves the state does not also ask for write
+  permission on the document.
+- `remark` (optional) is added to the document's comments. Frappe also adds its own **Workflow** comment
+  with the new state; both are the document's audit trail.
+
+Response `data`: `{"reference_doctype", "reference_name", "action", "workflow_state", "remark"}`.
+
+| Status | When |
+| --- | --- |
+| 400 `VALIDATION_ERROR` | unknown `update_action`; missing document fields; the doctype has no active workflow; the action is not available in the current state for the caller's roles; self approval |
+| 403 `PERMISSION_DENIED` | no read permission on the document |
+| 404 `NOT_FOUND` | the document does not exist |
+
+## Approve or reject several documents: `POST /approvals/bulk_action`
+
+```json
+{"update_action": "reject",
+ "documents": [{"reference_doctype": "DA Kebele Assignment", "reference_name": "DA-KAS-2026-0000001"},
+               {"reference_doctype": "DA Profile Change Request", "reference_name": "DA-PCR-2026-0000012"}],
+ "remark": "Bulk rejected: kebele boundary wrong"}
+```
+
+- At most 50 documents; doctypes may be mixed; a repeated document is applied once.
+- Each document goes through `apply_workflow` with every rule of `/approvals/action`, and gets the same
+  remark. A document that fails is rolled back (its remark too) and listed in `failed`; the others go on.
+- Always 200 once the request itself is valid:
+
+```json
+{"data": {"succeeded": [{"reference_doctype": "...", "reference_name": "...", "action": "Reject",
+                         "workflow_state": "Rejected", "remark": "..."}],
+          "failed": [{"reference_doctype": "...", "reference_name": "...", "error": "...", "code": "VALIDATION_ERROR"}],
+          "summary": {"total": 2, "succeeded": 1, "failed": 1}}}
+```
+
+Why not `frappe.model.workflow.bulk_workflow_approval`: it takes one doctype, returns nothing (its results
+are desk pop-ups), takes no remark, and from 20 documents on runs in a background job, so the caller cannot
+learn the outcome. It calls `apply_workflow` for each document too, so it is not faster.
+
+**DA Profile Change Request:** its own decision logic (`POST /profile/change-requests/<id>/decide`) also
+records the level-1 / level-2 decision fields, notifies the DA and Administrators, and pushes an approved
+request to the DA Registry. `apply_workflow` only moves the state, so approving a profile change here at
+level 2 sets "Sent to registry" without sending it.

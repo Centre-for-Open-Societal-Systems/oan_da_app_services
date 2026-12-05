@@ -157,7 +157,7 @@ registry per row (NFR: search p95 ≤ 2 s). Requires decision B1 (integration pa
 | `approval_status` | Select: Draft / Awaiting review / Changes requested / Approved / Published | |
 | `fayda_status` | Select: Verified / Pending / Mismatch | |
 | `joined_on` | Date | years of service |
-| `farmer_count` | Int | *(UI)* My Teams, Assignments tiles; from Farmer Registry link count or registry |
+| `farmer_count` | Int | *(UI)* My Teams, Assignments tiles; the DA Kebele farmer counts (Farmer Registry) summed for the node's location |
 | `supervisor_name`, `supervisor_title`, `supervisor_phone`, `supervisor_email` | Data | *(UI)* My Teams card; the Woreda supervisor of record |
 | `source` | Select: Bulk import / MoA sync | *(UI)* registry provenance |
 | `moa_publication` | Select: Published / Pending / Failed / Not sent | *(UI)* registry publication state, read-only |

@@ -11,6 +11,7 @@
   "woreda",
   "col_break_1",
   "is_active",
+  "farmer_count",
   "sec_sync",
   "level_id",
   "col_break_2",
@@ -56,6 +57,16 @@
    "label": "Is Active"
   },
   {
+   "default": "0",
+   "description": "Farmers the Farmer Registry lists in this Kebele. Set by the daily farmer count sync (services/hierarchy_farmer_count.py); DA Hierarchy nodes sum it by location.",
+   "fieldname": "farmer_count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Farmer Count",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "sec_sync",
    "fieldtype": "Section Break",
    "label": "Sync"
@@ -79,7 +90,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-01 12:00:00.000000",
+ "modified": "2026-12-04 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Master",
  "name": "DA Kebele",

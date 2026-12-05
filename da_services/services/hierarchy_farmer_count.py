@@ -1,21 +1,24 @@
-"""Keep ``farmer_count`` of every DA Hierarchy node in step with the Farmer Registry.
+"""Farmer counts from the Farmer Registry: per DA Kebele, then rolled up the DA Hierarchy.
 
-A node's count is the number of farmers the Farmer Registry lists at its location: the
-``region``, ``zone``, ``woreda`` and ``kebele`` set on the node, each sent as its display
-name (``region_name`` ... ``kebele_name``, as GET /farmers sends them). The registry call is
-the one behind GET /farmers, ``search_in_a_register``, asked for one row; the count is its
-``pagination_response.number_of_items``. A node with no location set counts every farmer.
-The Not Assigned DA Kebele is a placeholder, not a place, so it is not sent. The root,
-All DA Hierarchy, is skipped.
+Step 1, ``sync_kebele_farmer_counts``: every active DA Kebele (but the Not Assigned
+placeholder) gets ``farmer_count``, the number of farmers the Farmer Registry lists in it. The
+registry call is the one behind GET /farmers, ``search_in_a_register``, asked for one row,
+filtered by the Kebele's whole chain as display names (``region_name``, ``zone_name``,
+``woreda_name``, ``kebele_name``, as GET /farmers sends them: Kebele names repeat across
+Woredas); the count is its ``pagination_response.number_of_items``. A Kebele whose call fails
+is logged and keeps its old count.
+
+Step 2, ``sync_hierarchy_farmer_counts``: every DA Hierarchy node but the root gets the sum of
+the DA Kebele counts of its location, with no registry call: its Kebele's count when the node
+has one (not Not Assigned), else the sum over its Woreda's, Zone's or Region's Kebeles, else
+over every Kebele.
 
 Login: the Master Data Sync account of DA Services Settings signs in through ``sso_login``
 (``services/utils.sync_account_login``, as the geo master sync does). Its ``access_token``
 and ``csrf_token`` go to the Farmer Registry. When the registry refuses the token part-way
 through a run (it expired), the account logs in again once.
 
-Nodes that share a location share one registry call. A location whose call fails is logged
-and its nodes keep their old count; the other nodes are still updated. The count is written
-without touching ``modified`` and without running the DA Hierarchy hooks.
+Counts are written without touching ``modified`` and without running the doctype hooks.
 
 Daily on the long queue (Scheduled Job Type
 ``hierarchy_farmer_count.sync_farmer_counts_scheduled``, which can also be run with
@@ -35,7 +38,8 @@ from da_services.services import constants as C
 from da_services.services import geo, utils
 
 DOCTYPE = "DA Hierarchy"
-# DA Hierarchy field -> (geo doctype, Farmer Registry filter key), as GET /farmers sends them.
+KEBELE = "DA Kebele"
+# Location field -> (geo doctype, Farmer Registry filter key), as GET /farmers sends them.
 LOCATION_FIELDS = {
 	"region": ("DA Region", "region_name"),
 	"zone": ("DA Zone", "zone_name"),
@@ -88,47 +92,74 @@ class RegistryCounter:
 
 
 def sync_farmer_counts(counter: RegistryCounter | None = None) -> dict:
-	"""Set ``farmer_count`` on every DA Hierarchy node but the root.
+	"""Step 1 (DA Kebele counts from the registry), then step 2 (DA Hierarchy roll-up).
 
-	Returns ``{"updated", "unchanged", "failed"}`` node counts. Raises FarmerCountSyncError or
+	Returns ``{"kebeles": {...}, "nodes": {...}}``. Raises FarmerCountSyncError or
 	SSOLoginError, with nothing changed, when the account cannot sign in.
 	"""
-	counter = counter or RegistryCounter()
+	kebeles = sync_kebele_farmer_counts(counter or RegistryCounter())
+	nodes = sync_hierarchy_farmer_counts()
+	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+	return {"kebeles": kebeles, "nodes": nodes}
+
+
+def sync_kebele_farmer_counts(counter: RegistryCounter) -> dict:
+	"""Set ``farmer_count`` on every active DA Kebele but Not Assigned, from the registry.
+
+	Returns ``{"updated", "unchanged", "failed"}`` Kebele counts.
+	"""
+	kebeles = frappe.get_all(
+		KEBELE,
+		filters={"is_active": 1, "name": ("!=", C.NOT_ASSIGNED_KEBELE)},
+		fields=["name", "woreda", "farmer_count"],
+		limit_page_length=0,
+	)
+	chain = _GeoChain()
+	counts = {"updated": 0, "unchanged": 0, "failed": 0}
+	for kebele in kebeles:
+		filter_by = chain.registry_filter(kebele.name, kebele.woreda)
+		try:
+			farmers = counter.count(filter_by)
+		except da_farmer_registry.FarmerRegistryError:
+			frappe.log_error(
+				title="DA Kebele farmer count failed",
+				message=f"{frappe.get_traceback()}\n{kebele.name}: {filter_by}",
+			)
+			counts["failed"] += 1
+			continue
+		if kebele.farmer_count == farmers:
+			counts["unchanged"] += 1
+			continue
+		frappe.db.set_value(KEBELE, kebele.name, "farmer_count", farmers, update_modified=False)
+		counts["updated"] += 1
+	return counts
+
+
+def sync_hierarchy_farmer_counts() -> dict:
+	"""Set ``farmer_count`` on every DA Hierarchy node but the root from the DA Kebele counts.
+
+	Returns ``{"updated", "unchanged"}`` node counts.
+	"""
+	totals = _kebele_totals()
 	nodes = frappe.get_all(
 		DOCTYPE,
 		filters={"name": ("!=", ROOT)},
 		fields=["name", "farmer_count", *LOCATION_FIELDS],
 		limit_page_length=0,
 	)
-	names = _display_names(nodes)
-	by_location: dict[tuple, list] = {}
+	counts = {"updated": 0, "unchanged": 0}
 	for node in nodes:
-		by_location.setdefault(_location_key(node, names), []).append(node)
-
-	# frappe.throw(str(by_location.items()))
-
-	counts = {"updated": 0, "unchanged": 0, "failed": 0}
-	for key, group in by_location.items():
-		try:
-			farmers = counter.count({filter_key: {"eq": name} for filter_key, name in key})
-		except da_farmer_registry.FarmerRegistryError:
-			frappe.log_error(
-				title="DA Hierarchy farmer count failed", message=f"{frappe.get_traceback()}\n{key}"
-			)
-			counts["failed"] += len(group)
+		farmers = _node_total(node, totals)
+		if node.farmer_count == farmers:
+			counts["unchanged"] += 1
 			continue
-		for node in group:
-			if node.farmer_count == farmers:
-				counts["unchanged"] += 1
-				continue
-			frappe.db.set_value(DOCTYPE, node.name, "farmer_count", farmers, update_modified=False)
-			counts["updated"] += 1
-	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+		frappe.db.set_value(DOCTYPE, node.name, "farmer_count", farmers, update_modified=False)
+		counts["updated"] += 1
 	return counts
 
 
 def sync_farmer_counts_scheduled() -> None:
-	"""Scheduler entry point. Logs the error when the run could not start."""
+	"""Scheduler entry point. Logs the error, and fails the job, when the run could not start."""
 	try:
 		counts = sync_farmer_counts()
 	except FarmerCountSyncError, SSOLoginError:
@@ -137,20 +168,125 @@ def sync_farmer_counts_scheduled() -> None:
 	frappe.logger("da_services").info({"hierarchy_farmer_count": counts})
 
 
-def _display_names(nodes: list) -> dict[str, dict[str, str]]:
-	"""{geo doctype: {code: display name}} for every location the nodes use."""
-	return {
-		doctype: geo.display_names(doctype, {node.get(field) for node in nodes})
-		for field, (doctype, _key) in LOCATION_FIELDS.items()
-	}
+class _GeoChain:
+	"""The Woreda -> Zone -> Region parents and display names, read once per run."""
+
+	def __init__(self):
+		self.woredas = {r.name: r for r in frappe.get_all("DA Woreda", fields=["name", "zone"])}
+		self.zones = {r.name: r for r in frappe.get_all("DA Zone", fields=["name", "region"])}
+		self._names: dict[str, dict[str, str]] = {}
+
+	def registry_filter(self, kebele: str, woreda: str | None) -> dict:
+		"""The Farmer Registry filter for one Kebele: its whole chain, top level first."""
+		zone = (self.woredas.get(woreda) or {}).get("zone")
+		region = (self.zones.get(zone) or {}).get("region")
+		filter_by = {}
+		for field, code in (("region", region), ("zone", zone), ("woreda", woreda), ("kebele", kebele)):
+			if code:
+				doctype, filter_key = LOCATION_FIELDS[field]
+				filter_by[filter_key] = {"eq": self._name(doctype, code)}
+		return filter_by
+
+	def _name(self, doctype: str, code: str) -> str:
+		if doctype not in self._names:
+			self._names[doctype] = geo.display_names(doctype, frappe.get_all(doctype, pluck="name"))
+		return self._names[doctype].get(code) or code
 
 
-def _location_key(node, names: dict) -> tuple:
-	"""The node's location as ``((filter key, display name), ...)``, top level first."""
-	key = []
-	for field, (doctype, filter_key) in LOCATION_FIELDS.items():
+def _kebele_totals() -> dict:
+	"""Farmer totals per location from the DA Kebele counts:
+	``{"kebele": {...}, "woreda": {...}, "zone": {...}, "region": {...}, "all": int}``."""
+	woreda_zone = dict(frappe.get_all("DA Woreda", fields=["name", "zone"], as_list=True))
+	zone_region = dict(frappe.get_all("DA Zone", fields=["name", "region"], as_list=True))
+	totals: dict = {"kebele": {}, "woreda": {}, "zone": {}, "region": {}, "all": 0}
+	for name, woreda, farmers in frappe.get_all(
+		KEBELE,
+		filters={"is_active": 1, "name": ("!=", C.NOT_ASSIGNED_KEBELE)},
+		fields=["name", "woreda", "farmer_count"],
+		as_list=True,
+	):
+		farmers = farmers or 0
+		zone = woreda_zone.get(woreda)
+		region = zone_region.get(zone)
+		totals["kebele"][name] = farmers
+		for level, code in (("woreda", woreda), ("zone", zone), ("region", region)):
+			if code:
+				totals[level][code] = totals[level].get(code, 0) + farmers
+		totals["all"] += farmers
+	return totals
+
+
+def _node_total(node, totals: dict) -> int:
+	"""The node's count: its most specific location's total (a Not Assigned Kebele is not a
+	place, so its Woreda is used); every Kebele when the node has no location."""
+	for field in ("kebele", "woreda", "zone", "region"):
 		code = node.get(field)
-		if not code or (doctype == "DA Kebele" and code == C.NOT_ASSIGNED_KEBELE):
-			continue
-		key.append((filter_key, names[doctype].get(code) or code))
-	return tuple(key)
+		if code and not (field == "kebele" and code == C.NOT_ASSIGNED_KEBELE):
+			return totals[field].get(code, 0)
+	return totals["all"]
+
+
+# ---------------------------------------------------------------- reads for the APIs
+
+
+def farmers_by_location(rows: list) -> list[int]:
+	"""For each row (anything with ``kebele`` / ``woreda`` / ``region``), the DA Kebele farmer
+	count of its Kebele, else the sum over its Woreda's, else its Region's Kebeles; 0 with none.
+
+	Reads only the locations the rows use: one query per level, whatever the number of rows.
+	"""
+	wanted = {
+		level: {r.get(level) for r in rows if r.get(level) and r.get(level) != C.NOT_ASSIGNED_KEBELE}
+		for level in ("kebele", "woreda", "region")
+	}
+	totals = {"kebele": {}, "woreda": {}, "region": {}}
+	active = {"is_active": 1, "name": ("!=", C.NOT_ASSIGNED_KEBELE)}
+	if wanted["kebele"]:
+		totals["kebele"] = dict(
+			frappe.get_all(
+				KEBELE,
+				filters={**active, "name": ("in", list(wanted["kebele"]))},
+				fields=["name", "farmer_count"],
+				as_list=True,
+			)
+		)
+	woreda_region: dict[str, str] = {}
+	if wanted["region"]:
+		zones = frappe.get_all(
+			"DA Zone", filters={"region": ("in", list(wanted["region"]))}, fields=["name", "region"]
+		)
+		zone_region = {z.name: z.region for z in zones}
+		if zone_region:
+			woreda_region = {
+				w.name: zone_region[w.zone]
+				for w in frappe.get_all(
+					"DA Woreda", filters={"zone": ("in", list(zone_region))}, fields=["name", "zone"]
+				)
+			}
+	woredas = wanted["woreda"] | set(woreda_region)
+	if woredas:
+		for woreda, total in frappe.get_all(
+			KEBELE,
+			filters={**active, "woreda": ("in", list(woredas))},
+			fields=["woreda", {"SUM": "farmer_count", "as": "total"}],
+			group_by="woreda",
+			order_by="",  # PostgreSQL refuses the DocType's default ORDER BY next to GROUP BY
+			as_list=True,
+		):
+			total = int(total or 0)
+			if woreda in wanted["woreda"]:
+				totals["woreda"][woreda] = total
+			if woreda in woreda_region:
+				region = woreda_region[woreda]
+				totals["region"][region] = totals["region"].get(region, 0) + total
+
+	out = []
+	for r in rows:
+		count = 0
+		for level in ("kebele", "woreda", "region"):
+			code = r.get(level)
+			if code and code != C.NOT_ASSIGNED_KEBELE:
+				count = int(totals[level].get(code) or 0)
+				break
+		out.append(count)
+	return out
