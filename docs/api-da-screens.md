@@ -280,8 +280,9 @@ visitsCompleted "14 / 16", farmersReached, advisoriesIssued, issuesRaised, follo
 | Header | `GET /visits/{id}` | ours |
 | Save draft | device (`visit-outcome:{id}` draft key) | device |
 | Submit visit report | `POST /visits/{id}/submit {purpose, farmer_response, observed, advice_given, inputs_actions, next_action {type: Follow-up visit / Task / None, note, date}, evidence[] file ids, client_op_id}` → `physical_status = Physical Visit Complete`; server creates the follow-up `DA Task` and, for a follow-up visit, a Planned `DA Visit` | ours |
-| Evidence upload (geo-tagged) | `POST /visits/{id}/attachments` (multipart + `lat, lng, captured_at, content_hash, kind`; JPG/PNG/WEBP/PDF/MP3) → row with `file` pointer + `view_url` | ours: DA Visit Attachment (Frappe File or Garage per DA Storage Settings) |
-| Open / download evidence | `GET /visits/{id}/attachments/{attachment_name}/view[?download=1]` → raw file | ours; Visit DocPerm; streams File or Garage bytes |
+| Evidence upload (geo-tagged) | `POST /visits/{id}/attachments` (multipart + `lat, lng, captured_at, content_hash, kind`; JPG/PNG/WEBP/PDF/MP3) → `{id, name, file s3://, view_url, …}` | ours: DA Visit Attachment (Garage only via DA Storage Settings) |
+| Evidence list | `GET /visits/{id}/attachments` → same rows; also on `GET /visits/{id}` as `attachments[]` with `id` + `name` | ours |
+| Open / download evidence | `GET /visits/{id}/attachments/{id}/view[?download=1]` → raw file | ours; Visit DocPerm; streams Garage bytes only |
 | Weekly activity report | `GET /reports/activity?week=2026-W26` → `{visits_completed, visits_planned, farmers_reached, advisories_issued, issues_raised, follow_ups, outcomes[]}` | derived from DA Visit, DA Task, DA Grievance Link, DA Internal Issue |
 | Export | `GET /reports/activity/export?week=&format=pdf|xlsx` | ours |
 
@@ -654,7 +655,7 @@ permission or an out-of-scope Link → 403.
 | 6 | `POST /farmers` | register farmer | Nikky |
 | 7 | `GET/POST /farmers/{id}/advisory-notes`, `POST /farmers/{id}/change-requests`, `GET /farmers/{id}/consents`, `POST .../withdraw` | farmer profile | Nikky |
 | 8 | `GET/POST /farmers/{id}/credit-applications`, `POST /farmers/{id}/service-payments` | services | later (no contracts) |
-| 9 | `GET /visits`, `GET /visits/{id}`, `POST /visits`, `/reschedule`, `/start`, `/submit`, `/attachments` | visits | Nikky |
+| 9 | `GET /visits`, `GET /visits/{id}`, `POST /visits`, `/reschedule`, `/start`, `/submit`, `/attachments`, `GET .../attachments`, `GET .../attachments/{id}/view` | visits | Nikky |
 | 10 | `GET /tasks`, `POST /tasks/{id}/done` | dashboard tasks | Nikky |
 | 11 | `GET /reports/activity`, `/export` | outcome page | Nikky |
 | 12 | `GET /assignments` (region/zone/woreda/kebele multi-select), `POST /assignments`, `GET /assignments/coverage` | assignments (§2.20) | Nikky |
