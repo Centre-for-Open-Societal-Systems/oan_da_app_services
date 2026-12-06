@@ -1,171 +1,104 @@
-"""A2C (Access to Credit) client interface.
+"""A2C loan-applications pass-through via DA Services Settings ``a2c_api_domain``.
 
-A2C is a separate service behind the API Gateway. Integration is via HTTP API,
-never direct database access.
-
-Configuration (site_config.json):
-{
-    "a2c_backend": "mock",  // "mock" or "http"
-    "a2c_api_base_url": "https://a2c.example.com/api"  // Required for "http" mode
-}
+One outbound GET per call; upstream JSON is returned unchanged.
 """
 
-from abc import ABC, abstractmethod
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import quote
 
 import frappe
-from frappe import _
+import requests
+
+from da_services.services.utils import SETTINGS_DOCTYPE, StaffAPIError, base_url_from_domain
+
+DEFAULT_TIMEOUT = 20
+LOAN_APPLICATIONS_PATH = "/v1/loan-applications"
+LEADS_PATH = "/v1/leads"
+
+cached_client: HttpA2CClient | None = None
 
 
-class A2CClient(ABC):
-	"""Abstract interface to A2C service."""
-
-	@abstractmethod
-	def has_active_application(self, farmer_id: str) -> bool:
-		"""Check if farmer has any active credit application.
-
-		Args:
-		    farmer_id: Farmer Registry internal_record_id
-
-		Returns:
-		    True if farmer has application under review
-		"""
-
-	@abstractmethod
-	def has_active_applications(self, farmer_ids: list[str]) -> set[str]:
-		"""Batch check for active credit applications.
-
-		Args:
-		    farmer_ids: List of Farmer Registry internal_record_ids
-
-		Returns:
-		    Set of farmer_ids that have active applications
-		"""
+class A2CError(Exception):
+	def __init__(self, message: str, *, status_code: int | None = None):
+		super().__init__(message)
+		self.status_code = status_code
 
 
-class MockA2CClient(A2CClient):
-	"""Mock A2C client for testing without A2C service."""
+class HttpA2CClient:
+	def __init__(self, base_url: str, *, timeout: int = DEFAULT_TIMEOUT):
+		self.base_url = base_url.rstrip("/")
+		self.timeout = timeout
 
-	def __init__(self):
-		"""Initialize mock client with configurable test data."""
-		# Allow tests to inject farmers with active applications
-		self._test_active_farmers = set()
-
-	def set_active_farmers(self, farmer_ids: list[str]):
-		"""Configure which farmers have active applications (for testing).
-
-		Args:
-		    farmer_ids: List of farmer IDs to mark as having active applications
-		"""
-		self._test_active_farmers = set(farmer_ids)
-
-	def has_active_application(self, farmer_id: str) -> bool:
-		"""Check if farmer has active application (mock).
-
-		Args:
-		    farmer_id: Farmer Registry internal_record_id
-
-		Returns:
-		    True if farmer is in test active set
-		"""
-		return farmer_id in self._test_active_farmers
-
-	def has_active_applications(self, farmer_ids: list[str]) -> set[str]:
-		"""Batch check for active applications (mock).
-
-		Args:
-		    farmer_ids: List of Farmer Registry internal_record_ids
-
-		Returns:
-		    Set of farmer_ids in test active set
-		"""
-		return self._test_active_farmers.intersection(farmer_ids)
-
-
-class HttpA2CClient(A2CClient):
-	"""HTTP client for A2C service integration."""
-
-	def __init__(self):
-		"""Initialize HTTP client with configuration."""
-		self.base_url = frappe.conf.get("a2c_api_base_url")
-		if not self.base_url:
-			frappe.throw(_("A2C API base URL not configured (a2c_api_base_url in site_config.json)"))
-
-		self._last_outage_log = None  # Track last time we logged an outage
-
-	def has_active_application(self, farmer_id: str) -> bool:
-		"""Check if farmer has active application via A2C API.
-
-		Args:
-		    farmer_id: Farmer Registry internal_record_id
-
-		Returns:
-		    True if farmer has application under review
-		"""
-		# Use batch method for single query
-		result = self.has_active_applications([farmer_id])
-		return farmer_id in result
-
-	def has_active_applications(self, farmer_ids: list[str]) -> set[str]:
-		"""Batch check for active applications via A2C API.
-
-		Args:
-		    farmer_ids: List of Farmer Registry internal_record_ids
-
-		Returns:
-		    Set of farmer_ids with active applications
-
-		Raises:
-		    NotImplementedError: A2C API contract is pending
-		"""
-		# TODO: Implement once A2C API contract is finalized
-		# Expected endpoint: POST /api/v1/a2c/applications/check-active
-		# Request: {"farmer_ids": ["farmer-1", "farmer-2"]}
-		# Response: {"active_farmer_ids": ["farmer-1"]}
-
-		raise NotImplementedError(
-			"A2C HTTP API integration pending. "
-			"API contract not yet finalized. "
-			"Use a2c_backend='mock' for development."
+	def list_loan_applications(
+		self,
+		farmer_id: str,
+		*,
+		page: int = 1,
+		page_size: int = 20,
+	) -> dict[str, Any]:
+		return self.get(
+			LOAN_APPLICATIONS_PATH,
+			params={"farmer_id": farmer_id, "page": page, "page_size": page_size},
 		)
 
+	def get_loan_application_full_profile(self, application_id: str) -> dict[str, Any]:
+		path = f"{LOAN_APPLICATIONS_PATH}/{quote(application_id, safe='')}/full-profile"
+		return self.get(path)
 
-# Singleton instance cache
-_client_instance = None
+	def get_lead_credit_info(self, lead_id: str) -> dict[str, Any]:
+		path = f"{LEADS_PATH}/{quote(lead_id, safe='')}/credit-info"
+		return self.get(path)
+
+	def get(self, path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+		auth = (frappe.get_request_header("Authorization") or "").strip()
+		if not auth:
+			raise A2CError("Missing Authorization header", status_code=401)
+
+		try:
+			response = requests.get(
+				f"{self.base_url}{path}",
+				params=params,
+				headers={"Accept": "application/json", "Authorization": auth},
+				timeout=self.timeout,
+			)
+		except (requests.ConnectionError, requests.Timeout) as exc:
+			raise A2CError(str(exc), status_code=503) from exc
+
+		# Status first so HTML/non-JSON gateway errors keep 401/403/404 (not 502).
+		if response.status_code >= 400:
+			raise A2CError(f"A2C HTTP {response.status_code}", status_code=response.status_code)
+
+		try:
+			body = response.json()
+		except ValueError as exc:
+			raise A2CError(
+				f"Invalid JSON from A2C (HTTP {response.status_code})",
+				status_code=502,
+			) from exc
+
+		return body if isinstance(body, dict) else {"data": body}
 
 
-def get_a2c_client() -> A2CClient:
-	"""Factory: returns configured A2C client.
+def get_a2c_client() -> HttpA2CClient:
+	global cached_client
+	settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
+	try:
+		base_url = base_url_from_domain(settings.get("a2c_api_domain"), "A2C API Domain")
+	except StaffAPIError as exc:
+		# Missing Settings is a site config gap (ops), not bad caller input.
+		raise A2CError(str(exc), status_code=503) from exc
 
-	Configuration must be explicit via site_config.json:
-	    "a2c_backend": "mock" (default) or "http"
+	# Rebuild when Settings domain changes (cache is per process).
+	if cached_client is not None and cached_client.base_url == base_url:
+		return cached_client
 
-	Returns:
-	    A2CClient instance
-
-	Raises:
-	    ValueError: If backend is not configured or invalid
-	"""
-	global _client_instance
-
-	if _client_instance is not None:
-		return _client_instance
-
-	backend = frappe.conf.get("a2c_backend", "mock")  # Default to mock
-
-	if backend == "mock":
-		_client_instance = MockA2CClient()
-	elif backend == "http":
-		_client_instance = HttpA2CClient()
-	else:
-		frappe.throw(
-			_(f"Invalid a2c_backend: '{backend}'. Must be 'mock' or 'http'"),
-			exc=ValueError,
-		)
-
-	return _client_instance
+	cached_client = HttpA2CClient(base_url)
+	return cached_client
 
 
 def reset_client():
-	"""Reset cached client instance (for testing)."""
-	global _client_instance
-	_client_instance = None
+	"""Clear the Settings-built client cache (needed when tests change ``a2c_api_domain``)."""
+	global cached_client
+	cached_client = None
