@@ -97,6 +97,7 @@ def _register() -> None:
 		sso,
 		surveys,
 		visits,
+		workflow,
 	)
 
 	for rule in _rules:

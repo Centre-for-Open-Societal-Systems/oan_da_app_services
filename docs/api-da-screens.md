@@ -38,13 +38,15 @@ Frontend nav (`NAV_GROUPS`), DA items in bold:
 |---|---|---|
 | | **/dashboard** | all |
 | Farmer Management | **/farmers**, **/beneficiaries**, **/grievances** | DA, Supervisor (+Executive on /farmers, +Admin on the other two) |
-| Agent Registry | **/my-teams** | DA only |
+| Agent Registry | **/my-teams** | every role (team by DA Hierarchy) |
 | | /agents, /visits, /assignments, /approvals, /registry-sync | officers (Supervisor sees /visits and /assignments) |
 | | **/feedback** | DA, Supervisor, Admin |
 | Communication | **/knowledge**, **/broadcast** | all / DA, Comms, Admin |
 | | /alerts | Comms, Admin, Supervisor |
 | Performance | **/performance**, **/surveys** | DA, Supervisor, Executive (+ Admin on /surveys) |
 | Administration | /admin/users, /admin/reports, /admin/settings | Admin (reports: officers) |
+
+Approvals inbox (`/approvals`): `GET /approvals?status&reference_doctype&workflow_state&limit&start` lists the Open Frappe Workflow Actions of the caller's roles (Workflow Action fields, plus `owner_full_name`), for any doctype with a Workflow; the detail is `GET /approvals/{reference_doctype}/{reference_name}` (the document, the caller's available actions and its Workflow / remark history); Approve / Reject (one, or the checked ones) are `POST /approvals/action {update_action, reference_doctype, reference_name, remark}` and `POST /approvals/bulk_action {update_action, documents[], remark}` (Frappe `apply_workflow`) (see [workflow-actions-integration.md](workflow-actions-integration.md)).
 
 Routes without a nav item that the DA still uses: `/farmers/new`, `/farmers/{id}`, `/farmers/{id}/services`,
 `/visits` and `/visits/{id}` (planner, reached from the dashboard), `/visits/{id}/outcome`, `/assignments`
@@ -355,7 +357,7 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 `PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType. Contract:
 [beneficiary-integration.md](beneficiary-integration.md).
 
-### 2.12 My Teams (`/my-teams`, DA only)
+### 2.12 My Teams (`/my-teams`)
 
 | Element | API | Source |
 |---|---|---|
@@ -363,6 +365,7 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Team table: `fullName, daId, kebele, specialisation, educationTier, farmerCount, activeStatus, phone, joinedAt` (same Woreda, not Separated, me first) | same → `members[]` | Registry projection (DA Agent Reference) |
 | Today's attendance per team member | `GET /agents/my-team` → each agent's `check_in` / `check_out` (`HH:MM:SS` or `null`; first Punch In / last Punch Out of the site day, joined on the agent's `user`) | ours: DA Attendance Punch |
 | Farmers per team member | `GET /agents/my-team` → each agent's `farmer_count` (the `farmer_count` of the agent's DA Hierarchy node, joined on `user`; `null` with no node or no bound User) | ours: DA Hierarchy, set daily from the Farmer Registry |
+| Team grid (every role): `da_id, full_name, fayda_id, specialisation, phone, position, region / zone / woreda / kebele` (+ `_name`), `farmer_count` — Admin: every DA (`team` = `all`); Supervisor: the DAs in their Woreda (`woreda`); a manager: their reports (`reports`); a DA: the DAs under their supervisor, the DA included (`peers`; `self` with no supervisor) | `GET /agents/my-team` → `agents[]` | ours: DA Hierarchy only, for every role (no Registry call). A DA = a node with a user and a `designation` whose DA Position has **Is Development Agent** ticked (set in Desk; none ticked → an empty list). `da_id` = the node's DA-ID (`User.username`); `fayda_id`, `specialisation` (a DA_SPECIALISATION code) and `phone` (`mobile_number`) = the node's DA Record fields, filled from the DA Registry record by the User sync (`services/da_registry_assignment_sync.py`); `position` = the node's `designation`; area names from the geo masters; `fayda_status` is not on the node (`null`); `farmer_count` as above |
 
 Read-only; no row links. Requires the Registry projection to carry `phone`, `specialisation`, `joined_at`,
 `farmer_count` (added to `DAReference` in DA-197; mock values until the registry contract lands).
@@ -581,8 +584,9 @@ Registry. Access is Role DocPerm + User Permissions on Region / Zone / Woreda / 
 ```
 
 `agent` is the full name of the assignment's `user`, and `assigned_by` is the full name of its `owner`.
-`assignment_status` is `state`, and `geofence` is `geofence_result`. Four fields are fixed for now: `farmers` is 0,
-`status` is `Active`, `mode` is `Automatic`, and `geofence_reason` and `flagged` are null. `meta.total` counts every
+`assignment_status` is `state`, and `geofence` is `geofence_result`. `farmers` is the DA Kebele `farmer_count` of the row's
+Kebele, else the sum over its Woreda's Kebeles, else its Region's (0 with none; the daily farmer count sync fills
+DA Kebele from the Farmer Registry). Three fields are fixed for now: `status` is `Active`, `mode` is `Automatic`, and `geofence_reason` and `flagged` are null. `meta.total` counts every
 matching row, not just the current page.
 
 **Assign** — `POST /api/v1/da-services/assignments` → 201, `data` is one row in the list shape above.

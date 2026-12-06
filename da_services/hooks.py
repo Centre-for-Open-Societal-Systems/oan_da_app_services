@@ -8,7 +8,7 @@ app_license = "mit"
 # Apps
 # ------------------
 
-required_apps = ["oan_auth_service"]
+required_apps = ["oan_auth_service", "oan_messaging_service"]
 
 # Register Werkzeug REST routes for Frappe API Map
 before_request = ["da_services.api.router.ensure_routes_registered"]

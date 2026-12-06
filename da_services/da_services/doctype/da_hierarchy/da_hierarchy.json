@@ -17,6 +17,11 @@
   "col_break_location",
   "woreda",
   "kebele",
+  "sec_da_record",
+  "fayda_id",
+  "mobile_number",
+  "col_break_da_record",
+  "specialisation",
   "section_break_c7ae",
   "lft",
   "rgt",
@@ -103,7 +108,7 @@
   },
   {
    "default": "0",
-   "description": "Farmers the Farmer Registry lists at this node's Region / Zone / Woreda / Kebele. Updated daily by the farmer count sync.",
+   "description": "The DA Kebele farmer counts summed for this node's Kebele, else its Woreda / Zone / Region. Updated daily by the farmer count sync.",
    "fieldname": "farmer_count",
    "fieldtype": "Int",
    "in_list_view": 1,
@@ -152,13 +157,41 @@
    "fieldtype": "Link",
    "label": "Kebele",
    "options": "DA Kebele"
+  },
+  {
+   "fieldname": "sec_da_record",
+   "fieldtype": "Section Break",
+   "label": "DA Record"
+  },
+  {
+   "description": "The DA's Fayda (National ID) number, from the DA Registry record.",
+   "fieldname": "fayda_id",
+   "fieldtype": "Data",
+   "label": "Fayda ID"
+  },
+  {
+   "description": "The DA's mobile number, from the DA Registry record.",
+   "fieldname": "mobile_number",
+   "fieldtype": "Data",
+   "label": "Mobile Number"
+  },
+  {
+   "description": "The DA_SPECIALISATION Master Data code, from the DA Registry record.",
+   "fieldname": "specialisation",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Specialisation"
+  },
+  {
+   "fieldname": "col_break_da_record",
+   "fieldtype": "Column Break"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_tree": 1,
  "links": [],
- "modified": "2026-12-03 13:00:00.000000",
+ "modified": "2026-12-04 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Hierarchy",

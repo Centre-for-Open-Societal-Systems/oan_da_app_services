@@ -7,9 +7,11 @@ user's Keycloak, Frappe and oan_auth sessions.
 Settings: DA Services Settings > Password Reset (login option, OTP validity, attempts, resend
 window, timeouts). The Keycloak realm comes only from there, never from the caller.
 
-OTP: until the SMS service is integrated there is no way to send one, so the APIs answer 503
-unless ``use_fixed_otp`` is checked (development only), which makes every OTP ``fixed_otp``.
-Only an HMAC of the OTP is stored.
+OTP: a random 6-digit code sent by SMS through OAN Messaging (``oan_messaging_service``
+``sms_hook.send_sms``), from a job enqueued after the OTP row commits; the code lives only in that
+job's arguments, and only an HMAC of it is stored. ``use_fixed_otp`` (development only) makes
+every OTP ``fixed_otp`` and sends nothing. With neither (OAN Messaging disabled or not configured)
+the APIs answer 503.
 
 Forgot (signed out, row purpose ``Reset``):
 1. ``request_otp(username)``
@@ -31,13 +33,27 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import uuid
 from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import frappe
 from frappe.sessions import clear_sessions
-from frappe.utils import add_to_date, cint, get_datetime, get_url, now_datetime, time_diff_in_seconds
+from frappe.utils import (
+	add_to_date,
+	cint,
+	get_datetime,
+	get_system_timezone,
+	get_url,
+	now_datetime,
+	time_diff_in_seconds,
+)
 from frappe.utils.password import get_decrypted_password, get_encryption_key, set_encrypted_password
 from oan_auth_service.api.v1.auth import revoke_all_for_user
+from oan_messaging_service.outbox import enabled as sms_enabled
+from oan_messaging_service.sms import clean_mobile
+from oan_messaging_service.sms_hook import send_sms
 
 from da_services.da_services.doctype.da_password_reset_otp.da_password_reset_otp import (
 	DOCTYPE,
@@ -52,6 +68,7 @@ INVALID = "Invalid or expired OTP"
 RESET = "Reset"
 CHANGE = "Change"
 _USER_FIELDS = ["name", "username", "mobile_no"]
+OTP_SMS_TEXT = "Your OpenAgriNet password code is {otp}. It expires in {minutes} minutes. Do not share it."
 
 
 class PasswordResetError(Exception):
@@ -98,22 +115,70 @@ def _otp_hash(user: str, otp: str) -> str:
 	return hmac.new(key, f"{user}:{otp}".encode(), hashlib.sha256).hexdigest()
 
 
-def _new_otp(cfg: Config) -> str:
+def _sms_available() -> bool:
+	try:
+		return sms_enabled()
+	except Exception:
+		frappe.log_error(title="Password reset: OAN Messaging settings unreadable")
+		return False
+
+
+def _aware(value: datetime) -> datetime:
+	"""A site-local naive datetime as a timezone-aware one (OAN Messaging needs aware times)."""
+	return value.replace(tzinfo=ZoneInfo(get_system_timezone()))
+
+
+def _new_otp(cfg: Config, *, mobile: str, issued_at: datetime, expires_at: datetime) -> str:
+	"""Create the OTP and, unless it is the fixed development OTP, send it by SMS to ``mobile``.
+
+	The SMS goes through ``oan_messaging_service.sms_hook.send_sms`` from a job enqueued
+	after the transaction commits, so no SMS leaves for an OTP row that was rolled back, and the
+	code is never written to the database (only in the job's arguments).
+	"""
 	if cfg.use_fixed_otp:
 		return cfg.fixed_otp
-	# TODO(sms): return f"{secrets.randbelow(10**6):06d}" and send it once SMS is integrated.
-	# Then also answer /password/forgot the same way for unknown users and users without a
-	# mobile number, so it does not tell which usernames exist.
-	raise PasswordResetError(
-		"Password reset by OTP is not available yet. Contact your administrator.",
-		kind="otp_unavailable",
+	if not _sms_available():
+		raise PasswordResetError(
+			"Password reset by OTP is not available. Contact your administrator.",
+			kind="otp_unavailable",
+		)
+	otp = f"{secrets.randbelow(10**6):06d}"
+	delivery_id = str(uuid.uuid4())  # the OAN Idempotency-Key: a retry never sends a second SMS
+	frappe.enqueue(
+		send_otp_sms,
+		queue="short",
+		enqueue_after_commit=True,
+		delivery_id=delivery_id,
+		mobile=mobile,
+		text=OTP_SMS_TEXT.format(otp=otp, minutes=cfg.valid_minutes),
+		issued_at=_aware(issued_at),
+		expires_at=_aware(expires_at),  # the OTP's own expiry: OTP Valid Minutes
 	)
+	return otp
+
+
+def send_otp_sms(
+	*, delivery_id: str, mobile: str, text: str, issued_at: datetime, expires_at: datetime
+) -> None:
+	"""Background job: submit the OTP SMS to OAN Messaging. Failures are logged without the
+	number or the text (OAN Messaging's errors never contain them); the user asks again."""
+	try:
+		# OTPs bypass the outbox (it stores the text), so they go through the send_sms hook directly.
+		send_sms(receiver_list=[mobile], msg=text, success_msg=False)
+	except Exception as exc:
+		frappe.log_error(
+			title=f"Password reset OTP SMS not sent ({exc.__class__.__name__})",
+			message=f"delivery_id {delivery_id}: {exc}",
+		)
 
 
 def _require_otp_channel(cfg: Config) -> None:
 	"""Refuse early (503) when no OTP can be sent, before any lookup or password check."""
-	if not cfg.use_fixed_otp:
-		_new_otp(cfg)
+	if not cfg.use_fixed_otp and not _sms_available():
+		raise PasswordResetError(
+			"Password reset by OTP is not available. Contact your administrator.",
+			kind="otp_unavailable",
+		)
 
 
 def _find_user(username: str) -> frappe._dict | None:
@@ -168,6 +233,11 @@ def _issue(
 	"""
 	if not user.mobile_no:
 		raise PasswordResetError("No mobile number is registered for this user", kind="no_mobile")
+	if not cfg.use_fixed_otp and clean_mobile(user.mobile_no) is None:
+		raise PasswordResetError(
+			"The registered mobile number cannot receive SMS (Ethiopian 09/07 numbers only)",
+			kind="no_mobile",
+		)
 	destination = _mask(user.mobile_no)
 
 	last = frappe.db.get_value(
@@ -191,9 +261,10 @@ def _issue(
 	if sent_last_hour >= cfg.max_per_hour:
 		raise PasswordResetError("Too many codes requested. Try again later.", kind="too_many")
 
-	otp = _new_otp(cfg)
-	_close_open(user.name)
 	now = now_datetime()
+	expires_at = add_to_date(now, minutes=cfg.valid_minutes)
+	otp = _new_otp(cfg, mobile=user.mobile_no, issued_at=now, expires_at=expires_at)
+	_close_open(user.name)
 	frappe.get_doc(
 		{
 			"doctype": DOCTYPE,
@@ -204,11 +275,10 @@ def _issue(
 			"otp_hash": _otp_hash(user.name, otp),
 			"new_password": new_password,
 			"created_at": now,
-			"expires_at": add_to_date(now, minutes=cfg.valid_minutes),
+			"expires_at": expires_at,
 			"request_ip": request_ip,
 		}
 	).insert(ignore_permissions=True)
-	# TODO(sms): send f"Your OpenAgriNet password code is {otp}..." to user.mobile_no here.
 	return destination
 
 

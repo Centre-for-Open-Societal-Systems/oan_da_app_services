@@ -295,6 +295,35 @@ class TestHierarchySync(IntegrationTestCase):
 		self.assertEqual(node.is_group, 0)
 		self.assertEqual(self._perms(user), {user})  # only themselves
 
+	def test_the_node_gets_the_da_record_fields(self):
+		"""Fayda ID, Mobile Number and Specialisation (the code), for the DA's My Teams list."""
+		user = self._user(1)
+		out = self._sync(
+			user,
+			foundational_id="FN-1234",
+			mobile_number=" 0911223344 ",
+			specialisation="CROP_PRODUCTION",
+			farmer_count=42,
+		)
+		node = frappe.get_doc(sync.HIERARCHY, out["hierarchy"])
+		self.assertEqual(
+			(node.fayda_id, node.mobile_number, node.specialisation),
+			("FN-1234", "0911223344", "CROP_PRODUCTION"),
+		)
+		# A record without them clears the fields.
+		self._sync(user)
+		node.reload()
+		self.assertEqual((node.fayda_id, node.mobile_number, node.specialisation), (None, None, None))
+
+	def test_the_sync_leaves_the_farmer_count_alone(self):
+		"""farmer_count belongs to the daily hierarchy farmer count sync, not the registry record."""
+		user = self._user(1)
+		out = self._sync(user, farmer_count=42)
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, out["hierarchy"], "farmer_count"), 0)
+		frappe.db.set_value(sync.HIERARCHY, out["hierarchy"], "farmer_count", 9)
+		self._sync(user, farmer_count=42, foundational_id="FN-9")  # the node is saved again
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, out["hierarchy"], "farmer_count"), 9)
+
 	def test_a_position_not_in_da_position_leaves_designation_empty(self):
 		user = self._user(1)
 		out = self._sync(user, position="ZZTEST_NO_SUCH_POSITION")

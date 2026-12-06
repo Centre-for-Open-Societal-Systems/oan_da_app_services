@@ -21,6 +21,7 @@ from da_services.api.v1.common import request_fields
 from da_services.integrations.da_registry.client import DARegistryContractPending, DARegistryUnavailable
 from da_services.services import assignments as svc
 from da_services.services import constants as C
+from da_services.services.hierarchy_farmer_count import farmers_by_location
 from da_services.utils.permissions import require_permission
 
 _REGISTRY_DOWN = (DARegistryUnavailable, DARegistryContractPending)
@@ -79,15 +80,16 @@ _ROW_FIELDS = [
 ]
 
 
-def _to_row(r, names: dict[str, str]) -> dict:
-	"""One DA Kebele Assignment in the shape both GET and POST return."""
+def _to_row(r, names: dict[str, str], farmers: int = 0) -> dict:
+	"""One DA Kebele Assignment in the shape both GET and POST return. ``farmers``: the DA
+	Kebele farmer count of its Kebele, else Woreda, else Region (``farmers_by_location``)."""
 	return {
-		"da_id": r.da_id,
+		"da_id": (r.da_id or "").upper() or None,
 		"agent": names.get(r.user),
 		"region": r.region,
 		"woreda": r.woreda,
 		"kebele": r.kebele,
-		"farmers": 0,
+		"farmers": farmers,
 		"status": "Active",
 		"assignment_status": r.state,
 		"assignment_id": r.name,
@@ -134,7 +136,7 @@ def list_assignments(**kwargs):
 	)[0].total
 
 	names = _full_names({r.user for r in rows} | {r.owner for r in rows})
-	data = [_to_row(r, names) for r in rows]
+	data = [_to_row(r, names, n) for r, n in zip(rows, farmers_by_location(rows), strict=True)]
 	return success_response(data=data, meta={"total": total})
 
 
@@ -182,5 +184,5 @@ def assign(**kwargs):
 	doc.client_op_id = b.get("client_op_id")
 	doc.insert()
 
-	data = _to_row(doc, _full_names({doc.user, doc.owner}))
+	data = _to_row(doc, _full_names({doc.user, doc.owner}), farmers_by_location([doc])[0])
 	return success_response(data=data, message="Assignment effective")

@@ -586,7 +586,7 @@
                 "me"
               ]
             },
-            "description": "Roles, scope, DA-ID and menu. For a DA, `agent` is the DA's record read from the DA Registry with the user's token."
+            "description": "Roles, scope, DA-ID and menu. For a DA, `agent` is the DA's record read from the DA Registry with the user's token. `user.mobile_number`: the number on the user's DA Hierarchy node (from the DA Registry), else the account's own (from IAM); null when neither has one."
           },
           "event": [
             {
@@ -603,7 +603,10 @@
                   "    if (pm.environment.name) pm.environment.set(key, value);",
                   "}",
                   "const body = (pm.response.json() || {}).data || {};",
-                  "save('my_da_id', body.da_id);"
+                  "save('my_da_id', body.da_id);",
+                  "pm.test('user carries mobile_number', function () {",
+                  "    pm.expect(body.user || {}).to.have.property('mobile_number');",
+                  "});"
                 ]
               }
             }
@@ -1084,7 +1087,7 @@
                 }
               ]
             },
-            "description": "The signed-in user's team from the DA Hierarchy. Each agent also carries check_in / check_out for the site day (no date parameter): the first Punch In and last Punch Out of today from DA Attendance Punch, joined on the agent's user; and farmer_count, the farmer_count of the agent's DA Hierarchy node (null with no node); HH:MM:SS or null when the DA has not punched today (or has no bound User)."
+            "description": "The signed-in user's team, read from the DA Hierarchy alone for every role (no DA Registry call): Admin every DA (all), Supervisor the DAs in their Woreda (woreda), a manager their reports (reports), a DA the DAs under their supervisor, them included (peers / self). A DA is a node whose designation is a DA Position with Is Development Agent ticked. DA-ID from User.username; Fayda ID, Specialisation (a DA_SPECIALISATION code), phone, position and the area codes from the node; area names from the geo masters. Each agent also carries check_in / check_out for the site day (no date parameter): the first Punch In and last Punch Out of today from DA Attendance Punch, joined on the agent's user; and farmer_count, the farmer_count of the agent's DA Hierarchy node (null with no node); HH:MM:SS or null when the DA has not punched today (or has no bound User)."
           },
           "event": [
             {

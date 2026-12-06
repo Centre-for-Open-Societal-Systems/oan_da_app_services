@@ -136,11 +136,12 @@ def get_survey(survey_id: str):
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def submit_response(survey_id: str, **kwargs):
-	"""Body: farmer_id, consent, answers, kebele?, started_at?, completed_at?, sync_state?,
-	client_op_id?, da_id?. Response is message-only."""
+	"""Body: farmer_id, farmer_name?, consent, answers, kebele?, started_at?, completed_at?,
+	sync_state?, client_op_id?, da_id?. Response is message-only."""
 	b = request_fields(
 		kwargs,
 		"farmer_id",
+		"farmer_name",
 		"consent",
 		"answers",
 		"kebele",
@@ -154,6 +155,7 @@ def submit_response(survey_id: str, **kwargs):
 	svc.create_response(
 		survey_id,
 		farmer_id=b.get("farmer_id"),
+		farmer_name=b.get("farmer_name"),
 		consent=b.get("consent"),
 		answers=b.get("answers"),
 		kebele=b.get("kebele"),

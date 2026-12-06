@@ -43,13 +43,13 @@ The Keycloak realm is set only in DA Services Settings. The request carries no l
 | 403 | `NOT_ALLOWED` | change: the caller is a local account (for example Administrator), not a Keycloak user |
 | 429 | `TOO_MANY_OTPS` | forgot / change: the user was already sent **OTP Max Per Hour** OTPs in the last hour |
 | 429 | | rate limit (per user or IP, per hour): forgot 20, change 10, each verify 30 |
-| 503 | `SERVICE_UNAVAILABLE` | no OTP can be sent (SMS not integrated and Use Fixed OTP off), or the Keycloak admin client is missing, misconfigured or down. Configuration and outage details go to the Error Log, not the response. |
+| 503 | `SERVICE_UNAVAILABLE` | no OTP can be sent (OAN Messaging disabled or not configured, and Use Fixed OTP off), or the Keycloak admin client is missing, misconfigured or down. Configuration and outage details go to the Error Log, not the response. |
 
 ## OTP rules
 
 All of these are set in DA Services Settings > Password Reset.
 
-- **Validity:** an OTP is valid for **OTP Valid Minutes** (default 5).
+- **Validity:** an OTP is valid for **OTP Valid Minutes** (default 5, at most 30).
 - **Wrong tries:** it allows **OTP Max Attempts** wrong tries (default 5), then it is blocked.
 - **Resend:** a new OTP cannot be sent within **OTP Resend Seconds** (default 60); a request inside the window keeps the open OTP.
 - **Per user:** a user is sent at most **OTP Max Per Hour** OTPs (default 5, both flows together); further requests get `429 TOO_MANY_OTPS` and the open OTP keeps working. The request rate limits count per IP, so this is what stops guessing with new OTPs from many IPs.
@@ -61,17 +61,32 @@ All of these are set in DA Services Settings > Password Reset.
 
 ### Fixed OTP and SMS
 
-SMS sending is not integrated yet (`TODO(sms)` in `services/password_reset.py`). Until it is:
+OTPs are sent by SMS through **OAN Messaging**, using the `oan_messaging_service` app (a
+`required_apps` entry of DA Services):
 
-- With **Use Fixed OTP** off (the default), every endpoint answers `503 SERVICE_UNAVAILABLE`.
+- With **Use Fixed OTP** off (the default), each OTP is a random 6-digit code. `_new_otp` enqueues
+  `send_otp_sms` on the `short` queue **after the OTP row commits**. The job calls OAN Messaging's
+  `sms_hook.send_sms` directly with the user's `mobile_no`; OTPs never go through the outbox, since it
+  stores the text. **OTP Valid Minutes** is at most 30. The SMS text is one part:
+  "Your OpenAgriNet password code is 123456. It expires in 5 minutes. Do not share it."
+- The code is never stored: it exists only in the job's arguments. A failed send is written to the Error
+  Log with the delivery id, never the number or the code; the user asks for a new code.
+- A success response means the SMS job was queued, not that the SMS was delivered.
+- If OAN Messaging is disabled or its SMS credentials are not set on the site (**OAN Messaging
+  Settings**: Enabled, client secret, certificate and key), every endpoint answers
+  `503 SERVICE_UNAVAILABLE`.
+- A `mobile_no` that is not an Ethiopian mobile number (`09…`, `07…`, `+2519…`, `+2517…`) is refused with
+  `400 NO_MOBILE`, since OAN Messaging would not accept it.
+- A request inside **OTP Resend Seconds** keeps the open OTP and sends no new SMS.
 - With **Use Fixed OTP** on, every OTP is the **Fixed OTP** (default `000000`) and nothing is sent.
 - Turning **Use Fixed OTP** off also stops OTPs already issued with the fixed code: they are refused (`INVALID_OTP`) and expired.
 
 Use the fixed OTP for development only. **Never enable it on staging or production**: anyone who knows a
 username could reset that user's password.
 
-Once SMS is live, `/password/forgot` should answer unknown users and users without a mobile number the
-same way as a success, so it does not reveal which usernames exist.
+Open follow-up: `/password/forgot` still answers unknown users (`404`) and users without a mobile number
+(`400`) differently from a success, so it reveals which usernames exist. Now that SMS is live it should
+answer all three the same way.
 
 ### Users who have never signed in
 
@@ -111,7 +126,7 @@ oan_auth_service's `keycloak_roles` does, and none follows redirects.
    | Login Key | | the OAN IAM Service row from step 3, e.g. `agent` |
    | Use Fixed OTP | off | development only |
    | Fixed OTP | `000000` | 4 to 8 digits |
-   | OTP Valid Minutes | 5 | |
+   | OTP Valid Minutes | 5 | at most 30 (OAN Messaging limit for OTP SMS) |
    | OTP Max Attempts | 5 | |
    | OTP Resend Seconds | 60 | |
    | OTP Max Per Hour | 5 | OTPs one user can be sent per hour |

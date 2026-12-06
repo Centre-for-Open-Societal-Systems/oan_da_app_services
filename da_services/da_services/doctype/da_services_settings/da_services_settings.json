@@ -52,7 +52,7 @@
    "description": "Master Data host (e.g. master-data.development.oanstaging.com). Used for the geography and code lists, and by the DA Registry profile changes."
   },
   {
-   "description": "Account the daily syncs log in with through SSO. The geo master sync (DA Country / Region / Zone / Woreda / Kebele) sends its access token and CSRF token to Master Data; the DA Hierarchy farmer count sync sends them to the Farmer Registry.",
+   "description": "Account the daily syncs log in with through SSO. The geo master sync (DA Country / Region / Zone / Woreda / Kebele) sends its access token and CSRF token to Master Data; the farmer count sync (DA Kebele, then DA Hierarchy) sends them to the Farmer Registry.",
    "fieldname": "sec_master_sync",
    "fieldtype": "Section Break",
    "label": "Master Data Sync"
@@ -209,7 +209,7 @@
   },
   {
    "default": "5",
-   "description": "Minutes an OTP stays valid.",
+   "description": "How long an OTP (and its SMS) is valid, in minutes. At most 30: OAN Messaging refuses a longer-lived OTP SMS.",
    "fieldname": "otp_valid_minutes",
    "fieldtype": "Int",
    "label": "OTP Valid Minutes",

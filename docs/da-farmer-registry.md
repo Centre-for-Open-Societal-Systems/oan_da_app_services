@@ -164,23 +164,33 @@ Errors use the standard envelope (`status`, `message`, `code`).
 The cause is written to the Error Log under **Farmer Registry search failed**; the caller sees a
 fixed message that does not name internal hosts.
 
-## Farmer count on DA Hierarchy
+## Farmer count on DA Kebele and DA Hierarchy
 
-`DA Hierarchy.farmer_count` (read-only Int) holds the number of farmers the registry lists at the
-node's location. A daily job on the long queue (Scheduled Job Type
-`hierarchy_farmer_count.sync_farmer_counts_scheduled`) fills it for every node but the root,
-**All DA Hierarchy**:
+A daily job on the long queue (Scheduled Job Type
+`hierarchy_farmer_count.sync_farmer_counts_scheduled`) runs two steps:
 
-- Login: the **Master Data Sync** account of DA Services Settings, through `sso_login`
-  (`utils.sync_account_login`, as the geo master sync). Its access token and CSRF token are
-  sent to the registry; an expired token gets one fresh login.
-- Call: `search_in_a_register` with `page_size` 1 and `filter_by` built from the node's
-  `region` / `zone` / `woreda` / `kebele`, each sent as `{"eq": <display name>}` under
-  `region_name` … `kebele_name` (as GET /farmers sends them). The count is
-  `pagination_response.number_of_items`. Nodes on the same location share one call; a node
-  with no location counts every farmer; the Not Assigned kebele is not sent.
-- A location whose call fails is logged (**DA Hierarchy farmer count failed**) and its nodes
-  keep their old count. The count is written without changing `modified` or running hooks.
+1. **DA Kebele** (`sync_kebele_farmer_counts`): `DA Kebele.farmer_count` (read-only Int) is set
+   for every active Kebele but **Not Assigned**, from the registry.
+   - Login: the **Master Data Sync** account of DA Services Settings, through `sso_login`
+     (`utils.sync_account_login`, as the geo master sync). Its access token and CSRF token are
+     sent to the registry; an expired token gets one fresh login.
+   - Call: one `search_in_a_register` per Kebele, with `page_size` 1 and `filter_by` set to the
+     Kebele's whole chain, each level as `{"eq": <display name>}` under `region_name`,
+     `zone_name`, `woreda_name` and `kebele_name` (as GET /farmers sends them; Kebele names
+     repeat across Woredas). The count is `pagination_response.number_of_items`.
+   - A Kebele whose call fails is logged (**DA Kebele farmer count failed**) and keeps its old
+     count; the other Kebeles go on.
+2. **DA Hierarchy** (`sync_hierarchy_farmer_counts`): `DA Hierarchy.farmer_count` is set for every
+   node but the root, **All DA Hierarchy**, from the Kebele counts, with no registry call: the
+   node's Kebele count, or the sum over its Woreda's, Zone's or Region's Kebeles when that is its
+   most specific level (a **Not Assigned** Kebele counts as none), or every Kebele when the node
+   has no location.
+
+Counts are written without changing `modified` or running hooks. A farmer the registry lists
+without a Kebele is in no Kebele count, so not in any node's count either.
+
+GET /assignments and POST /assignments return the DA Kebele count as `farmers` on each row (its Kebele, else
+its Woreda's or Region's sum; `farmers_by_location`).
 
 GET /agents/my-team returns it on each agent as `farmer_count` (the agent's node, joined on
 `user`; `null` when the agent has no node).
@@ -195,7 +205,7 @@ By hand: `bench --site <site> execute da_services.services.hierarchy_farmer_coun
 | `da_services/integrations/da_farmer_registry/client.py` | `FarmerRegistryClient.search_in_a_register`, `client_from_settings` |
 | `da_services/integrations/da_farmer_registry/errors.py` | `FarmerRegistryError` with a `kind` (`config`, `unauthorized`, `unavailable`, `rejected`) |
 | `da_services/services/utils.py` (`apply_geo_user_permissions`) | Geo codes of `filter_by` from User Permissions, sent as names |
-| `da_services/services/hierarchy_farmer_count.py` | Daily DA Hierarchy `farmer_count` sync |
+| `da_services/services/hierarchy_farmer_count.py` | Daily `farmer_count` sync: DA Kebele from the registry, then DA Hierarchy |
 | `da_services/tests/test_da_farmer_registry.py` | Tests; the registry is mocked |
 | `da_services/tests/test_geo_user_permission_filter.py` | Tests of `apply_geo_user_permissions` |
 

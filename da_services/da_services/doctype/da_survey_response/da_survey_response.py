@@ -21,6 +21,23 @@ class DASurveyResponse(Document):
 			frappe.throw(_("consent must be granted or declined."))
 		if not self.survey or not self.farmer_id or not self.da_id:
 			frappe.throw(_("survey, farmer_id and collector DA-ID are required."))
+		self.farmer_id = self.farmer_id.strip()
+		self.validate_one_response_per_farmer()
+
+	def validate_one_response_per_farmer(self):
+		"""A farmer answers a survey once: any earlier response of this farmer to this survey,
+		whatever its consent or sync state, refuses a new one (409 via handle_api_errors)."""
+		existing = frappe.db.exists(
+			"DA Survey Response",
+			{"survey": self.survey, "farmer_id": self.farmer_id, "name": ("!=", self.name or "")},
+		)
+		if existing:
+			frappe.throw(
+				_("Farmer {0} has already responded to survey {1} ({2}).").format(
+					self.farmer_id, self.survey, existing
+				),
+				frappe.DuplicateEntryError,
+			)
 
 	def on_trash(self):
 		frappe.throw(_("Survey responses are history and cannot be deleted."))

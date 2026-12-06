@@ -10,18 +10,15 @@ pipeline {
         AWS_REGION      = 'ap-south-1'
         AWS_ACCOUNT_ID  = '379220350808'
         IMAGE_REGISTRY  = '379220350808.dkr.ecr.ap-south-1.amazonaws.com'
-        IMAGE_NAME      = 'da-services-backend'   // must exist as an ECR repository first
-        IMAGE_REPO      = "${IMAGE_REGISTRY}/${IMAGE_NAME}"
-        // The DA cluster node. Jenkins SSHes in to build the image there and to run helm.
-        DA_NODE         = '65.0.132.192'
-        HELM_RELEASE    = 'services-backend'
-        CHART_DIR       = '/home/ubuntu/da/helm/charts/da-frappe'
         // da_services' required_apps, installed into the bench before it. The branch is
         // resolved to a commit at build time so a new commit there rebuilds the bench layer.
         AUTH_APP_URL    = 'https://github.com/Centre-for-Open-Societal-Systems/oan_auth_service'
         AUTH_APP_BRANCH = 'develop'
-        // develop is also installed on the oan_dev k3s node (stage "develop → oan_dev (helm)"), from the same
-        // image pushed again under this repository with the tag <__version__>-develop.<build>.
+        MSG_APP_URL     = 'https://github.com/Centre-for-Open-Societal-Systems/oan_messaging_service'
+        MSG_APP_BRANCH  = 'develop'
+        // develop is installed on the services-development (oan_dev) k3s node, i-09ad0ea954f499105
+        // (stage "develop → oan_dev (helm)"), from the image pushed here with the tag <__version__>-develop.<build>.
+        // The old DA node (65.0.132.192) is no longer used by this pipeline.
         ECR_REPO        = 'eoan/oan-da-services/da-services'
         // oan_dev's private address: APISIX binds its ports 80/443, the oan_dev verify calls it from the VPN agent.
         OAN_DEV_EDGE_IP = '10.0.1.131'
@@ -33,30 +30,13 @@ pipeline {
             steps {
                 checkout scm
                 script {
-                    // Branches that build and deploy on the DA node. Every other branch only runs the checks.
-                    // Each target needs the services-backend / services-backend-deps releases and the
-                    // ecr-regcred secret in its namespace on the DA node (Ansible apps role); the
-                    // Deploy stage fails fast if they are missing.
-                    // staging is not a DA node target: it builds nothing and only promotes the develop
-                    // image to the QA cluster (stages "staging → QA cluster", then "Verify (QA)").
-                    def targets = [
-                        develop: [
-                            namespace: 'develop',
-                            verifyUrl: 'https://da-backend-development.oanstaging.com'
-                        ]
-                    ]
-                    def target = targets[env.BRANCH_NAME]
-                    env.DEPLOY        = target ? 'true' : 'false'
-                    env.TARGET_ENV    = target ? env.BRANCH_NAME : 'develop'
-                    def t = target ?: targets.develop
-                    env.K8S_NAMESPACE = t.namespace
-                    env.VERIFY_URL    = t.verifyUrl
-
+                    // develop builds the image on this Jenkins agent and deploys it to services-development.
+                    // staging builds nothing: it promotes the develop image to the QA cluster.
+                    // Every other branch only runs the checks.
+                    env.DEPLOY  = (env.BRANCH_NAME == 'develop') ? 'true' : 'false'
                     env.GIT_SHA = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
-                    env.IMAGE_TAG_BUILD = "${env.TARGET_ENV}-${env.BUILD_NUMBER}-${env.GIT_SHA.substring(0, 7)}"
-                    env.FULL_IMAGE      = "${env.IMAGE_REPO}:${env.IMAGE_TAG_BUILD}"
                     // The Helm chart version, also the image tag in eoan/oan-da-services/da-services (ci/package_chart.py version):
-                    //   develop <__version__>-develop.<build>, pushed by "Push image" (HELM_IMAGE);
+                    //   develop <__version__>-develop.<build>, built and pushed by "Build image" / "Push image" (HELM_IMAGE);
                     //   staging <__version__>-staging.<build>: the develop image of the same source tree, tagged again
                     //   by "Package chart" (promote). Nothing is rebuilt for the QA cluster.
                     env.HELM_IMAGE = ''
@@ -66,7 +46,7 @@ pipeline {
                     if (env.BRANCH_NAME == 'develop') {
                         env.HELM_IMAGE    = "${env.IMAGE_REGISTRY}/${env.ECR_REPO}:${env.IMMUTABLE_TAG}"
                     }
-                    echo "Branch ${env.BRANCH_NAME} -> deploy=${env.DEPLOY}, namespace ${env.K8S_NAMESPACE}, image ${env.FULL_IMAGE}"
+                    echo "Branch ${env.BRANCH_NAME} -> deploy=${env.DEPLOY}, image ${env.HELM_IMAGE ?: '(none)'}"
                 }
             }
         }
@@ -84,6 +64,8 @@ pipeline {
             }
         }
 
+        // Built with Docker on this Jenkins build agent (no cluster node involved).
+        // The build context is this checkout, .git included (bench clones the app from it).
         stage('Build image') {
             when { environment name: 'DEPLOY', value: 'true' }
             steps {
@@ -93,49 +75,41 @@ pipeline {
                     if (!env.AUTH_APP_REV) {
                         error("Cannot resolve ${env.AUTH_APP_URL} ${env.AUTH_APP_BRANCH}")
                     }
+                    env.MSG_APP_REV = sh(returnStdout: true,
+                        script: 'git ls-remote "$MSG_APP_URL" "refs/heads/$MSG_APP_BRANCH" | cut -f1').trim()
+                    if (!env.MSG_APP_REV) {
+                        error("Cannot resolve ${env.MSG_APP_URL} ${env.MSG_APP_BRANCH}")
+                    }
                 }
-                withCredentials([sshUserPrivateKey(
-                    credentialsId: 'da-node-ssh-key',
-                    keyFileVariable: 'SSH_KEY',
-                    usernameVariable: 'SSH_USER'
-                )]) {
-                    // Built with Docker on the DA node, not here: bench init plus the asset build
-                    // need several GB of RAM and disk that the Jenkins controller does not have.
-                    // The build context is this checkout, .git included (bench clones the app from it).
-                    sh '''
-BUILD_DIR="/home/ubuntu/da/build/$HELM_RELEASE-$TARGET_ENV"
-tar -czf - . | ssh -o StrictHostKeyChecking=no -i "$SSH_KEY" "$SSH_USER@$DA_NODE" \
-    "rm -rf '$BUILD_DIR' && mkdir -p '$BUILD_DIR' && tar -xzf - -C '$BUILD_DIR'"
-
-ssh -o StrictHostKeyChecking=no -i "$SSH_KEY" "$SSH_USER@$DA_NODE" \
-    bash -s -- "$BUILD_DIR" "$FULL_IMAGE" "$IMAGE_REPO:$TARGET_ENV" "$GIT_SHA" \
-        "$AUTH_APP_URL" "$AUTH_APP_BRANCH" "$AUTH_APP_REV" <<'ENDSSH'
-set -euo pipefail
-CTX="$1"; IMAGE="$2"; MOVING="$3"; COMMIT="$4"; AUTH_URL="$5"; AUTH_BRANCH="$6"; AUTH_REV="$7"
-
-# The build shares the root disk with k3s, and kubelet starts evicting pods below 10% free.
-avail_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+                sh '''
+set -eu
+# A Frappe build (bench init + assets) can use ~10G in Docker's data root.
+docker_root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || echo /)
+avail_gb=$(df -BG --output=avail "$docker_root" | tail -1 | tr -dc '0-9')
 if [ "$avail_gb" -lt 15 ]; then
-    echo "Only ${avail_gb}G free on the DA node's root disk; a Frappe build can use ~10G."
-    echo "Free space first, e.g. 'sudo docker system prune -af' (k3s has its own image store)."
-    exit 1
+    echo "Only ${avail_gb}G free for Docker ($docker_root) on this Jenkins agent; pruning build cache and dangling images."
+    docker builder prune -af > /dev/null || true
+    docker image prune -f > /dev/null || true
+    avail_gb=$(df -BG --output=avail "$docker_root" | tail -1 | tr -dc '0-9')
+    if [ "$avail_gb" -lt 15 ]; then
+        echo "Still only ${avail_gb}G free on the Jenkins agent; a Frappe build can use ~10G. Free space or grow the agent's disk."
+        exit 1
+    fi
 fi
 
-APPS_JSON=$(printf '[{"url": "%s", "branch": "%s"}]' "$AUTH_URL" "$AUTH_BRANCH")
-echo "Building $IMAGE (da_services $COMMIT, oan_auth_service $AUTH_BRANCH@$AUTH_REV)"
-sudo docker build --pull \
-    -t "$IMAGE" \
-    -t "$MOVING" \
+APPS_JSON=$(printf '[{"url": "%s", "branch": "%s"}, {"url": "%s", "branch": "%s"}]' \
+    "$AUTH_APP_URL" "$AUTH_APP_BRANCH" "$MSG_APP_URL" "$MSG_APP_BRANCH")
+echo "Building $HELM_IMAGE (da_services $GIT_SHA, oan_auth_service $AUTH_APP_BRANCH@$AUTH_APP_REV, oan_messaging_service $MSG_APP_BRANCH@$MSG_APP_REV)"
+docker build --pull \
+    -t "$HELM_IMAGE" \
     --build-arg "EXTRA_APPS_JSON=$APPS_JSON" \
-    --build-arg "APPS_REVISION=$AUTH_REV" \
-    --label "org.opencontainers.image.revision=$COMMIT" \
+    --build-arg "APPS_REVISION=$AUTH_APP_REV-$MSG_APP_REV" \
+    --label "org.opencontainers.image.revision=$GIT_SHA" \
     --label "org.opencontainers.image.source=https://github.com/Centre-for-Open-Societal-Systems/oan_da_app_services" \
-    --label "oan.auth-service.revision=$AUTH_REV" \
-    "$CTX"
-rm -rf "$CTX"
-ENDSSH
-                    '''
-                }
+    --label "oan.auth-service.revision=$AUTH_APP_REV" \
+    --label "oan.messaging-service.revision=$MSG_APP_REV" \
+    .
+                '''
             }
         }
 
@@ -145,105 +119,22 @@ ENDSSH
                 withCredentials([[
                     $class: 'AmazonWebServicesCredentialsBinding',
                     credentialsId: 'aws-ecr-creds'
-                ], sshUserPrivateKey(
-                    credentialsId: 'da-node-ssh-key',
-                    keyFileVariable: 'SSH_KEY',
-                    usernameVariable: 'SSH_USER'
-                )]) {
-                    // The node has no AWS credentials: Jenkins hands it a 12h ECR token, and the
-                    // push logs out again when it is done. develop also pushes HELM_IMAGE for oan_dev,
-                    // here because the node deletes its copy of the image after the push.
+                ]]) {
+                    // services-development pulls from ECR with its own IAM role, so the agent's copy is
+                    // removed after the push and the build cache is capped to keep the agent's disk free.
                     sh '''
-if [ -n "$HELM_IMAGE" ]; then
-    # ECR does not create a repository on push.
-    aws ecr describe-repositories --region "$AWS_REGION" --repository-names "$ECR_REPO" >/dev/null 2>&1 \
-        || aws ecr create-repository --region "$AWS_REGION" --repository-name "$ECR_REPO" >/dev/null
-fi
+set -eu
+# ECR does not create a repository on push.
+aws ecr describe-repositories --region "$AWS_REGION" --repository-names "$ECR_REPO" >/dev/null 2>&1 \
+    || aws ecr create-repository --region "$AWS_REGION" --repository-name "$ECR_REPO" >/dev/null
 
 aws ecr get-login-password --region "$AWS_REGION" \
-    | ssh -o StrictHostKeyChecking=no -i "$SSH_KEY" "$SSH_USER@$DA_NODE" \
-        "sudo docker login --username AWS --password-stdin '$IMAGE_REGISTRY'"
-
-ssh -o StrictHostKeyChecking=no -i "$SSH_KEY" "$SSH_USER@$DA_NODE" \
-    bash -s -- "$FULL_IMAGE" "$IMAGE_REPO:$TARGET_ENV" "$IMAGE_REGISTRY" "$HELM_IMAGE" <<'ENDSSH'
-set -euo pipefail
-IMAGE="$1"; MOVING="$2"; REGISTRY="$3"; HELM_IMAGE="${4:-}"
-trap 'sudo docker logout "$REGISTRY" > /dev/null' EXIT
-sudo docker push "$IMAGE"
-sudo docker push "$MOVING"
-if [ -n "$HELM_IMAGE" ]; then
-    sudo docker tag "$IMAGE" "$HELM_IMAGE"
-    sudo docker push "$HELM_IMAGE"
-    sudo docker rmi "$HELM_IMAGE" > /dev/null
-fi
-
-# k3s pulls from ECR into its own containerd, so Docker's copy is no longer needed.
-# Cap the build cache too: the node's root disk also holds k3s images and volumes.
-sudo docker rmi "$IMAGE" "$MOVING" > /dev/null
-sudo docker builder prune -f --max-used-space 10gb > /dev/null
-ENDSSH
+    | docker login --username AWS --password-stdin "$IMAGE_REGISTRY"
+trap 'docker logout "$IMAGE_REGISTRY" > /dev/null; docker rmi "$HELM_IMAGE" > /dev/null 2>&1 || true' EXIT
+docker push "$HELM_IMAGE"
+docker builder prune -f --max-used-space 10gb > /dev/null || true
                     '''
                 }
-            }
-        }
-
-        stage('Deploy (helm)') {
-            when { environment name: 'DEPLOY', value: 'true' }
-            steps {
-                withCredentials([sshUserPrivateKey(
-                    credentialsId: 'da-node-ssh-key',
-                    keyFileVariable: 'SSH_KEY',
-                    usernameVariable: 'SSH_USER'
-                )]) {
-                    // Same chart Ansible uses; --reuse-values keeps the site config, ingress host and
-                    // resources of the live release and changes only the image and pull secret.
-                    // The chart's pre-upgrade setup Job migrates the site before the pods roll.
-                    // No --rollback-on-failure (as in the Ansible role): a rollback can't undo a
-                    // migration the setup Job already ran.
-                    sh '''
-ssh -o StrictHostKeyChecking=no -i "$SSH_KEY" "$SSH_USER@$DA_NODE" \
-    bash -s -- "$HELM_RELEASE" "$CHART_DIR" "$K8S_NAMESPACE" "$IMAGE_REPO" "$IMAGE_TAG_BUILD" <<'ENDSSH'
-set -euo pipefail
-RELEASE="$1"; CHART="$2"; NS="$3"; REPO="$4"; TAG="$5"
-export PATH="$PATH:/usr/local/bin:/snap/bin"
-export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
-
-# Fail fast on a wrong release/namespace instead of creating a second release
-helm status "$RELEASE" -n "$NS" > /dev/null
-kubectl get secret ecr-regcred -n "$NS" > /dev/null || { echo "secret ecr-regcred missing in $NS (pull-secret CronJob not set up?)"; exit 1; }
-
-echo "Deploying $REPO:$TAG to release $RELEASE ($NS)"
-if ! helm upgrade "$RELEASE" "$CHART" -n "$NS" --reuse-values \
-    --set-string "image.repository=$REPO" \
-    --set-string "image.tag=$TAG" \
-    --set-string "image.pullPolicy=IfNotPresent" \
-    --set "imagePullSecrets[0].name=ecr-regcred" \
-    --wait --timeout 20m; then
-    echo "helm upgrade failed. Setup Job log:"
-    kubectl logs -n "$NS" "job/$RELEASE-setup" --tail=200 || true
-    kubectl get pods -n "$NS" -l "app.kubernetes.io/instance=$RELEASE" || true
-    exit 1
-fi
-ENDSSH
-                    '''
-                }
-            }
-        }
-
-        stage('Verify') {
-            when { environment name: 'DEPLOY', value: 'true' }
-            steps {
-                sh '''
-                    url="$VERIFY_URL/api/v1/da-services/health"
-                    for i in $(seq 1 10); do
-                        body=$(curl -skL -m 10 "$url" || true)
-                        echo "attempt $i: $url -> $body"
-                        echo "$body" | grep -q '"status": *"healthy"' && exit 0
-                        sleep 6
-                    done
-                    echo "da-services did not report healthy at $url"
-                    exit 1
-                '''
             }
         }
 
@@ -291,8 +182,8 @@ ENDSSH
         }
 
         // ---- develop -> Helm release `da-services` on the oan_dev k3s node ----
-        // Runs after the DA node deploy above, so a problem here never blocks it. Same image, pushed
-        // under eoan/oan-da-services/da-services:<__version__>-develop.<build> by "Push image".
+        // services-development (oan_dev, i-09ad0ea954f499105), the only develop deploy target. Image built on the
+        // Jenkins agent and pushed as eoan/oan-da-services/da-services:<__version__>-develop.<build> by "Push image".
         stage('develop → oan_dev (helm)') {
             when { beforeAgent true; branch 'develop' }
             agent { label 'oan-ci-deploy' }   // VPN agent with helm and kubectl that reaches the oan_dev API
@@ -453,7 +344,7 @@ ENDSSH
                 if (env.BRANCH_NAME == 'staging') {
                     echo "da-services staging build failed. Check the stage logs above; 'helm history da-services -n da-app' on the QA cluster shows the release state."
                 } else {
-                    echo "da-services ${env.BRANCH_NAME} build failed (namespace ${env.K8S_NAMESPACE}). Check the stage logs above; 'helm history ${env.HELM_RELEASE} -n ${env.K8S_NAMESPACE}' on the DA node shows the release state."
+                    echo "da-services ${env.BRANCH_NAME} build failed. Check the stage logs above; 'helm history da-services -n da-app' on services-development (oan_dev) shows the release state."
                 }
             }
         }

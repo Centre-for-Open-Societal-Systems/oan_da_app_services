@@ -164,6 +164,7 @@ services:
       tier: auth-admin
       auth: bearer
     uris:
+    - /v1/admin/credentials
     - /v1/admin/permissions
     methods:
     - PUT
@@ -422,6 +423,8 @@ services:
     - /v1/da-services/agents/:da_id
     - /v1/da-services/agents/my-team
     - /v1/da-services/agents/my-team/tree
+    - /v1/da-services/approvals
+    - /v1/da-services/approvals/:reference_doctype/:reference_name
     - /v1/da-services/assignments
     - /v1/da-services/assignments/coverage
     - /v1/da-services/attendance-punches
@@ -548,6 +551,8 @@ services:
     - /v1/da-services/advisors
     - /v1/da-services/agent-imports
     - /v1/da-services/agent-imports/validate
+    - /v1/da-services/approvals/action
+    - /v1/da-services/approvals/bulk_action
     - /v1/da-services/assignments
     - /v1/da-services/attendance-punches
     - /v1/da-services/beneficiary-segments
