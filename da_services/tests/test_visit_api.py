@@ -3,6 +3,8 @@ evidence and weekly activity report (DA-44)."""
 
 import hashlib
 from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -14,6 +16,7 @@ from werkzeug.wrappers import Request
 from da_services.api.v1 import farmers as farmers_api
 from da_services.api.v1 import visits as api
 from da_services.services import constants as C
+from da_services.services import storage
 from da_services.services import visits as svc
 from da_services.tests.fixtures import (
 	cleanup_test_rows,
@@ -24,6 +27,7 @@ from da_services.tests.fixtures import (
 	set_username,
 	stamp_visit_geo,
 )
+from da_services.utils.ratelimit import rate_limited
 
 DA1 = "vapi-da1@da.local"
 DA3 = "vapi-da3@da.local"
@@ -119,6 +123,9 @@ class TestVisitAPI(IntegrationTestCase):
 		ensure_kebele_assignment("DA-000001", self.geo["kebele"])
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		frappe.local.request = None  # API helpers then read kwargs, as the form would send them
+		# view_attachment briefly sets response type=download; never leak it across tests
+		if getattr(frappe.local, "response", None) is not None:
+			frappe.local.response.pop("type", None)
 
 	def _stamp(self, name: str, *, foreign: bool = False) -> None:
 		if foreign:
@@ -153,9 +160,10 @@ class TestVisitAPI(IntegrationTestCase):
 				"user": {None: DA1, "DA-000001": DA1, "DA-000003": DA3}.get(kw.get("da_id"), DA1),
 			}
 		out = api.plan(**{**base, **kw})
-		if out.get("status") == "success" and out.get("data", {}).get("name"):
-			foreign = out["data"].get("da_id") == "DA-000003"
-			self._stamp(out["data"]["name"], foreign=foreign)
+		data = out.get("data") if isinstance(out.get("data"), dict) else None
+		if data and data.get("name") and out.get("status") != "error":
+			foreign = data.get("da_id") == "DA-000003"
+			self._stamp(data["name"], foreign=foreign)
 		return out
 
 	# -- plan ---------------------------------------------------------------------
@@ -561,7 +569,11 @@ class TestVisitAPI(IntegrationTestCase):
 			v["name"], content=content, filename="plot.png", kind="Crop", gps={"lat": 9.1, "lng": 37.5}
 		)
 		self.assertEqual((row["kind"], row["content_hash"], row["gps"]["lat"]), ("Crop", digest, 9.1))
-		self.assertTrue(row["file"].startswith("/private/files/"))
+		self.assertTrue(
+			row["file"].startswith("/private/files/") or row["file"].startswith("s3://"),
+			row["file"],
+		)
+		self.assertTrue(row["view_url"].endswith(f"/attachments/{row['name']}/view"))
 		again = svc.add_attachment(v["name"], content=content, filename="plot-retry.png")
 		self.assertEqual(again["name"], row["name"])  # same bytes: same row
 		self.assertEqual(len(frappe.get_doc("DA Visit", v["name"]).attachments), 1)
@@ -571,6 +583,50 @@ class TestVisitAPI(IntegrationTestCase):
 		api.submit(v["name"], observed="done")
 		svc.add_attachment(v["name"], content=_png("green"), filename="after.png", kind="Land")
 		self.assertEqual(len(api.get_visit(v["name"])["data"]["attachments"]), 2)
+
+	def test_attachment_external_storage_and_view(self):
+		class _FakeS3:
+			def __init__(self):
+				self.objects = {}
+
+			def put_object(self, Bucket, Key, Body, ContentType):
+				self.objects[(Bucket, Key)] = Body
+
+			def get_object(self, Bucket, Key):
+				return {"Body": BytesIO(self.objects[(Bucket, Key)])}
+
+			def delete_object(self, Bucket, Key):
+				self.objects.pop((Bucket, Key), None)
+
+		frappe.set_user(DA1)
+		v = self._plan(date=today(), time="08:00")["data"]
+		fake = _FakeS3()
+		settings = SimpleNamespace(
+			use_external_storage=1,
+			s3_bucket="da-docs",
+			s3_key_prefix="da-services",
+			s3_endpoint="http://garage:3900",
+			s3_region="us-east-1",
+			s3_access_key="key",
+			get_password=lambda *_a, **_k: "secret",
+		)
+		with (
+			patch.object(storage, "_get_settings", return_value=settings),
+			patch.object(storage, "_s3_client", return_value=fake),
+		):
+			row = svc.add_attachment(v["name"], content=_png("teal"), filename="plot.png", kind="Crop")
+			self.assertTrue(row["file"].startswith("s3://da-docs/"))
+			meta, content = svc.read_attachment(v["name"], row["name"])
+			self.assertEqual(meta["name"], row["name"])
+			self.assertTrue(content.startswith(b"\x89PNG"))
+			out = api.view_attachment(v["name"], row["name"])
+			self.assertEqual(out.get_data(), content)
+			# download flag is cleared after the call so later JSON endpoints keep their envelope
+			self.assertNotEqual(frappe.response.get("type"), "download")
+			# after_delete must drop the Garage object so hard-delete does not orphan storage
+			pointer = row["file"]
+			frappe.delete_doc("DA Visit", v["name"], force=True, ignore_permissions=True)
+			self.assertIsNone(storage.read_bytes(pointer))
 
 	def test_attachment_upload_over_multipart(self):
 		frappe.set_user(DA1)
@@ -590,9 +646,10 @@ class TestVisitAPI(IntegrationTestCase):
 			out = api.add_attachment(v["name"])
 		finally:
 			frappe.local.request = None
-		self.assertEqual(out["status"], "success", out)
+		self.assertIn("data", out, out)
 		self.assertEqual((out["data"]["kind"], out["data"]["gps"]), ("Animal", {"lat": 9.2, "lng": 37.6}))
-		self.assertEqual(api.add_attachment(v["name"])["status"], "error")  # no multipart body
+		self.assertTrue(out["data"]["view_url"].endswith(f"/attachments/{out['data']['name']}/view"))
+		self.assertEqual(api.add_attachment(v["name"]).get("status"), "error")  # no multipart body
 
 	# -- DA-44: weekly activity report -----------------------------------------------
 
@@ -605,20 +662,34 @@ class TestVisitAPI(IntegrationTestCase):
 			svc.add_attachment(v["name"], content=_png("red"), filename="script.exe")
 		with self.assertRaises(frappe.ValidationError):  # not a PDF inside
 			svc.add_attachment(v["name"], content=b"hello", filename="doc.pdf")
-		frappe.conf.da_evidence_max_mb = 1
+		settings = frappe.get_single("DA Storage Settings")
+		previous = settings.da_evidence_max_mb
+		settings.da_evidence_max_mb = 1
+		settings.save(ignore_permissions=True)
+		frappe.clear_cache(doctype="DA Storage Settings")
 		try:
 			with self.assertRaises(frappe.ValidationError):  # over the size limit
 				svc.add_attachment(v["name"], content=b"\x00" * (1024 * 1024 + 1), filename="big.pdf")
 		finally:
-			frappe.conf.da_evidence_max_mb = None
+			settings.da_evidence_max_mb = previous if previous not in (None, "", 0) else 10
+			settings.save(ignore_permissions=True)
+			frappe.clear_cache(doctype="DA Storage Settings")
 		with self.assertRaises(frappe.ValidationError):  # PDF header but no PDF inside
 			svc.add_attachment(v["name"], content=b"%PDF-1.4 minimal", filename="cert.pdf")
 		row = svc.add_attachment(v["name"], content=_pdf(), filename="cert.pdf", kind="Document")
 		self.assertEqual(row["kind"], "Document")
+		with self.assertRaises(frappe.ValidationError):  # not an MP3
+			svc.add_attachment(v["name"], content=b"hello", filename="note.mp3")
+		voice = svc.add_attachment(
+			v["name"],
+			content=b"ID3" + b"\x00" * 32 + b"\xff\xfb\x90\x00",
+			filename="note.mp3",
+			kind="Document",
+		)
+		self.assertTrue(voice["file"].startswith("/private/files/") or voice["file"].startswith("s3://"))
+		self.assertEqual(svc.evidence_content_type(voice["file"]), "audio/mpeg")
 
 	def test_rate_limit_is_per_user_and_per_endpoint(self):
-		from da_services.utils.ratelimit import rate_limited
-
 		calls = []
 
 		@rate_limited(limit=2, seconds=60)

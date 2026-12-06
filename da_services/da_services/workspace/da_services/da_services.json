@@ -279,7 +279,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Settings",
-   "link_count": 1,
+   "link_count": 2,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -292,9 +292,19 @@
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "DA Storage Settings",
+   "link_count": 0,
+   "link_to": "DA Storage Settings",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
   }
  ],
- "modified": "2026-12-01 12:00:00.000000",
+ "modified": "2026-12-05 15:15:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Services",

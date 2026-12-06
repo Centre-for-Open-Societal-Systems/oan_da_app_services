@@ -1,0 +1,130 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "creation": "2026-12-05 14:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "use_external_storage",
+  "da_evidence_max_mb",
+  "sec_external_storage",
+  "s3_endpoint",
+  "s3_bucket",
+  "s3_region",
+  "col_external_storage",
+  "s3_access_key",
+  "s3_secret_key",
+  "s3_key_prefix"
+ ],
+ "fields": [
+  {
+   "default": "0",
+   "description": "When checked, new uploads go to the S3-compatible store below. Existing attachments remain readable from where they were saved.",
+   "fieldname": "use_external_storage",
+   "fieldtype": "Check",
+   "label": "Use External S3 Storage"
+  },
+  {
+   "default": "10",
+   "description": "Maximum size of one visit evidence file, in MB.",
+   "fieldname": "da_evidence_max_mb",
+   "fieldtype": "Int",
+   "label": "Visit Evidence Max Size (MB)",
+   "non_negative": 1
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:doc.use_external_storage",
+   "description": "Store new DA-owned blobs (visit evidence, profile change-request staging) in an S3-compatible object store (Garage, AWS S3, MinIO) instead of the site's file system.",
+   "fieldname": "sec_external_storage",
+   "fieldtype": "Section Break",
+   "label": "External Object Storage"
+  },
+  {
+   "depends_on": "eval:doc.use_external_storage",
+   "description": "S3 API endpoint URL, e.g. http://garage:3900 or https://s3.example.org.",
+   "fieldname": "s3_endpoint",
+   "fieldtype": "Data",
+   "label": "Endpoint URL",
+   "mandatory_depends_on": "eval:doc.use_external_storage"
+  },
+  {
+   "depends_on": "eval:doc.use_external_storage",
+   "description": "Target bucket name.",
+   "fieldname": "s3_bucket",
+   "fieldtype": "Data",
+   "label": "Bucket",
+   "mandatory_depends_on": "eval:doc.use_external_storage"
+  },
+  {
+   "default": "us-east-1",
+   "depends_on": "eval:doc.use_external_storage",
+   "description": "S3 region configured on the object store.",
+   "fieldname": "s3_region",
+   "fieldtype": "Data",
+   "label": "Region",
+   "mandatory_depends_on": "eval:doc.use_external_storage"
+  },
+  {
+   "fieldname": "col_external_storage",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "eval:doc.use_external_storage",
+   "description": "Access key ID.",
+   "fieldname": "s3_access_key",
+   "fieldtype": "Data",
+   "label": "Access Key ID",
+   "mandatory_depends_on": "eval:doc.use_external_storage"
+  },
+  {
+   "depends_on": "eval:doc.use_external_storage",
+   "description": "Secret access key.",
+   "fieldname": "s3_secret_key",
+   "fieldtype": "Password",
+   "label": "Secret Access Key",
+   "mandatory_depends_on": "eval:doc.use_external_storage"
+  },
+  {
+   "default": "da-services",
+   "depends_on": "eval:doc.use_external_storage",
+   "description": "Optional prefix prepended to object keys inside the bucket.",
+   "fieldname": "s3_key_prefix",
+   "fieldtype": "Data",
+   "label": "Object Key Prefix"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-05 14:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "DA Storage Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "OAN Administrator",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

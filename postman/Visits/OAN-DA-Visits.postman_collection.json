@@ -916,6 +916,16 @@
                 "exec": [
                   "pm.test(\"Attachment upload returns 200 or 201\", function () {",
                   "  pm.expect([200, 201]).to.include(pm.response.code);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "if (body && body.data && body.data.name) {",
+                  "  pm.environment.set(\"attachment_name\", body.data.name);",
+                  "}",
+                  "if (body && body.data && body.data.view_url) {",
+                  "  pm.environment.set(\"attachment_view_url\", body.data.view_url);",
+                  "}",
+                  "pm.test(\"Attachment payload has view_url\", function () {",
+                  "  pm.expect(body.data.view_url).to.be.a(\"string\").and.include(\"/attachments/\");",
                   "});"
                 ]
               }
@@ -936,7 +946,7 @@
                   "key": "file",
                   "type": "file",
                   "src": "postman/Visits/fixtures/plot.png",
-                  "description": "Image/document file (required). Path relative to repo root for CLI; in the Desktop app pick any local image."
+                  "description": "Evidence file (required): JPG/PNG/WEBP/PDF/MP3. Path relative to repo root for CLI; in the Desktop app pick a local file."
                 },
                 {
                   "key": "kind",
@@ -968,7 +978,38 @@
               ]
             },
             "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments",
-            "description": "multipart/form-data. Rate limit: 60/min per user. CLI uses fixtures/plot.png; in Postman Desktop pick a local file if needed."
+            "description": "multipart/form-data. Rate limit: 60/min per user. Accepted: JPG/PNG/WEBP/PDF/MP3 (voice). CLI uses fixtures/plot.png; in Postman Desktop pick a local file if needed.\n\nStores the blob in Frappe private File or Garage (S3) per DA Storage Settings.use_external_storage. Response includes view_url for open/download."
+          },
+          "response": []
+        },
+        {
+          "name": "View attachment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"View attachment returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Response is a file body\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"image/\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "*/*"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments/{{attachment_name}}/view",
+            "description": "Streams evidence bytes after Visit DocPerm. Optional ?download=1 forces Content-Disposition: attachment. Never returns a Garage URL; the backend reads Frappe File or s3:// via Settings credentials."
           },
           "response": []
         },
