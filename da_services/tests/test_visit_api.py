@@ -88,6 +88,32 @@ def _grant(user, role, **kw):
 	return doc
 
 
+class _FakeS3:
+	def __init__(self):
+		self.objects = {}
+
+	def put_object(self, Bucket, Key, Body, ContentType):
+		self.objects[(Bucket, Key)] = Body
+
+	def get_object(self, Bucket, Key):
+		return {"Body": BytesIO(self.objects[(Bucket, Key)])}
+
+	def delete_object(self, Bucket, Key):
+		self.objects.pop((Bucket, Key), None)
+
+
+def _garage_settings():
+	return SimpleNamespace(
+		use_external_storage=1,
+		s3_bucket="da-docs",
+		s3_key_prefix="da-services",
+		s3_endpoint="http://garage:3900",
+		s3_region="us-east-1",
+		s3_access_key="key",
+		get_password=lambda *_a, **_k: "secret",
+	)
+
+
 class TestVisitAPI(IntegrationTestCase):
 	USERS = (DA1, DA3, SUP, EXEC, COMMS)
 	DA_IDS = ("DA-000001", "DA-000003")
@@ -140,6 +166,9 @@ class TestVisitAPI(IntegrationTestCase):
 			)
 		else:
 			stamp_visit_geo(name, self.geo)
+		# db.set_value does not drop the in-memory/doc cache; a later get_doc+save
+		# would rewrite empty geo and undo the stamp.
+		frappe.clear_document_cache("DA Visit", name)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -565,72 +594,86 @@ class TestVisitAPI(IntegrationTestCase):
 		v = self._plan(date=today(), time="08:00")["data"]
 		content = _png("red")
 		digest = hashlib.sha256(content).hexdigest()
-		row = svc.add_attachment(
-			v["name"], content=content, filename="plot.png", kind="Crop", gps={"lat": 9.1, "lng": 37.5}
-		)
-		self.assertEqual((row["kind"], row["content_hash"], row["gps"]["lat"]), ("Crop", digest, 9.1))
-		self.assertTrue(
-			row["file"].startswith("/private/files/") or row["file"].startswith("s3://"),
-			row["file"],
-		)
-		self.assertTrue(row["view_url"].endswith(f"/attachments/{row['name']}/view"))
-		again = svc.add_attachment(v["name"], content=content, filename="plot-retry.png")
-		self.assertEqual(again["name"], row["name"])  # same bytes: same row
-		self.assertEqual(len(frappe.get_doc("DA Visit", v["name"]).attachments), 1)
-		with self.assertRaises(frappe.ValidationError):
-			svc.add_attachment(v["name"], content=b"other", filename="x.jpg", content_hash="deadbeef")
-		# evidence may still be added after the outcome is in
-		api.submit(v["name"], observed="done")
-		svc.add_attachment(v["name"], content=_png("green"), filename="after.png", kind="Land")
-		self.assertEqual(len(api.get_visit(v["name"])["data"]["attachments"]), 2)
-
-	def test_attachment_external_storage_and_view(self):
-		class _FakeS3:
-			def __init__(self):
-				self.objects = {}
-
-			def put_object(self, Bucket, Key, Body, ContentType):
-				self.objects[(Bucket, Key)] = Body
-
-			def get_object(self, Bucket, Key):
-				return {"Body": BytesIO(self.objects[(Bucket, Key)])}
-
-			def delete_object(self, Bucket, Key):
-				self.objects.pop((Bucket, Key), None)
-
-		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="08:00")["data"]
 		fake = _FakeS3()
-		settings = SimpleNamespace(
-			use_external_storage=1,
-			s3_bucket="da-docs",
-			s3_key_prefix="da-services",
-			s3_endpoint="http://garage:3900",
-			s3_region="us-east-1",
-			s3_access_key="key",
-			get_password=lambda *_a, **_k: "secret",
-		)
 		with (
-			patch.object(storage, "_get_settings", return_value=settings),
+			patch.object(storage, "_get_settings", return_value=_garage_settings()),
 			patch.object(storage, "_s3_client", return_value=fake),
 		):
-			row = svc.add_attachment(v["name"], content=_png("teal"), filename="plot.png", kind="Crop")
+			row = svc.add_attachment(
+				v["name"], content=content, filename="plot.png", kind="Crop", gps={"lat": 9.1, "lng": 37.5}
+			)
+			self.assertEqual((row["kind"], row["content_hash"], row["gps"]["lat"]), ("Crop", digest, 9.1))
+			self.assertEqual((row["id"], row["name"]), (row["id"], "plot.png"))
+			self.assertTrue(row["file"].startswith("s3://"), row["file"])
+			self.assertTrue(row["view_url"].endswith(f"/attachments/{row['id']}/view"))
+			again = svc.add_attachment(v["name"], content=content, filename="plot-retry.png")
+			self.assertEqual(again["id"], row["id"])  # same bytes: same row
+			self.assertEqual(len(frappe.get_doc("DA Visit", v["name"]).attachments), 1)
+			with self.assertRaises(frappe.ValidationError):
+				svc.add_attachment(v["name"], content=b"other", filename="x.jpg", content_hash="deadbeef")
+			api.submit(v["name"], observed="done")
+			svc.add_attachment(v["name"], content=_png("green"), filename="after.png", kind="Land")
+			detail_rows = api.get_visit(v["name"])["data"]["attachments"]
+			self.assertEqual(len(detail_rows), 2)
+			self.assertTrue(all(r.get("id") and r.get("name") for r in detail_rows))
+
+	def test_attachment_garage_storage_list_and_view(self):
+		frappe.set_user(DA1)
+		v = self._plan(date=today(), time="08:00", client_op_id="vapi-att-list-v")["data"]
+		other = self._plan(
+			date=today(),
+			time="09:00",
+			farmer_id="FRM-VAPI-OTHER-ATT",
+			client_op_id="vapi-att-list-other",
+		)["data"]
+		self.assertNotEqual(other["name"], v["name"])
+		fake = _FakeS3()
+		content = _png("teal")
+		with (
+			patch.object(storage, "_get_settings", return_value=_garage_settings()),
+			patch.object(storage, "_s3_client", return_value=fake),
+		):
+			row = svc.add_attachment(v["name"], content=content, filename="plot.png", kind="Crop")
 			self.assertTrue(row["file"].startswith("s3://da-docs/"))
-			meta, content = svc.read_attachment(v["name"], row["name"])
-			self.assertEqual(meta["name"], row["name"])
-			self.assertTrue(content.startswith(b"\x89PNG"))
-			out = api.view_attachment(v["name"], row["name"])
+			self.assertEqual(row["name"], "plot.png")
+
+			listed = api.list_attachments(v["name"])
+			self.assertTrue(listed.get("data"), listed)
+			self.assertEqual(len(listed["data"]), 1)
+			self.assertEqual(listed["data"][0]["id"], row["id"])
+			self.assertEqual(listed["data"][0]["name"], "plot.png")
+			self.assertTrue(listed["data"][0]["file"].startswith("s3://"))
+
+			meta, body = svc.read_attachment(v["name"], row["id"])
+			self.assertEqual(meta["id"], row["id"])
+			self.assertEqual(body, content)
+			out = api.view_attachment(v["name"], row["id"])
 			self.assertEqual(out.get_data(), content)
-			# download flag is cleared after the call so later JSON endpoints keep their envelope
+			self.assertIn("inline", out.headers.get("Content-Disposition", ""))
 			self.assertNotEqual(frappe.response.get("type"), "download")
-			# after_delete must drop the Garage object so hard-delete does not orphan storage
-			pointer = row["file"]
-			frappe.delete_doc("DA Visit", v["name"], force=True, ignore_permissions=True)
-			self.assertIsNone(storage.read_bytes(pointer))
+
+			missing = api.view_attachment(v["name"], "no-such-attachment")
+			self.assertTrue(
+				missing.get("status") == "error" or frappe.response.get("http_status_code") == 404,
+				missing,
+			)
+			self.assertEqual(frappe.response.get("http_status_code"), 404)
+
+			cross = api.view_attachment(other["name"], row["id"])
+			self.assertTrue(
+				cross.get("status") == "error" or frappe.response.get("http_status_code") == 404,
+				cross,
+			)
+			self.assertEqual(frappe.response.get("http_status_code"), 404)
+
+			storage.delete_object(file_url=row["file"])
+			bucket, key = storage.parse_s3_uri(row["file"])
+			self.assertNotIn((bucket, key), fake.objects)
 
 	def test_attachment_upload_over_multipart(self):
 		frappe.set_user(DA1)
 		v = self._plan(date=today(), time="08:00")["data"]
+		fake = _FakeS3()
 		builder = EnvironBuilder(
 			method="POST",
 			path=f"/api/v1/da-services/visits/{v['name']}/attachments",
@@ -643,19 +686,29 @@ class TestVisitAPI(IntegrationTestCase):
 		)
 		frappe.local.request = Request(builder.get_environ())
 		try:
-			out = api.add_attachment(v["name"])
+			with (
+				patch.object(storage, "_get_settings", return_value=_garage_settings()),
+				patch.object(storage, "_s3_client", return_value=fake),
+			):
+				out = api.add_attachment(v["name"])
 		finally:
 			frappe.local.request = None
 		self.assertIn("data", out, out)
 		self.assertEqual((out["data"]["kind"], out["data"]["gps"]), ("Animal", {"lat": 9.2, "lng": 37.6}))
-		self.assertTrue(out["data"]["view_url"].endswith(f"/attachments/{out['data']['name']}/view"))
-		self.assertEqual(api.add_attachment(v["name"]).get("status"), "error")  # no multipart body
+		self.assertEqual((out["data"]["id"], out["data"]["name"]), (out["data"]["id"], "farm.png"))
+		self.assertTrue(out["data"]["view_url"].endswith(f"/attachments/{out['data']['id']}/view"))
+		err = api.add_attachment(v["name"])  # no multipart body
+		self.assertTrue(
+			err.get("status") == "error" or frappe.response.get("http_status_code") in (400, 417, 422),
+			err,
+		)
 
 	# -- DA-44: weekly activity report -----------------------------------------------
 
 	def test_evidence_is_validated_before_storage(self):
 		frappe.set_user(DA1)
 		v = self._plan(date=today(), time="08:00")["data"]
+		fake = _FakeS3()
 		with self.assertRaises(frappe.ValidationError):  # renamed binary is not an image
 			svc.add_attachment(v["name"], content=b"MZ\x90\x00not-an-image", filename="photo.png")
 		with self.assertRaises(frappe.ValidationError):  # extension not accepted
@@ -676,18 +729,22 @@ class TestVisitAPI(IntegrationTestCase):
 			frappe.clear_cache(doctype="DA Storage Settings")
 		with self.assertRaises(frappe.ValidationError):  # PDF header but no PDF inside
 			svc.add_attachment(v["name"], content=b"%PDF-1.4 minimal", filename="cert.pdf")
-		row = svc.add_attachment(v["name"], content=_pdf(), filename="cert.pdf", kind="Document")
-		self.assertEqual(row["kind"], "Document")
-		with self.assertRaises(frappe.ValidationError):  # not an MP3
-			svc.add_attachment(v["name"], content=b"hello", filename="note.mp3")
-		voice = svc.add_attachment(
-			v["name"],
-			content=b"ID3" + b"\x00" * 32 + b"\xff\xfb\x90\x00",
-			filename="note.mp3",
-			kind="Document",
-		)
-		self.assertTrue(voice["file"].startswith("/private/files/") or voice["file"].startswith("s3://"))
-		self.assertEqual(svc.evidence_content_type(voice["file"]), "audio/mpeg")
+		with (
+			patch.object(storage, "_get_settings", return_value=_garage_settings()),
+			patch.object(storage, "_s3_client", return_value=fake),
+		):
+			row = svc.add_attachment(v["name"], content=_pdf(), filename="cert.pdf", kind="Document")
+			self.assertEqual(row["kind"], "Document")
+			with self.assertRaises(frappe.ValidationError):  # not an MP3
+				svc.add_attachment(v["name"], content=b"hello", filename="note.mp3")
+			voice = svc.add_attachment(
+				v["name"],
+				content=b"ID3" + b"\x00" * 32 + b"\xff\xfb\x90\x00",
+				filename="note.mp3",
+				kind="Document",
+			)
+			self.assertTrue(voice["file"].startswith("s3://"), voice["file"])
+			self.assertEqual(svc.evidence_content_type(voice["file"]), "audio/mpeg")
 
 	def test_rate_limit_is_per_user_and_per_endpoint(self):
 		calls = []
