@@ -1,0 +1,166 @@
+{
+  "info": {
+    "_postman_id": "oan-da-a2c",
+    "name": "OAN DA A2C",
+    "description": "DA Services Credit pass-through (DA-345). SSO login, list by farmer_id, then full-profile (application_id) and lead credit-info (lead_id) from the list row. Set A2C API Domain on DA Services Settings (service host, e.g. a2c-service.development.oanstaging.com). Authorization: Bearer {{access_token}}. Guide: docs/a2c-integration.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8200" },
+    { "key": "usr", "value": "" },
+    { "key": "pwd", "value": "" },
+    { "key": "sso_key", "value": "agent" },
+    { "key": "access_token", "value": "" },
+    { "key": "csrf_token", "value": "" },
+    { "key": "farmer_id", "value": "FR-459940330417" },
+    { "key": "application_id", "value": "APP-2026-00349" },
+    { "key": "lead_id", "value": "LD-0345" }
+  ],
+  "item": [
+    {
+      "name": "0. Sign in",
+      "item": [
+        {
+          "name": "SSO Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('SSO Login returns 200', function () { pm.response.to.have.status(200); });",
+                  "const jsonData = pm.response.json() || {};",
+                  "const payload = jsonData.data || {};",
+                  "pm.test('SSO Login returns access_token', function () {",
+                  "  pm.expect(payload.access_token, 'data.access_token').to.be.a('string').and.not.empty;",
+                  "});",
+                  "function save(key, value) {",
+                  "  if (!value) return;",
+                  "  pm.collectionVariables.set(key, value);",
+                  "  if (pm.environment.name) pm.environment.set(key, value);",
+                  "}",
+                  "save('access_token', payload.access_token);",
+                  "save('csrf_token', payload.csrf_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{usr}}\",\n  \"password\": \"{{pwd}}\",\n  \"key\": \"{{sso_key}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/sso/login",
+            "description": "Required. Keycloak login through OAN IAM. Set usr, pwd, sso_key in the environment (agent). Local /api/v1/auth/login tokens are rejected by A2C."
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Credit applications",
+      "item": [
+        {
+          "name": "GET credit-applications",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Has upstream payload', function () {",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "});",
+                  "const rows = body.data && body.data.data;",
+                  "function save(key, value) {",
+                  "  if (!value) return;",
+                  "  pm.collectionVariables.set(key, value);",
+                  "  if (pm.environment.name) pm.environment.set(key, value);",
+                  "}",
+                  "if (Array.isArray(rows) && rows.length) {",
+                  "  save('application_id', rows[0].application_id);",
+                  "  save('lead_id', rows[0].lead_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/credit-applications",
+            "description": "Pass-through to A2C GET /v1/loan-applications?farmer_id=. Saves application_id and lead_id from the first row."
+          }
+        },
+        {
+          "name": "GET full-profile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Has upstream full profile', function () {",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data.data).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/credit-applications/{{application_id}}/full-profile",
+            "description": "Pass-through to A2C GET /v1/loan-applications/{application_id}/full-profile. Run list first so application_id is set, or set it in the env."
+          }
+        },
+        {
+          "name": "GET lead credit-info",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Has upstream credit info', function () {",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data.data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/leads/{{lead_id}}/credit-info",
+            "description": "Pass-through to A2C GET /v1/leads/{lead_id}/credit-info. Run list first so lead_id is set, or set it in the env."
+          }
+        }
+      ]
+    }
+  ]
+}

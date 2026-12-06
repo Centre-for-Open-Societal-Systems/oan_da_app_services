@@ -1,12 +1,9 @@
-"""REST routing initialization for DA Services.
-
-Integrates with oan_auth_service.api.router by declaring routes using @prefixed(...)
-or @rest(...), and ensuring all rules are registered into Frappe's API_URL_MAP.
-"""
+"""REST routing for DA Services — registers @route handlers into Frappe's API_URL_MAP."""
 
 import threading
 
 import frappe
+import frappe.api
 from oan_auth_service.api.middleware import register_namespace
 from oan_auth_service.api.router import (
 	NAMESPACE,
@@ -19,13 +16,12 @@ from oan_auth_service.api.router import (
 )
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
-_REGISTERED = False
-_REGISTRATION_LOCK = threading.Lock()
+ROUTES_REGISTERED = False
+REGISTRATION_LOCK = threading.Lock()
 
 root_route = prefixed("/api/v1")
 
-# Every DA Services endpoint hangs off this prefix (agreed in PR #4: several DA
-# services may share the gateway). The auth app keeps /api/v1/auth/* for itself.
+# Shared gateway prefix; auth stays on /api/v1/auth/*.
 PREFIX = "/api/v1/da-services"
 route = prefixed(PREFIX)
 
@@ -34,7 +30,6 @@ route = prefixed(PREFIX)
 @frappe.whitelist(allow_guest=True)
 @handle_api_errors
 def get_health():
-	"""Health check endpoint for DA Services."""
 	return success_response(
 		data={
 			"status": "healthy",
@@ -45,27 +40,21 @@ def get_health():
 
 
 def ensure_routes_registered() -> None:
-	"""Add every declared DA Services route to Frappe's URL map and claim the namespace."""
-	global _REGISTERED
-	if _REGISTERED:
+	global ROUTES_REGISTERED
+	if ROUTES_REGISTERED:
 		return
 
-	with _REGISTRATION_LOCK:
-		if _REGISTERED:
+	with REGISTRATION_LOCK:
+		if ROUTES_REGISTERED:
 			return
-		_register()
-		_REGISTERED = True
+		register_endpoint_modules()
+		ROUTES_REGISTERED = True
 
 
-def _register() -> None:
-	import frappe.api
-
+def register_endpoint_modules() -> None:
+	# Import here (not at module top): v1 modules import ``route`` from this file,
+	# so ``route`` must exist first, and importing ``route`` alone must not load every API.
 	from da_services.api import middleware
-	from da_services.api.v1 import grievance  # register Werkzeug routes
-
-	ensure_auth_routes()
-
-	# Importing the endpoint modules executes their @route(...) registrations.
 	from da_services.api.v1 import (
 		advisors,
 		agent_import,
@@ -74,6 +63,7 @@ def _register() -> None:
 		attendance_punches,
 		beneficiary,
 		charts,
+		credit,
 		crop_sown,
 		da,
 		dashboard,
@@ -83,6 +73,7 @@ def _register() -> None:
 		farmers,
 		farmers_update,
 		gatherings,
+		grievance,
 		knowledge_base_articles,
 		knowledge_base_categories,
 		knowledge_base_videos,
@@ -99,6 +90,8 @@ def _register() -> None:
 		visits,
 		workflow,
 	)
+
+	ensure_auth_routes()
 
 	for rule in _rules:
 		if rule not in frappe.api.API_URL_MAP._rules:
