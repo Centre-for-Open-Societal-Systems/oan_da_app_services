@@ -783,6 +783,8 @@ spec:
       - /v1/da-services/farmer-links
       - /v1/da-services/farmers
       - /v1/da-services/farmers/:farmer_id/advisory
+      - /v1/da-services/farmers/:farmer_id/attachments
+      - /v1/da-services/farmers/:farmer_id/attachments/:attachment_id/view
       - /v1/da-services/farmers/:farmer_id/change-requests
       - /v1/da-services/farmers/:farmer_id/crops
       - /v1/da-services/farmers/:farmer_id/documents
