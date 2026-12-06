@@ -169,6 +169,7 @@ The API returns the Farmer Registry's own state and the UI maps it.
 | Crop history | Crop Sown rows (`source` split); GPS in section/tabs when staff returns it | `GET /farmers/{id}/crops?source=submission\|register` (required; one staff search each); `?submission_id=` for one draft; `?internal_record_id=&tab_id=` for one register tab (one `get_tab_records`); intake via `GET /crop-sown/intake-form?form=` (required). Staff host + CropSown `register_id` from DA Services Settings (`crop_registry_domain`, `crop_registry_form_register_id`) | Crop Sown staff |
 | Visit history | `Visit {title, summary, date, time}` | `GET /visits?farmer_id=&status=Completed` | ours: DA Visit |
 | Advisory (questions and answers) | one row per question `{question, answer, creation, modified}`, newest first | `GET /farmers/{id}/advisory?limit&start` (all of the farmer's Advisory Q&A, no permission filter; saved by `POST /visits`, answered by `POST /visits/{id}/submit`) | ours: DA Visit + `DA Visit Advisory QA` |
+| Visit documents (all visits) | one row per document `{id, name, file s3://, visit_id, kind, captured_at, view_url}`, newest first; open inline from Garage | `GET /farmers/{id}/attachments?limit&start` (all visit evidence of the farmer, no visit scope filter) + `GET /farmers/{id}/attachments/{id}/view` | ours: DA Visit Attachment (Garage only) |
 | Documents | Upstream farmer-document rows as sent `{attachment, ticket_number, file_name, mime_type, size_bytes, document_type, scan_status, uploaded_on, view_url}` + open/download | `GET /farmers/{id}/documents?page&page_size&document_type&scan_status&from_date&to_date` → `{items, pagination}`; open via `GET /farmers/{id}/documents/{attachment}/view[?download=1]` (404 if not this farmer's document; not-Clean files unavailable, `view_url` null) | Grievance Service (documents across all grievances filed with this `farmer_id`, STG-530) |
 | Advisory notes | `AdvisoryNote {date, author, text}`; Add note modal | `GET/POST /farmers/{id}/advisory-notes` | ours: new child of DA Farmer Link (`DA Advisory Note`, see §3) |
 | Action strip: Plan visit | §2.6 | | |
@@ -280,8 +281,9 @@ visitsCompleted "14 / 16", farmersReached, advisoriesIssued, issuesRaised, follo
 | Header | `GET /visits/{id}` | ours |
 | Save draft | device (`visit-outcome:{id}` draft key) | device |
 | Submit visit report | `POST /visits/{id}/submit {purpose, farmer_response, observed, advice_given, inputs_actions, next_action {type: Follow-up visit / Task / None, note, date}, evidence[] file ids, client_op_id}` → `physical_status = Physical Visit Complete`; server creates the follow-up `DA Task` and, for a follow-up visit, a Planned `DA Visit` | ours |
-| Evidence upload (geo-tagged) | `POST /visits/{id}/attachments` (multipart + `lat, lng, captured_at, content_hash, kind`; JPG/PNG/WEBP/PDF/MP3) → row with `file` pointer + `view_url` | ours: DA Visit Attachment (Frappe File or Garage per DA Storage Settings) |
-| Open / download evidence | `GET /visits/{id}/attachments/{attachment_name}/view[?download=1]` → raw file | ours; Visit DocPerm; streams File or Garage bytes |
+| Evidence upload (geo-tagged) | `POST /visits/{id}/attachments` (multipart + `lat, lng, captured_at, content_hash, kind`; JPG/PNG/WEBP/PDF/MP3) → `{id, name, file s3://, view_url, …}` | ours: DA Visit Attachment (Garage only via DA Storage Settings) |
+| Evidence list | `GET /visits/{id}/attachments` → same rows; also on `GET /visits/{id}` as `attachments[]` with `id` + `name` | ours |
+| Open / download evidence | `GET /visits/{id}/attachments/{id}/view[?download=1]` → raw file | ours; Visit DocPerm; streams Garage bytes only |
 | Weekly activity report | `GET /reports/activity?week=2026-W26` → `{visits_completed, visits_planned, farmers_reached, advisories_issued, issues_raised, follow_ups, outcomes[]}` | derived from DA Visit, DA Task, DA Grievance Link, DA Internal Issue |
 | Export | `GET /reports/activity/export?week=&format=pdf|xlsx` | ours |
 
@@ -654,7 +656,7 @@ permission or an out-of-scope Link → 403.
 | 6 | `POST /farmers` | register farmer | Nikky |
 | 7 | `GET/POST /farmers/{id}/advisory-notes`, `POST /farmers/{id}/change-requests`, `GET /farmers/{id}/consents`, `POST .../withdraw` | farmer profile | Nikky |
 | 8 | `GET/POST /farmers/{id}/credit-applications`, `POST /farmers/{id}/service-payments` | services | later (no contracts) |
-| 9 | `GET /visits`, `GET /visits/{id}`, `POST /visits`, `/reschedule`, `/start`, `/submit`, `/attachments` | visits | Nikky |
+| 9 | `GET /visits`, `GET /visits/{id}`, `POST /visits`, `/reschedule`, `/start`, `/submit`, `/attachments`, `GET .../attachments`, `GET .../attachments/{id}/view` | visits | Nikky |
 | 10 | `GET /tasks`, `POST /tasks/{id}/done` | dashboard tasks | Nikky |
 | 11 | `GET /reports/activity`, `/export` | outcome page | Nikky |
 | 12 | `GET /assignments` (region/zone/woreda/kebele multi-select), `POST /assignments`, `GET /assignments/coverage` | assignments (§2.20) | Nikky |

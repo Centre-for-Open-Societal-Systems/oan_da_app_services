@@ -90,20 +90,26 @@ returned page length unless a cross-page total is added later).
 | POST | `/visits/<id>/cancel` | `{ reason }` |
 | POST | `/visits/<id>/start` | Check-in |
 | POST | `/visits/<id>/submit` | Outcome |
-| POST | `/visits/<id>/attachments` | Multipart evidence (Frappe File or Garage via DA Storage Settings) |
-| GET | `/visits/<id>/attachments/<attachment_name>/view` | Stream evidence (`?download=1` forces download) |
+| POST | `/visits/<id>/attachments` | Multipart evidence → Garage `s3://` + `{id, name, file, view_url, …}` |
+| GET | `/visits/<id>/attachments` | List evidence (`id` for view URL, `name` = file name, `file` = `s3://…`) |
+| GET | `/visits/<id>/attachments/<attachment_id>/view` | Stream evidence from Garage (`?download=1` forces download) |
 | GET | `/reports/activity` | Weekly report (`week`, optional `da_id`) |
 
 ### Evidence storage
 
-Visit evidence is stored by the shared `da_services.services.storage` helper:
+Visit evidence is **Garage (S3) only** via `da_services.services.storage` and **DA Storage Settings**:
 
-- **Default:** private Frappe `File` (`/private/files/...` on the child `file` field).
-- **External:** when **DA Storage Settings** → *Use External S3 Storage* is on, new uploads go to the configured S3-compatible endpoint (Garage / MinIO / AWS S3). The child `file` field holds `s3://bucket/key`. Existing private files stay readable.
-- Clients open evidence through `view_url` on the attachment payload (or the view route above). The API never returns Garage credentials or a browser-facing Garage URL.
+- *Use External S3 Storage* must be on and endpoint, bucket, region, and keys filled. Incomplete or off Settings fail closed (`ValidationError`) — there is no Frappe `File` fallback for new evidence.
+- The child `file` field holds `s3://bucket/key`. Display `name` is derived from the object key (`evidence_file_name`); list/view never look up the File table.
+- Clients open evidence through `view_url` (or the view route above). The API never returns Garage credentials or a browser-facing Garage URL.
 - Accepted types: JPG/JPEG/PNG/WEBP, PDF, MP3 (voice notes).
 - Max size: DA Storage Settings `da_evidence_max_mb` (default 10).
+
+| Method | Path | Notes |
+| --- | --- | --- |
 | GET | `/farmers/<farmer_id>/advisory` | A farmer's Advisory questions and answers (below) |
+| GET | `/farmers/<farmer_id>/attachments` | All visit documents of a farmer, any scope (below) |
+| GET | `/farmers/<farmer_id>/attachments/<attachment_id>/view` | Open one of those documents inline from Garage |
 
 ## `GET /farmers/<farmer_id>/advisory`
 
@@ -124,6 +130,31 @@ visit and whatever the caller's kebele or role: this endpoint applies no DA Visi
 User Permissions or role check. Rows are found by the parent `DA Visit.farmer_id`. An Advisory
 visit with no questions gives no row. A blank `farmer_id` is a validation error.
 `GET /visits` does not carry the questions; `GET /visits/<id>` does (`advisory_qa[]`).
+
+## `GET /farmers/<farmer_id>/attachments`
+
+Farmer profile: **all** documents attached to any visit of this farmer — not only the
+caller's visits, and not only visits in the caller's scope. This is the farmer-wide
+evidence list; the per-visit list (`GET /visits/<id>/attachments`) stays visit-scoped.
+Rows are newest first and carry the same fields as a visit attachment plus `visit_id`
+and `farmer_id`. `file` is always an `s3://` Garage pointer; view streams via
+`storage.read_bytes` (no Frappe File lookup):
+
+```json
+{ "id": "a1b2c3d4e5", "name": "plot.png", "file": "s3://bucket/key-plot.png", "kind": "Crop",
+  "content_hash": "...", "captured_at": "2026-11-19T09:15:00", "gps": {"lat": 9.1, "lng": 37.5},
+  "sync_state": "Accepted", "view_url": "/api/v1/da-services/visits/.../attachments/.../view",
+  "visit_id": "DA-VIS-2026-0000001", "farmer_id": "FRM-000101" }
+```
+
+Query: `limit` (default 50, max 500), `start`. Meta: `{ total, limit, start }` (`total` is
+the returned page length). Like Advisory, this endpoint applies no DA Visit Role DocPerm,
+User Permissions or role check; rows are found by the parent `DA Visit.farmer_id`. A blank
+`farmer_id` is a validation error; a farmer with no visit documents gives an empty list.
+
+Open one inline: `GET /farmers/<farmer_id>/attachments/<attachment_id>/view` (`id` from the
+list; the id must belong to a visit of this farmer, otherwise 404). Content-Disposition is
+always `inline` — there is no download query. Bytes come from Garage only.
 
 ## Related
 

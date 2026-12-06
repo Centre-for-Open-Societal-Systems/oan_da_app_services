@@ -57,3 +57,19 @@ class TestStorage(IntegrationTestCase):
 
 			storage.delete_object(file_url=stored.file_url)
 			self.assertIsNone(storage.read_bytes(stored.file_url))
+
+	def test_store_fails_closed_when_external_disabled(self):
+		disabled = SimpleNamespace(
+			use_external_storage=0,
+			s3_bucket="da-docs",
+			s3_endpoint="http://garage:3900",
+			s3_region="us-east-1",
+			s3_access_key="key",
+			get_password=lambda *_a, **_k: "secret",
+		)
+		with patch.object(storage, "_get_settings", return_value=disabled):
+			with self.assertRaises(Exception):
+				storage.store_bytes("DA-VIS-1", "plot.png", b"PNGdata", "image/png")
+
+	def test_read_bytes_ignores_private_file_paths(self):
+		self.assertIsNone(storage.read_bytes("/private/files/legacy.png"))

@@ -13,6 +13,7 @@ POST /api/v1/da-services/visits/<visit_id>/submit      {purpose, farmer_response
                                                         inputs_actions, next_action {type, note, date},
                                                         advisory_qa[], client_op_id}
 POST /api/v1/da-services/visits/<visit_id>/attachments multipart: file + kind, lat, lng, captured_at, content_hash
+GET  /api/v1/da-services/visits/<visit_id>/attachments list evidence (id, name, file s3://, view_url)
 GET  /api/v1/da-services/visits/<visit_id>/attachments/<attachment_name>/view[?download=1]
 GET  /api/v1/da-services/reports/activity?week=2026-W42[&da_id=]
 
@@ -336,6 +337,14 @@ def add_attachment(visit_id: str, **kwargs):
 		content_hash=f.get("content_hash"),
 	)
 	return success_response(data=out, message="Evidence stored")
+
+
+@route("/visits/<visit_id>/attachments", methods=("GET",), summary="List visit evidence")
+@frappe.whitelist()
+@handle_api_errors
+def list_attachments(visit_id: str):
+	"""Evidence on a visit, each with id (view path) and name (file name for display)."""
+	return success_response(data=svc.list_attachments(visit_id))
 
 
 @route(
