@@ -39,6 +39,34 @@ def _pdf() -> bytes:
 	return out.getvalue()
 
 
+class _FakeS3:
+	def __init__(self):
+		self.objects = {}
+
+	def put_object(self, Bucket, Key, Body, ContentType):
+		self.objects[(Bucket, Key)] = Body
+
+	def get_object(self, Bucket, Key):
+		return {"Body": BytesIO(self.objects[(Bucket, Key)])}
+
+	def delete_object(self, Bucket, Key):
+		self.objects.pop((Bucket, Key), None)
+
+
+def _garage_fake():
+	"""Mock DA Storage Settings + S3 client for Garage-only certificate staging."""
+	settings = SimpleNamespace(
+		use_external_storage=1,
+		s3_bucket="da-docs",
+		s3_key_prefix="da-services",
+		s3_endpoint="http://garage:3900",
+		s3_region="us-east-1",
+		s3_access_key="key",
+		get_password=lambda *_a, **_k: "secret",
+	)
+	return _FakeS3(), settings
+
+
 PDF = _pdf()
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
@@ -380,31 +408,8 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		frappe.db.rollback()
 
 	def test_certificate_staging_uses_external_storage(self):
-		"""When Garage mode is on, the PCR stages an s3:// pointer instead of a private File."""
-
-		class _FakeS3:
-			def __init__(self):
-				self.objects = {}
-
-			def put_object(self, Bucket, Key, Body, ContentType):
-				self.objects[(Bucket, Key)] = Body
-
-			def get_object(self, Bucket, Key):
-				return {"Body": BytesIO(self.objects[(Bucket, Key)])}
-
-			def delete_object(self, Bucket, Key):
-				self.objects.pop((Bucket, Key), None)
-
-		fake = _FakeS3()
-		settings = SimpleNamespace(
-			use_external_storage=1,
-			s3_bucket="da-docs",
-			s3_key_prefix="da-services",
-			s3_endpoint="http://garage:3900",
-			s3_region="us-east-1",
-			s3_access_key="key",
-			get_password=lambda *_a, **_k: "secret",
-		)
+		"""PCR stages an s3:// Garage pointer (no Frappe File fallback)."""
+		fake, settings = _garage_fake()
 		with (
 			as_user(SUP),
 			patch.object(storage, "_get_settings", return_value=settings),
@@ -443,7 +448,13 @@ class TestProfileChangeRequest(IntegrationTestCase):
 				frappe.PermissionError,
 				lambda: svc.submit_photo(filename="me.png", content=PNG, da_id="DA-000001"),
 			)
-		with as_user(SUP):
+		# Certificate staging goes through Garage-only storage — mock Settings + S3.
+		fake, settings = _garage_fake()
+		with (
+			as_user(SUP),
+			patch.object(storage, "_get_settings", return_value=settings),
+			patch.object(storage, "_s3_client", return_value=fake),
+		):
 			r = svc.submit_certificate(
 				record_id="qual-000001-1",
 				filename="a.pdf",
