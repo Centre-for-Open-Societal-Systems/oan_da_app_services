@@ -126,7 +126,8 @@
                   "value": ""
                 }
               ]
-            }
+            },
+            "description": "GET /get_master_data: one page of a geo level or of a code list. Each row is {id, code, name, field_name, parent, sort_order, attributes}. For data_type=attribute, attributes holds every other column Master Data returns for the value (for example which species a breed belongs to); {} for geo. Guide: docs/master-data-api.md."
           },
           "response": []
         },
