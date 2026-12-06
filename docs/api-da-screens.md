@@ -689,6 +689,7 @@ permission or an out-of-scope Link → 403.
 | 22 | `GET /approvals`, `POST /approvals/action` (Desk Workflow; PCR + Kebele Assignment) | supervisor / admin approvals | Nikky |
 | 23 | `POST /files` | uploads | Frappe built-in |
 | 24 | `POST /farmer-assignments`, `GET /farmer-assignments` | Assign Farmer (§2.2) | ours |
+| 25 | `GET /registry_intake_form?form_name=livestock` (staff `render_intake_form` payload unchanged), `POST /registry_intake_form` (save one section), `POST /registry_intake_form/finalize`, `GET /registry_intake_form/search` and `/section_records` (the farmer's records already on the register); host, `register_id`, `form_id` from DA Services Settings; dropdowns and places from `GET /get_master_data`; see `docs/registry-intake-form-integration.md` | Livestock Survey | Livestock staff |
 
 About 75 endpoints for the DA role's screens plus the Supervisor actions they trigger. Supervisor Programme
 Health is `GET /dashboard/summary` with a Supervisor token (DA-373). Executive / Admin / Comms dashboards, Agents registry,

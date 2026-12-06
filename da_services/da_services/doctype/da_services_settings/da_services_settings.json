@@ -10,6 +10,9 @@
   "farmer_registry_form_register_id",
   "crop_registry_domain",
   "crop_registry_form_register_id",
+  "livestock_registry_domain",
+  "livestock_registry_register_id",
+  "livestock_registry_form_register_id",
   "column_break_cciq",
   "da_registry_domain",
   "da_registry_form_register_id",
@@ -186,6 +189,24 @@
    "label": "Crop Registry Form Register ID"
   },
   {
+   "description": "Livestock staff host (e.g. staff-livestock.development.oanstaging.com). Required for GET /registry_intake_form?form_name=livestock.",
+   "fieldname": "livestock_registry_domain",
+   "fieldtype": "Data",
+   "label": "Livestock Registry Domain"
+  },
+  {
+   "description": "Livestock register UUID (register_id). Required; returned with the intake form.",
+   "fieldname": "livestock_registry_register_id",
+   "fieldtype": "Data",
+   "label": "Livestock Registry Register ID"
+  },
+  {
+   "description": "Livestock intake form UUID (form_id) sent to render_intake_form. Required; no get_all_intake_forms discovery.",
+   "fieldname": "livestock_registry_form_register_id",
+   "fieldtype": "Data",
+   "label": "Livestock Registry Form Register ID"
+  },
+  {
    "collapsible": 1,
    "description": "Forgot password and change password for portal users. The new password is set in Keycloak by the admin client (admin_client_id / admin_client_secret) of the login option below.",
    "fieldname": "sec_password_reset",
@@ -296,7 +317,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-04 16:00:00.000000",
+ "modified": "2026-12-06 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Services Settings",

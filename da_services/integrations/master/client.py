@@ -25,6 +25,10 @@ from .errors import MasterDataError
 # Master Data level mnemonic, top first. The parent of each is the one before it.
 LEVELS = ("country", "region", "zone", "woreda", "kebele")
 DATA_TYPES = ("geo", "attribute")
+# The Master Data columns of an attribute value that a row maps to its own keys; the rest go under ``attributes``.
+_ATTRIBUTE_ROW_KEYS = frozenset(
+	{"attribute_id", "value_id", "value_code", "value_display", "parent_value_id", "sort_order"}
+)
 
 DEFAULT_PAGE_SIZE = 100
 MAX_PAGE_SIZE = 1000
@@ -154,6 +158,7 @@ class MasterDataClient:
 				"field_name": level,
 				"parent": r.get("parent_level_value_id"),
 				"sort_order": 0,
+				"attributes": {},
 			}
 			for r in rows
 		], pagination
@@ -171,6 +176,9 @@ class MasterDataClient:
 				"field_name": r.get("attribute_id") or attribute_id,
 				"parent": r.get("parent_value_id"),
 				"sort_order": r.get("sort_order") or 0,
+				# Everything else Master Data holds for the value, unchanged: a registry form's own
+				# rules read it (which species a breed belongs to, whether a species needs an ear tag).
+				"attributes": {key: value for key, value in r.items() if key not in _ATTRIBUTE_ROW_KEYS},
 			}
 			for r in rows
 		], pagination

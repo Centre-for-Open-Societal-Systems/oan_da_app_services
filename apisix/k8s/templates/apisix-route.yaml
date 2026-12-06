@@ -832,6 +832,9 @@ spec:
       - /v1/da-services/registries/:registry/field-options
       - /v1/da-services/registries/:registry/intake-form
       - /v1/da-services/registries/:registry/registers
+      - /v1/da-services/registry_intake_form
+      - /v1/da-services/registry_intake_form/search
+      - /v1/da-services/registry_intake_form/section_records
       - /v1/da-services/reports/activity
       - /v1/da-services/surveys
       - /v1/da-services/surveys/:survey_id
@@ -995,6 +998,8 @@ spec:
       - /v1/da-services/profile/uploads
       - /v1/da-services/rbac-assignments
       - /v1/da-services/rbac-assignments/:assignment_id/revoke
+      - /v1/da-services/registry_intake_form
+      - /v1/da-services/registry_intake_form/finalize
       - /v1/da-services/surveys/:survey_id/responses
       - /v1/da-services/surveys/templates
       - /v1/da-services/visits

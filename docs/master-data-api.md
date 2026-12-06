@@ -75,7 +75,8 @@ The row keys are the same for `geo` and `attribute`.
       "name": "Identity verification",
       "field_name": "DOCUMENT_PURPOSE",
       "parent": null,
-      "sort_order": 1
+      "sort_order": 1,
+      "attributes": {}
     }
   ],
   "meta": {
@@ -102,6 +103,7 @@ The row keys are the same for `geo` and `attribute`.
 | `field_name` | the level asked for | `attribute_id` |
 | `parent` | `parent_level_value_id` | `parent_value_id` |
 | `sort_order` | always `0` | `sort_order`; `null` is returned as `0` |
+| `attributes` | always `{}` | Every other column Master Data returns for the value, unchanged (for example which species a breed belongs to). `{}` when there is none. A registry intake form's own rules read these (`widget-filter-by`, `widget-copy-attributes`, `widget-options-by`, `widget-date-offset`) |
 
 Attribute rows are sorted by `sort_order`; rows with the same value keep Master Data's order.
 

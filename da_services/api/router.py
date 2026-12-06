@@ -85,6 +85,7 @@ def register_endpoint_modules() -> None:
 		profile_self,
 		rbac,
 		registries,
+		registry_intake_form,
 		sso,
 		surveys,
 		visits,
