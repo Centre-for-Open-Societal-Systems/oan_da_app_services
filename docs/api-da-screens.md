@@ -600,13 +600,19 @@ matching row, not just the current page.
 | `reason` | Optional. |
 | `client_op_id` | Optional, unique; a repeat is refused as a duplicate. |
 
-The row is created with `frappe.new_doc` as `state = Effective` and `mode = Automatic`, with the caller's
-permissions. Saving it marks the DA's earlier live rows `Superseded` and refreshes the DA's User Permissions.
-The DA then gets a `DA Notification` (kind `Assignment`, event `assignment_created`, title "Assigned to
-{Kebele name}", body = `reason`, href `/assignments`, referencing the assignment). This comes from the doctype's
-`after_insert`, so every new Effective row sends it, from any path (API, Desk, import). A Flagged row sends
-`assignment_flagged` ("Assignment to {Kebele name} flagged", body = `geofence_reason`) instead. Other states send
-nothing. If the notification fails, the error is logged and the assignment still succeeds. POST does no geofence check and makes no registry push.
+The row is created with `frappe.new_doc` as `state = Proposed` and `mode = Automatic`, with the caller's
+permissions; the message is "Assignment proposed". A Proposed row is a decision waiting for review, not a posting
+in force: saving it marks only the DA's earlier pending rows (Proposed / Validated / Flagged) `Superseded`, and
+the DA's Effective row, their User Permissions and their Kebele stay as they were. No notification is sent.
+
+The `DA Notification` (kind `Assignment`, event `assignment_created`, title "Assigned to {Kebele name}", body =
+`reason`, href `/assignments`) comes from the doctype's `after_insert` for a new **Effective** row, from any path
+(Desk, import, the DA Registry sync). A Flagged row sends `assignment_flagged` ("Assignment to {Kebele name}
+flagged", body = `geofence_reason`) instead. Other states send nothing.
+
+An **Effective** row also moves its user's DA Hierarchy node to the row's `region`, `zone`, `woreda` and `kebele`
+(`on_update` of DA Kebele Assignment: on insert, and when a row is later saved as Effective). A user with no
+node is left alone; the node is saved only when its area differs. If the notification fails, the error is logged and the assignment still succeeds. POST does no geofence check and makes no registry push.
 
 Errors: missing `user` / `kebele`, an unknown Link or an inactive Kebele → 400 `VALIDATION_ERROR`; no create
 permission or an out-of-scope Link → 403.

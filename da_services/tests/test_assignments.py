@@ -43,6 +43,7 @@ BOX = {
 	"type": "Polygon",
 	"coordinates": [[[37.50, 9.08], [37.62, 9.08], [37.62, 9.17], [37.50, 9.17], [37.50, 9.08]]],
 }
+AREA = ("region", "zone", "woreda", "kebele")
 DOCTYPES = ("DA Notification", "DA Kebele Assignment", "DA Administrative Area", "DA RBAC Assignment")
 
 
@@ -263,7 +264,7 @@ class TestAssignments(IntegrationTestCase):
 				"kebele": "ET04-W01-K03",
 				"farmers": 0,
 				"status": "Active",
-				"assignment_status": "Effective",
+				"assignment_status": "Proposed",  # as POST creates it
 				"assignment_id": name,
 				"effective_date": frappe.db.get_value("DA Kebele Assignment", name, "effective_date"),
 				"geofence": "Not checked",
@@ -349,7 +350,7 @@ class TestAssignments(IntegrationTestCase):
 
 	# -- POST /assignments -------------------------------------------------------------------
 
-	def test_post_creates_an_effective_row(self):
+	def test_post_creates_a_proposed_row(self):
 		frappe.set_user(SUP)
 		out = self._post(
 			DA1,
@@ -362,12 +363,12 @@ class TestAssignments(IntegrationTestCase):
 			client_op_id="kas-1",
 		)
 		self.assertEqual(out["status"], "success", out)
-		self.assertEqual(out["message"], "Assignment effective")
+		self.assertEqual(out["message"], "Assignment proposed")
 		row = out["data"]
 		doc = frappe.get_doc("DA Kebele Assignment", row["assignment_id"])
 		self.assertEqual(
 			(doc.user, doc.da_id, doc.kebele, doc.state, doc.mode),
-			(DA1, "DA-000001", "ET04-W01-K03", "Effective", "Automatic"),
+			(DA1, "DA-000001", "ET04-W01-K03", "Proposed", "Automatic"),
 		)
 		self.assertEqual((doc.region, doc.zone, doc.woreda), ("ET04", "ET04-Z01", "ET04-W01"))
 		self.assertEqual(
@@ -377,7 +378,7 @@ class TestAssignments(IntegrationTestCase):
 		self.assertEqual(doc.owner, SUP)
 		self.assertEqual(
 			(row["da_id"], row["assignment_status"], row["mode"], row["status"], row["farmers"]),
-			("DA-000001", "Effective", "Automatic", "Active", 0),
+			("DA-000001", "Proposed", "Automatic", "Active", 0),
 		)
 		self.assertEqual(row["agent"], frappe.db.get_value("User", DA1, "full_name"))
 		self.assertEqual(row["assigned_by"], frappe.db.get_value("User", SUP, "full_name"))
@@ -413,7 +414,7 @@ class TestAssignments(IntegrationTestCase):
 		rows = api.list_assignments(kebele="ET04-W01-K03,ET04-W01-K01")["data"]
 		self.assertEqual(
 			{r["assignment_id"]: r["assignment_status"] for r in rows},
-			{first: "Superseded", second: "Effective"},
+			{first: "Superseded", second: "Proposed"},
 		)
 
 	def test_post_client_op_id_is_unique(self):
@@ -433,11 +434,25 @@ class TestAssignments(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.count("DA Kebele Assignment"), 0)
 
-	def test_post_notifies_the_da(self):
+	def test_post_is_proposed_and_leaves_the_effective_row_and_notifies_nobody(self):
+		frappe.set_user("Administrator")
+		effective = self._effective(DA1, "ET04-W01-K03")
+		frappe.set_user(SUP)
+		out = self._post(DA1, "ET04-W01-K01", reason="Coverage gap")
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["assignment_status"], "Proposed")
+		# Not in force yet: the Effective row stays, and the DA hears nothing about the proposal
+		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", effective, "state"), "Effective")
+		self.assertEqual(
+			frappe.db.count("DA Notification", {"user": DA1, "reference_name": out["data"]["assignment_id"]}),
+			0,
+		)
+
+	def test_a_new_effective_row_notifies_the_da(self):
 		from unittest.mock import patch
 
-		frappe.set_user(SUP)
-		row = self._post(DA1, "ET04-W01-K03", reason="Coverage gap")["data"]
+		frappe.set_user("Administrator")
+		name = self._effective(DA1, "ET04-W01-K03", reason="Coverage gap")
 		notes = frappe.get_all(
 			"DA Notification",
 			filters={"user": DA1, "event": "assignment_created"},
@@ -452,12 +467,68 @@ class TestAssignments(IntegrationTestCase):
 				"body": "Coverage gap",
 				"href": "/assignments",
 				"reference_doctype": "DA Kebele Assignment",
-				"reference_name": row["assignment_id"],
+				"reference_name": name,
 				"da_id": "DA-000001",
 			},
 		)
 		# a notification failure is logged, never fails the assignment
 		with patch("da_services.services.notifications.notify", side_effect=RuntimeError("down")):
-			out = self._post(DA1, "ET04-W01-K01")
-		self.assertEqual(out["status"], "success", out)
+			self._effective(DA1, "ET04-W01-K01")
 		self.assertEqual(frappe.db.count("DA Notification", {"user": DA1}), 1)
+
+	def test_an_effective_row_moves_the_users_hierarchy_node_to_its_area(self):
+		from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
+
+		frappe.set_user("Administrator")
+		ensure_root()
+		existed = frappe.db.get_value("DA Hierarchy", {"user": DA1}, ["name", *AREA], as_dict=True)
+		if existed:
+			self.addCleanup(frappe.db.set_value, "DA Hierarchy", existed.name, {f: existed[f] for f in AREA})
+		else:
+			frappe.get_doc({"doctype": "DA Hierarchy", "user": DA1}).insert(ignore_permissions=True)
+			self.addCleanup(frappe.delete_doc, "DA Hierarchy", DA1, ignore_permissions=True, force=True)
+		node = frappe.db.get_value("DA Hierarchy", {"user": DA1}, "name")
+		frappe.db.set_value("DA Hierarchy", node, dict.fromkeys(AREA))
+
+		# A Proposed row is not in force: the node stays where it was
+		frappe.set_user(SUP)
+		self.assertEqual(self._post(DA1, "ET04-W01-K03")["status"], "success")
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("DA Hierarchy", node, AREA), (None, None, None, None))
+
+		# An Effective row moves it, on insert and when a row becomes Effective later
+		self._effective(DA1, "ET04-W01-K03")
+		self.assertEqual(
+			frappe.db.get_value("DA Hierarchy", node, AREA), ("ET04", "ET04-Z01", "ET04-W01", "ET04-W01-K03")
+		)
+		later = frappe.get_doc(
+			{
+				"doctype": "DA Kebele Assignment",
+				"user": DA1,
+				"kebele": "ET04-W01-K01",
+				"state": "Proposed",
+				"effective_date": today(),
+			}
+		).insert(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("DA Hierarchy", node, "kebele"), "ET04-W01-K03")
+		later.state = "Effective"
+		later.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("DA Hierarchy", node, "kebele"), "ET04-W01-K01")
+
+	def _effective(self, user, kebele, **values):
+		"""An Effective row saved directly, as Desk or the DA Registry sync does."""
+		return (
+			frappe.get_doc(
+				{
+					"doctype": "DA Kebele Assignment",
+					"user": user,
+					"kebele": kebele,
+					"state": "Effective",
+					"mode": "Automatic",
+					"effective_date": today(),
+					**values,
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
