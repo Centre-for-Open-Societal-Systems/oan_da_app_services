@@ -210,6 +210,8 @@ TEAM_SELF = "self"
 TEAM_NONE = "none"
 # A Supervisor's list: the Development Agents posted to the Supervisor's Woreda(s).
 TEAM_WOREDA = "woreda"
+# A DA's list: the Development Agents posted to the DA's own Kebele, them included.
+TEAM_KEBELE = "kebele"
 _NODE_FIELDS = [
 	"name",
 	"user",
@@ -286,8 +288,8 @@ def list_my_team(
 	"""List the Development Agents of the signed-in user's team, from the DA Hierarchy.
 
 	The team is the DA nodes of the DA Hierarchy subtree under team_root(): the whole tree for
-	an Admin, the caller's reports (every level) for someone with people under them, and the
-	caller's boss's reports (the caller included) for a DA. A DA node has a user and a
+	an Admin and the caller's reports (every level) for someone with people under them. A DA
+	gets the DA nodes of their own Kebele instead (see below). A DA node has a user and a
 	designation whose DA Position has Is Development Agent ticked. Every list is read from the
 	DA Hierarchy alone, with no DA Registry call: see _hierarchy_das for the row fields.
 
@@ -309,13 +311,15 @@ def list_my_team(
 	"woreda"); the Woreda is the one on their DA Hierarchy node, else their DA Woreda User
 	Permissions.
 
-	Someone with nobody under them gets their boss's Development Agents, them included (team
-	"peers"), or just themselves with no boss (team "self").
+	A DA (someone with nobody under them) gets an area too: every DA node posted to the Kebele
+	on their own DA Hierarchy node, them included (team "kebele"), wherever those nodes sit in
+	the tree. A DA whose node has no Kebele gets their boss's Development Agents, them included
+	(team "peers"), or just themselves with no boss (team "self").
 
 	Returns:
-	    {"team": "all" | "woreda" | "reports" | "peers" | "self" | "none", "root": {node} | None,
-	     "areas": [codes], "agents": [...], "total": int, "facets": {...}}
-	    areas: the Woreda codes for "woreda", else [].
+	    {"team": "all" | "woreda" | "reports" | "kebele" | "peers" | "self" | "none",
+	     "root": {node} | None, "areas": [codes], "agents": [...], "total": int, "facets": {...}}
+	    areas: the Woreda codes for "woreda", the Kebele code for "kebele", else [].
 	    reports_to: the caller's boss in the DA Hierarchy (their parent node), None at the top.
 
 	Example:
@@ -328,8 +332,10 @@ def list_my_team(
 	team, root = team_root(user)
 
 	# Step 2: The team's DAs, from the DA Hierarchy alone: every DA node for an Admin, the DA
-	# nodes of a Supervisor's Woreda, the DA's own node with no boss, else the DA nodes under root
+	# nodes of a Supervisor's Woreda or of a DA's Kebele, the DA's own node with no boss and no
+	# Kebele, else the DA nodes under root
 	areas: list[str] = []
+	own = _own_node(user) if team in (TEAM_PEERS, TEAM_SELF) else None
 	if team == TEAM_ALL:
 		team_das = _hierarchy_das({})
 	elif C.ROLE_SUPERVISOR in frappe.get_roles(user):
@@ -337,6 +343,9 @@ def list_my_team(
 		areas = _own_woredas(user, root)
 		team = TEAM_WOREDA
 		team_das = _hierarchy_das({"woreda": ("in", areas)}) if areas else []
+	elif own and own.kebele:
+		root, areas, team = own, [own.kebele], TEAM_KEBELE
+		team_das = _hierarchy_das({"kebele": own.kebele})
 	elif team == TEAM_SELF:
 		team_das = _hierarchy_das({"name": root.name})
 	elif root:

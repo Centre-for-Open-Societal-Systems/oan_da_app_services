@@ -686,12 +686,31 @@ class TestMyTeamAPI(IntegrationTestCase):
 		frappe.db.set_value("DA Hierarchy", {"user": user}, values)
 		frappe.db.commit()
 
-	def test_da_sees_their_supervisors_das(self):
-		"""A DA's list is the DAs under their boss, them included: DA1 and DA2 under SUP_W01."""
+	def test_da_sees_the_das_of_their_kebele(self):
+		"""A DA's list is every DA posted to the Kebele on their node, them included: DA1 alone in
+		ET04-W01-K03 (DA2 is in K07), and DA4 alone in ET03-W02-K01."""
 		data = self._team(DA1)
-		self.assertEqual((data["team"], data["areas"], data["root"]["user"]), ("peers", [], SUP_W01))
-		self.assertEqual(data["ids"], {"DA-000001", "DA-000002"})
-		self.assertEqual(self._team(self.DA4)["ids"], {"DA-000003", "DA-000004"})
+		self.assertEqual(
+			(data["team"], data["areas"], data["root"]["user"]), ("kebele", ["ET04-W01-K03"], DA1)
+		)
+		self.assertEqual(data["ids"], {"DA-000001"})
+		self.assertEqual(self._team(self.DA4)["ids"], {"DA-000004"})
+
+	def test_da_kebele_team_ignores_the_tree(self):
+		"""DA2 and DA4 posted to DA1's Kebele join DA1's list, DA4 under another Supervisor; a
+		node in that Kebele whose position is not a Development Agent (SUP_W01) does not."""
+		self._da_record(DA2, kebele="ET04-W01-K03")
+		self._da_record(self.DA4, kebele="ET04-W01-K03")
+		self._da_record(SUP_W01, kebele="ET04-W01-K03")
+		self.assertEqual(self._team(DA1)["users"], {DA1, DA2, self.DA4})
+		self.assertEqual(self._team(self.DA4)["users"], {DA1, DA2, self.DA4})
+
+	def test_da_without_kebele_sees_their_supervisors_das(self):
+		"""A DA whose node has no Kebele gets the DAs under their boss, them included: DA3 (no
+		Kebele) and DA4 under SUP_W02."""
+		data = self._team(self.DA3)
+		self.assertEqual((data["team"], data["areas"], data["root"]["user"]), ("peers", [], SUP_W02))
+		self.assertEqual(data["ids"], {"DA-000003", "DA-000004"})
 
 	def test_da_list_comes_from_the_hierarchy_alone(self):
 		"""Fayda ID, Specialisation, phone, position, Farmer Count and Kebele from the nodes."""
@@ -719,7 +738,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 		with patch.object(MockDARegistryClient, "list_das") as list_das:
 			teams = {u: self._team(u)["team"] for u in (ADMIN, SUP_W01, EXEC_ET04, DA1, self.LONE)}
 		list_das.assert_not_called()
-		self.assertEqual(list(teams.values()), ["all", "woreda", "reports", "peers", "self"], teams)
+		self.assertEqual(list(teams.values()), ["all", "woreda", "reports", "kebele", "self"], teams)
 
 	def test_area_names_come_from_the_geo_masters(self):
 		"""region_name etc. are the geo master names of the node's codes; null without a master row."""
@@ -738,10 +757,11 @@ class TestMyTeamAPI(IntegrationTestCase):
 		doc.is_group = 1
 		doc.save(ignore_permissions=True)
 		frappe.db.commit()
-		self.assertEqual(self._team(DA1)["users"], {DA1, DA2, self.LONE})  # not SUP_W01 (the boss)
+		# not SUP_W01 (a group under the Executive, but not a Development Agent position)
+		self.assertEqual(self._team(EXEC_ET04)["users"], {DA1, DA2, self.LONE})
 		frappe.db.set_value("DA Hierarchy", DA2, "designation", self.BOSS_POS)
 		frappe.db.commit()
-		self.assertEqual(self._team(DA1)["users"], {DA1, self.LONE})
+		self.assertEqual(self._team(EXEC_ET04)["users"], {DA1, self.LONE})
 
 	def test_with_no_position_ticked_nobody_is_listed(self):
 		"""Is Development Agent is set in Desk; untick it and the DAs leave every list."""
@@ -761,13 +781,15 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual(data["ids"], {"DA-000004"})
 
 	def test_da_filters_search_and_facets_use_the_nodes(self):
-		self._da_record(DA1, kebele="ET04-W01-K05", specialisation="NATURAL_RESOURCES")
-		self.assertEqual(self._team(DA1, kebele="ET04-W01-K05")["ids"], {"DA-000001"})
+		self._da_record(DA1, specialisation="NATURAL_RESOURCES")
+		self._da_record(DA2, kebele="ET04-W01-K03")
 		self.assertEqual(self._team(DA1, specialisation="NATURAL_RESOURCES")["ids"], {"DA-000001"})
 		self.assertEqual(self._team(DA1, search="000002")["ids"], {"DA-000002"})
 		facets = self._team(DA1)["facets"]
+		self.assertEqual({f["value"]: f["count"] for f in facets["kebele"]}, {"ET04-W01-K03": 2})
 		self.assertEqual(
-			{f["value"]: f["count"] for f in facets["kebele"]}, {"ET04-W01-K05": 1, "ET04-W01-K07": 1}
+			{f["value"]: f["count"] for f in facets["specialisation"]},
+			{"NATURAL_RESOURCES": 1, "LIVESTOCK": 1},
 		)
 
 	def test_filter_by_specialisation(self):

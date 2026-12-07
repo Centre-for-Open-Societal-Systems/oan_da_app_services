@@ -210,8 +210,9 @@ def list_my_team(
 	  Hierarchy node, else their DA Woreda User Permissions
 	- someone else with people under them (e.g. an Executive): their reports, at every level
 	  ("reports")
-	- a DA (nobody under them): the DAs under their boss, them included ("peers"), or just
-	  themselves with no boss ("self")
+	- a DA (nobody under them): every DA posted to the Kebele on their DA Hierarchy node, them
+	  included ("kebele"); with no Kebele on their node, the DAs under their boss, them
+	  included ("peers"), or just themselves with no boss ("self")
 	- no DA Hierarchy node: an empty list ("none")
 
 	Every team is read from the DA Hierarchy alone, with no DA Registry call. A DA is a node
@@ -259,7 +260,8 @@ def list_my_team(
 	    }
 
 	root is the DA Hierarchy node the team hangs from (the caller, the caller's boss for "peers",
-	or the root); null for "none". areas: the Woreda codes for "woreda", else []. reports_to is
+	or the root); null for "none". areas: the Woreda codes for "woreda", the Kebele code for
+	"kebele", else []. reports_to is
 	the caller's boss (their parent DA Hierarchy node, same shape as root); null at the top of
 	the tree or with no node.
 
