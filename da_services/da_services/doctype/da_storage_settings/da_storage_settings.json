@@ -19,7 +19,7 @@
  "fields": [
   {
    "default": "0",
-   "description": "When checked, new uploads go to the S3-compatible store below. Existing attachments remain readable from where they were saved.",
+   "description": "Required for DA-owned blobs (visit evidence, profile staging). When off or incomplete, uploads fail closed — there is no Frappe File fallback.",
    "fieldname": "use_external_storage",
    "fieldtype": "Check",
    "label": "Use External S3 Storage"
@@ -35,7 +35,7 @@
   {
    "collapsible": 1,
    "depends_on": "eval:doc.use_external_storage",
-   "description": "Store new DA-owned blobs (visit evidence, profile change-request staging) in an S3-compatible object store (Garage, AWS S3, MinIO) instead of the site's file system.",
+   "description": "Garage / S3-compatible object store for all new DA-owned blobs (visit evidence, profile change-request staging). Endpoint, bucket, region, and keys are required when Use External S3 Storage is on.",
    "fieldname": "sec_external_storage",
    "fieldtype": "Section Break",
    "label": "External Object Storage"
