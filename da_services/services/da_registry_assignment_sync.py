@@ -1,4 +1,4 @@
-"""Create a DA's RBAC and Kebele assignments from their DA Registry record.
+"""Create a DA's DA Hierarchy node and RBAC and Kebele assignments from their DA Registry record.
 
 Runs in the request (no background job) from the User ``on_update`` hook, when a User is
 created with ``da_registry_id`` set or its ``da_registry_id`` changes:
@@ -8,14 +8,8 @@ created with ``da_registry_id`` set or its ``da_registry_id`` changes:
 2. ``POST {da_registry_domain}/register-data/get_subject_record`` with
    ``subject_register_id`` = ``da_registry_form_register_id`` of DA Services Settings and
    ``subject_record_id`` = the User's ``da_registry_id``.
-3. From the record:
+3. From the record, in this order:
 
-   - a **DA RBAC Assignment**: role Development Agent, active, scope from ``region_code``
-     / ``zone_code`` / ``woreda_code``, effective today. Skipped when the record has no
-     ``region_code``;
-   - a **DA Kebele Assignment** when the record has a ``kebele_code``: state Effective,
-     mode Automatic, effective today. Inserting it supersedes the DA's earlier live
-     Kebele assignments (see DA Kebele Assignment);
    - the User's **DA Hierarchy** node: Region / Zone / Woreda / Kebele from the
      ``*_code`` fields, Designation from ``position`` (a DA Position code; left empty
      when DA Position has no such code), country not set, and the parent from
@@ -23,7 +17,13 @@ created with ``da_registry_id`` set or its ``da_registry_id`` changes:
      from ``foundational_id`` and Specialisation (a DA_SPECIALISATION code) from
      ``specialisation``. A boss with no node yet gets a group node under the root. Saving the
      node updates the hierarchy User Permissions on ``User``
-     (services/hierarchy_user_permissions.py).
+     (services/hierarchy_user_permissions.py);
+   - a **DA RBAC Assignment**: role Development Agent, active, scope from ``region_code``
+     / ``zone_code`` / ``woreda_code``, effective today. Skipped when the record has no
+     ``region_code``;
+   - a **DA Kebele Assignment** when the record has a ``kebele_code``: state Effective,
+     mode Automatic, effective today. Inserting it supersedes the DA's earlier live
+     Kebele assignments (see DA Kebele Assignment).
 
 An assignment that already says the same thing is not created again. An earlier active
 Development Agent RBAC assignment this sync created for the User, with a different scope,
@@ -97,7 +97,8 @@ def on_user_update(doc, method=None) -> None:
 def sync_user_assignments(user: str, da_id: str, *, fetch=None) -> dict | None:
 	"""Create the assignments for ``user`` from DA Registry record ``da_id``.
 
-	Returns ``{"rbac": name | None, "kebele": name | None, "hierarchy": name}`` (rbac /
+	Created in this order: the DA Hierarchy node, the RBAC assignment, the Kebele assignment.
+	Returns ``{"hierarchy": name, "rbac": name | None, "kebele": name | None}`` (rbac /
 	kebele None when nothing new was needed), or None when the sync failed; a failure is
 	logged, shown, and rolled back.
 	``fetch`` replaces the registry call (``fetch(da_id) -> record``), for tests.
@@ -105,10 +106,11 @@ def sync_user_assignments(user: str, da_id: str, *, fetch=None) -> dict | None:
 	frappe.db.savepoint(_SAVEPOINT)
 	try:
 		record = (fetch or fetch_registry_record)(da_id)
+		# In this order: the DA Hierarchy node, then the RBAC assignment, then the Kebele assignment.
 		result = {
+			"hierarchy": _ensure_hierarchy(user, record),
 			"rbac": _ensure_rbac_assignment(user, record),
 			"kebele": _ensure_kebele_assignment(user, record),
-			"hierarchy": _ensure_hierarchy(user, record),
 		}
 	except Exception as exc:
 		frappe.db.rollback(save_point=_SAVEPOINT)

@@ -9,6 +9,9 @@ Superseded when a newer decision for the same DA replaces it. Only an Effective 
 a posting in force; a Flagged row is a pending decision that leaves the posting in force
 untouched until a Supervisor overrides it. The DA Registry keeps the posting of record;
 `registry_sync_state` says whether it has accepted this decision.
+
+An Effective row also moves its user's DA Hierarchy node to its Region, Zone, Woreda and
+Kebele (on insert and on any later save as Effective).
 """
 
 import frappe
@@ -19,6 +22,9 @@ from da_services.services.kebele_user_permissions import sync_user_permissions
 
 LIVE_STATES = ("Proposed", "Validated", "Flagged", "Effective")
 PENDING_STATES = ("Proposed", "Validated", "Flagged")
+HIERARCHY = "DA Hierarchy"
+# The area an Effective assignment copies onto its user's DA Hierarchy node.
+AREA_FIELDS = ("region", "zone", "woreda", "kebele")
 
 
 class DAKebeleAssignment(Document):
@@ -93,12 +99,29 @@ class DAKebeleAssignment(Document):
 			frappe.log_error(title=f"DA Kebele Assignment {self.name}: notification failed")
 
 	def on_update(self):
+		self._update_hierarchy()  # on insert too: Frappe runs on_update after after_insert
 		if self.flags.in_insert:
 			return  # after_insert has synced, after superseding
 		sync_user_permissions(self.user)
 		before = self.get_doc_before_save()
 		if before and before.user and before.user != self.user:
 			sync_user_permissions(before.user)
+
+	def _update_hierarchy(self):
+		"""An Effective assignment moves its user's DA Hierarchy node to its area: Region, Zone,
+		Woreda and Kebele. Saved (with the node's own hooks) only when something differs; a
+		user with no node is left alone."""
+		if self.state != "Effective" or not self.user:
+			return
+		name = frappe.db.get_value(HIERARCHY, {"user": self.user}, "name")
+		if not name:
+			return
+		node = frappe.get_doc(HIERARCHY, name)
+		area = {field: self.get(field) for field in AREA_FIELDS}
+		if all(node.get(field) == value for field, value in area.items()):
+			return
+		node.update(area)
+		node.save(ignore_permissions=True)
 
 	def _supersede_prior(self) -> list[str]:
 		"""Mark the rows this decision replaces Superseded; returns their names."""

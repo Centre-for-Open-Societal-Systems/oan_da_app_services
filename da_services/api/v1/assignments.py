@@ -174,7 +174,7 @@ def assign(**kwargs):
 	doc = frappe.new_doc("DA Kebele Assignment")
 	doc.user = b.get("user")
 	doc.kebele = b.get("kebele")
-	doc.state = "Effective"
+	doc.state = "Proposed"  # a decision to review; it is not in force until it becomes Effective
 	doc.mode = "Automatic"
 	doc.region = b.get("region")
 	doc.zone = b.get("zone")
@@ -185,4 +185,4 @@ def assign(**kwargs):
 	doc.insert()
 
 	data = _to_row(doc, _full_names({doc.user, doc.owner}), farmers_by_location([doc])[0])
-	return success_response(data=data, message="Assignment effective")
+	return success_response(data=data, message="Assignment proposed")
