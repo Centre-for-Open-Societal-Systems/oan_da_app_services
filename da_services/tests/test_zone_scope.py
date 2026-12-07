@@ -7,7 +7,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, now_datetime, today
 
 from da_services.services import constants as C
-from da_services.services import farmers, profile, tasks, visits
+from da_services.services import farmers, tasks, visits
 from da_services.tests.fixtures import (
 	as_user,
 	cleanup_test_rows,
@@ -147,7 +147,9 @@ class TestZoneScope(IntegrationTestCase):
 
 	# -- rows carry zone ------------------------------------------------------------
 
-	def test_visit_task_and_change_request_carry_zone_from_stamp(self):
+	def test_visit_and_task_carry_zone_from_stamp(self):
+		# The Desk profile change request carries no zone (user + change_items only), so zone
+		# stamping is asserted on the visit and the task, which still hold geo posting codes.
 		self.assertEqual(frappe.db.get_value("DA Visit", self.v1["name"], "zone"), "ET04-Z01")
 		with as_user(DA1):
 			t = tasks.create_task(
@@ -158,12 +160,6 @@ class TestZoneScope(IntegrationTestCase):
 				woreda="ET04-W01",
 			)
 		self.assertEqual(frappe.db.get_value("DA Task", t["name"], "zone"), "ET04-Z01")
-		with as_user(ZONE_SUP):  # the DA's Woreda Supervisor asks for them
-			req = profile.submit_change_request(
-				changes={"telegram": "+251911222333"}, reason="New Telegram number", da_id="DA-000001"
-			)
-		self.assertEqual(req["zone"], "ET04-Z01")
-		self.assertEqual(frappe.db.get_value("DA Profile Change Request", req["name"], "zone"), "ET04-Z01")
 
 	def test_follow_up_task_and_visit_inherit_zone(self):
 		_ctx(DA1)
@@ -215,7 +211,10 @@ class TestZoneScope(IntegrationTestCase):
 	def test_woreda_supervisor_does_not_see_other_zone(self):
 		self.assertEqual(self._visible("DA Visit", ZONE_SUP), {"DA-000001"})
 
-	def test_zone_grant_applies_to_tasks_links_and_change_requests(self):
+	def test_zone_grant_applies_to_tasks_and_links(self):
+		# The Desk profile change request has no geo columns, so it is no longer scoped by a
+		# Zone grant (its row visibility follows the User link / DA Hierarchy, not geography).
+		# Tasks and farmer links still carry zone, so the Zone grant is asserted on those.
 		with as_user(DA1):
 			tasks.create_task(
 				title="Mine",
@@ -231,21 +230,6 @@ class TestZoneScope(IntegrationTestCase):
 				"da_id": OTHER_DA,
 				"title": "Theirs",
 				"task_type": "Custom",
-				**{k: OTHER[k] for k in ("region", "zone", "woreda")},
-			}
-		).insert(ignore_permissions=True)
-		with as_user(ZONE_SUP):
-			profile.submit_change_request(
-				changes={"telegram": "+251911222444"}, reason="New Telegram number", da_id="DA-000001"
-			)
-		frappe.get_doc(
-			{
-				"doctype": "DA Profile Change Request",
-				"da_id": OTHER_DA,
-				"section": "Contact",
-				"status": "Pending Supervisor",
-				"requested_by": "Administrator",
-				"changes": "{}",
 				**{k: OTHER[k] for k in ("region", "zone", "woreda")},
 			}
 		).insert(ignore_permissions=True)
@@ -266,16 +250,10 @@ class TestZoneScope(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-		for dt in ("DA Task", "DA Profile Change Request", "DA Farmer Link"):
+		for dt in ("DA Task", "DA Farmer Link"):
 			self.assertEqual(self._visible(dt, ZONE_EXEC), {"DA-000001"}, dt)
 			self.assertEqual(self._visible(dt, OTHER_ZONE_EXEC), {OTHER_DA}, dt)
 			self.assertEqual(self._visible(dt, REGION_EXEC), {"DA-000001", OTHER_DA}, dt)
-
-		frappe.set_user(ZONE_EXEC)  # User Permissions scope get_list by the session user
-		with as_user(ZONE_EXEC):
-			rows, total = profile.list_change_requests()
-		self.assertEqual(total, 1)
-		self.assertEqual(rows[0]["da_id"], "DA-000001")
 
 	# -- single document --------------------------------------------------------------
 

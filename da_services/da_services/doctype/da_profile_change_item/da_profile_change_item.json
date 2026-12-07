@@ -1,6 +1,6 @@
 {
  "actions": [],
- "creation": "2026-12-07 12:00:00.000000",
+ "creation": "2026-12-07 18:12:10.042006",
  "doctype": "DocType",
  "editable_grid": 1,
  "engine": "InnoDB",
@@ -28,22 +28,21 @@
   },
   {
    "fieldname": "original_value",
-   "fieldtype": "Small Text",
+   "fieldtype": "Long Text",
    "in_list_view": 1,
    "label": "Original Value"
   },
   {
    "fieldname": "new_value",
-   "fieldtype": "Small Text",
+   "fieldtype": "Long Text",
    "in_list_view": 1,
    "label": "New Value",
    "reqd": 1
   }
  ],
- "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-07 19:30:39.416228",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Profile Change Item",

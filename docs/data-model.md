@@ -174,31 +174,29 @@ mock values until the registry contract lands); `supervisor` *(UI)* is still to 
 
 ### 4.4 DA Profile Change Request
 
-DA self-service edits (contact, demographics, household, qualifications) that need Woreda
-approval before they reach the registry (FSD 3.7).
+DA self-service / Supervisor-requested profile edits that need approval in DA Services before
+any registry push (FSD 3.7). Prefer Desk Workflow / Approvals; registry sync after `Approved`
+is deferred.
 
 | Field | Type | Notes |
 |---|---|---|
-| `da_id`, `requested_by` (User) | Data / Link | |
-| `section` | Select: Demographics / Contact / Household / Qualifications | self-service hub rows |
-| `changes` | JSON | `{field: {from, to}}` |
-| `attachments` | Table DA Attachment Row | evidence (certificate scans) |
-| `status` | Select: Pending / Approved / Rejected / Changes requested / Applied | `Applied` = pushed to registry |
-| `approver`, `decided_at`, `decision_note` | Link / Datetime / Small Text | |
-| `registry_sync` | Link DA Integration Event | push result |
-| `client_op_id`, `sync_state` | Data / Select | mobile origin |
+| `user` | Link User, required, indexed | The DA whose profile changes |
+| `da_id` | Read Only, required, indexed | Fetched from `user.username` |
+| `status` | Select: Pending / Approved / Rejected / Cancelled | Starts `Pending` |
+| `reason` | Long Text | |
+| `change_items` | Table **DA Profile Change Item** | Required; one row per property |
+| `registry_sync_state` | Select: Not sent / Queued / Accepted / Refused / Unavailable | Read-only outcome fields |
+| `registry_reference`, `registry_approval`, `registry_error*`, `uploaded_document_id`, `staging_file_*`, `push_attempts`, `last_push_at`, `last_checked_at`, `applied_at` | | Set when / after a registry push (deferred) |
+| `local_sync_state`, `local_sync_error` | | Location follow-up (DA RBAC grant move) |
+| `client_op_id` | Data, unique | Mobile idempotency |
 
----
+**DA Profile Change Item** (child): `section` (Contact / Qualifications / Identity / Location /
+Education records / Certificates / Family members / Photo), `property`, `original_value`,
+`new_value`.
 
-**Implemented (DA self-service profile):** `DA Profile Change Request` (`DA-PCR-{YYYY}-{#######}`)
-with `section` Contact / Qualifications, `changes` `{field: {from, to}}`, `status`
-Pending / Approved / Rejected / Changes requested / Applied / Cancelled, `region` / `woreda`
-copied from the DA's registry posting for scope, `approver`, `decided_at`, `decision_note`,
-`registry_sync_state` / `registry_reference` / `registry_error`, `applied_at`, unique
-`client_op_id`. Editable: mobile, email, language, photo, education tier, specialisation;
-Fayda-verified identity fields are locked. Approval is applied with
-`DARegistryClient.push_profile_update` (mock until the registry contract lands). The
-approval states follow 6.1 but are enforced in the controller, not a Frappe Workflow.
+No parent `section` / `changes` JSON / geo columns / L1–L2 / `requested_by` / `da_name` /
+`initiated_by_role`. Naming: `DA-PCR-{YYYY}-{#######}`. Transitions enforced in the
+controller (`Pending` → `Approved` | `Rejected` | `Cancelled`); rows are history (no delete).
 
 ### 4.5 DA Farmer Change Request *(UI)*
 
@@ -815,7 +813,7 @@ as relations to the projection doctypes for readability.
 | Doctype | DA | Supervisor | Executive | Admin | Comms |
 |---|---|---|---|---|---|
 | DA Agent Reference | own row read | Woreda read | Region read | read | – |
-| DA Profile Change Request | create/read own | read/decide Woreda | – | all | – |
+| DA Profile Change Request | create/read own | create/read (scope via User Permissions on `user`); decide via Workflow | read | all (incl. decide) | – |
 | DA Farmer Link, Visit, Task, Beneficiary | own create/read/write | Woreda read (+ manual link) | Region read | all | – |
 | DA Device Sync Operation / Conflict | own | Woreda read, flagged review | – | all | – |
 | DA Grievance Link | own create/read | Woreda read | Region counts | all | – |

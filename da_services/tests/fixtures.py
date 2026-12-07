@@ -299,6 +299,20 @@ def cleanup_test_data():
 		frappe.db.delete(doctype, {"farmer_id": ["like", "%TEST%"]})
 
 
+def _delete_profile_change_requests(filters: dict) -> None:
+	"""Delete the DA Profile Change Requests matching ``filters`` and their child change items.
+
+	``frappe.db.delete`` on the parent leaves child rows behind, so the request names are
+	read first and the ``DA Profile Change Item`` rows removed by parent. The Desk request
+	is keyed by ``owner`` / ``da_id`` / ``name`` only (there is no ``requested_by`` column).
+	"""
+	names = frappe.get_all("DA Profile Change Request", filters=filters, pluck="name")
+	if not names:
+		return
+	frappe.db.delete("DA Profile Change Item", {"parent": ["in", names]})
+	frappe.db.delete("DA Profile Change Request", {"name": ["in", names]})
+
+
 def cleanup_test_rows(
 	*,
 	users: list[str] | tuple[str, ...] = (),
@@ -320,7 +334,7 @@ def cleanup_test_rows(
 		frappe.db.delete("DA Gathering", {"da_id": ["in", da_ids]})
 		frappe.db.delete("DA Task", {"da_id": ["in", da_ids]})
 		frappe.db.delete("DA Farmer Link", {"da_id": ["in", da_ids]})
-		frappe.db.delete("DA Profile Change Request", {"da_id": ["in", da_ids]})
+		_delete_profile_change_requests({"da_id": ["in", da_ids]})
 		# Prefer user-scoped kebele deletes below so shared demo DA-IDs are not wiped.
 		if not users:
 			frappe.db.delete("DA Kebele Assignment", {"da_id": ["in", da_ids]})
@@ -335,7 +349,7 @@ def cleanup_test_rows(
 		frappe.db.delete("DA Gathering", {"assigned_by": ["in", users]})
 		frappe.db.delete("DA Notification", {"user": ["in", users]})
 		frappe.db.delete("DA RBAC Assignment", {"user": ["in", users]})
-		frappe.db.delete("DA Profile Change Request", {"requested_by": ["in", users]})
+		_delete_profile_change_requests({"owner": ["in", users]})
 		frappe.db.delete("DA Kebele Assignment", {"user": ["in", users]})
 
 

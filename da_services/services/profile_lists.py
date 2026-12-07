@@ -23,6 +23,7 @@ one-open-request-per-field rule of services/profile.py becomes one per record.
 from __future__ import annotations
 
 import io
+import json
 import re
 from datetime import date
 
@@ -450,9 +451,9 @@ _RECORD_FIELDS = ("education_level", "passout_year")
 def registry_change(doc, ref: DAReference, *, document_id: str | None, approver: str) -> SectionChange:
 	"""The registry change request for an approved request, built against the DA's live
 	record. ``document_id`` is the file this request uploaded (certificate or photo)."""
-	entry = next(iter(_changes(doc).values()))
+	entry = next(iter(diff_from_doc(doc).values()))
 	action = entry.get("action")
-	if doc.section == SECTION_PHOTO:
+	if request_section(doc) == SECTION_PHOTO:
 		rows = [
 			{
 				"internal_record_id": DA_PLACEHOLDER,
@@ -461,7 +462,7 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 			}
 		]
 		return SectionChange(doc.da_id, SECTION_IDENTITY, None, rows, approver, doc.name)
-	if doc.section == SECTION_FAMILY:
+	if request_section(doc) == SECTION_FAMILY:
 		row = {"link_internal_record_id": DA_PLACEHOLDER}
 		if action == "add":
 			row.update({"edit_action": "ADD", "internal_record_id": ""})
@@ -478,7 +479,7 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 				if ours in values:
 					row[theirs] = values[ours]
 		return SectionChange(doc.da_id, SECTION_DEPENDENT, DEPENDENT_REGISTER, [row], approver, doc.name)
-	if doc.section == SECTION_RECORDS:
+	if request_section(doc) == SECTION_RECORDS:
 		row = {"link_internal_record_id": DA_PLACEHOLDER}
 		if action == "add":
 			row.update({"edit_action": "ADD", "internal_record_id": ""})
@@ -517,16 +518,16 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 def already_applied(doc, ref: DAReference) -> bool:
 	"""True when the DA's live record already shows this request (an earlier attempt whose
 	answer was lost): a retry then marks it applied instead of sending it twice."""
-	entry = next(iter(_changes(doc).values()))
+	entry = next(iter(diff_from_doc(doc).values()))
 	action = entry.get("action")
-	if doc.section == SECTION_PHOTO:
+	if request_section(doc) == SECTION_PHOTO:
 		uploaded = doc.get("uploaded_document_id")
 		return (
 			(ref.photo_document_id is None)
 			if action == "remove"
 			else bool(uploaded) and ref.photo_document_id == uploaded
 		)
-	if doc.section == SECTION_CERTIFICATES:
+	if request_section(doc) == SECTION_CERTIFICATES:
 		record = next((q for q in ref.qualifications if q.get("id") == entry["record_id"]), None)
 		if not record:
 			return False
@@ -538,7 +539,7 @@ def already_applied(doc, ref: DAReference) -> bool:
 		return bool(uploaded) and uploaded in held and (action == "add" or removed not in held)
 	rows, key_id, keys = (
 		(ref.qualifications, "record_id", pf_keys_core())
-		if doc.section == SECTION_RECORDS
+		if request_section(doc) == SECTION_RECORDS
 		else (ref.dependents, "member_id", ("name", "relationship"))
 	)
 	if action == "delete":
@@ -550,8 +551,41 @@ def already_applied(doc, ref: DAReference) -> bool:
 	return bool(row) and all(_same(row.get(k), v) for k, v in to.items() if not k.endswith("_label"))
 
 
-def _changes(doc) -> dict:
-	return frappe.parse_json(doc.changes) if isinstance(doc.changes, str) else (doc.changes or {})
+def _read_cell(value):
+	"""A stored change-item value back as Python: parsed JSON, else the raw string."""
+	if value is None:
+		return None
+	if not isinstance(value, str):
+		return value
+	text = value.strip()
+	if not text:
+		return None
+	try:
+		return json.loads(text)
+	except ValueError, TypeError:
+		return text
+
+
+def request_section(doc) -> str | None:
+	"""The section of a change request, from its first change item."""
+	items = doc.get("change_items") or []
+	return items[0].get("section") if items else None
+
+
+def diff_from_doc(doc) -> dict:
+	"""Rebuild ``{property: entry}`` from a request's change items.
+
+	The inverse of ``change_items_from_diff`` (services/profile.py): ``original_value`` holds
+	the entry's ``from`` and ``new_value`` the rest of the entry (its ``to`` and any action or
+	labels), each JSON-decoded when it was stored as JSON.
+	"""
+	diff: dict = {}
+	for item in doc.get("change_items") or []:
+		rest = _read_cell(item.get("new_value"))
+		if not isinstance(rest, dict):
+			rest = {"to": rest}
+		diff[item.get("property")] = {"from": _read_cell(item.get("original_value")), **rest}
+	return diff
 
 
 # -- the file a request carries ----------------------------------------------------------------
@@ -646,7 +680,7 @@ def save_certificate(doc, entry: dict, *, document_id: str | None = None) -> Non
 
 def after_applied(doc) -> None:
 	"""The registry applied a certificate request: its details now name the registry document."""
-	if doc.section == SECTION_CERTIFICATES and doc.get("uploaded_document_id"):
+	if request_section(doc) == SECTION_CERTIFICATES and doc.get("uploaded_document_id"):
 		frappe.db.set_value(
 			CERTIFICATE,
 			{"change_request": doc.name},

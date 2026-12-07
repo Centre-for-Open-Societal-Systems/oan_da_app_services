@@ -9,10 +9,8 @@
  "field_order": [
   "user",
   "da_id",
-  "da_name",
   "status",
   "col_main",
-  "requested_by",
   "reason",
   "sec_changes",
   "change_items",
@@ -57,14 +55,6 @@
    "search_index": 1
   },
   {
-   "description": "The DA's name in the registry when the request was sent (for lists; the registry stays the source).",
-   "fieldname": "da_name",
-   "fieldtype": "Data",
-   "in_list_view": 1,
-   "label": "DA Name",
-   "read_only": 1
-  },
-  {
    "default": "Pending",
    "fieldname": "status",
    "fieldtype": "Select",
@@ -80,15 +70,8 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "requested_by",
-   "fieldtype": "Link",
-   "label": "Requested By",
-   "options": "User",
-   "read_only": 1
-  },
-  {
    "fieldname": "reason",
-   "fieldtype": "Small Text",
+   "fieldtype": "Long Text",
    "label": "Reason"
   },
   {
@@ -224,7 +207,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-07 17:37:48.683028",
+ "modified": "2026-12-07 19:32:02.884977",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Profile Change Request",
@@ -260,9 +243,19 @@
    "role": "Supervisor"
   },
   {
+   "if_owner": 1,
+   "role": "Supervisor",
+   "write": 1
+  },
+  {
    "create": 1,
    "read": 1,
    "role": "Development Agent"
+  },
+  {
+   "if_owner": 1,
+   "role": "Development Agent",
+   "write": 1
   },
   {
    "read": 1,

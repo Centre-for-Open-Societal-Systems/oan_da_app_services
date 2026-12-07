@@ -13,25 +13,25 @@ POST /api/v1/da-services/profile/photo                          multipart: file,
 POST /api/v1/da-services/profile/photo/remove                   {reason, da_id}
 GET  /api/v1/da-services/profile/change-requests/<id>/file      the file a certificate / photo request carries
 POST /api/v1/da-services/profile/change-requests                {changes {field: value}, reason, client_op_id, da_id}
-GET  /api/v1/da-services/profile/change-requests                ?status=a,b&woreda=a,b&section=&da_id=&mine=1&no_supervisor_found=1&limit=&start=
+GET  /api/v1/da-services/profile/change-requests                ?status=a,b&da_id=&mine=1&limit=&start=
 GET  /api/v1/da-services/profile/change-requests/<id>
 POST /api/v1/da-services/profile/change-requests/<id>/cancel
-POST /api/v1/da-services/profile/change-requests/<id>/decide    {decision: Approve | Reject | Request changes, note}
+POST /api/v1/da-services/profile/change-requests/<id>/decide    {decision: Approve | Reject, note}
 POST /api/v1/da-services/profile/change-requests/bulk-decide    {ids: [...], decision, note}  (at most 20)
 POST /api/v1/da-services/profile/change-requests/<id>/sync-local Administrator (failed local update of a transfer)
-POST /api/v1/da-services/profile/change-requests/<id>/retry     Administrator
-POST /api/v1/da-services/profile/change-requests/<id>/close     Administrator {note}
+POST /api/v1/da-services/profile/change-requests/<id>/retry     (registry sync deferred)
+POST /api/v1/da-services/profile/change-requests/<id>/close     (Closed status removed)
 
-A Supervisor asks for a change on a DA of their Woreda (``da_id``). Every section can be changed: Contact, Qualifications,
-Identity and Location (services/profile_fields.py). A change reaches the DA Registry only
-after the Woreda Supervisor (level 1) and then an OAN Administrator (level 2) approve it,
-and it is sent in the Administrator's request with the Administrator's token.
+A Supervisor asks for a change on a DA of their Woreda (``da_id``). Edits are stored as
+``user`` + child ``change_items``. Desk statuses: Pending, Approved, Rejected, Cancelled.
+Approvals / site Workflow (or ``decide``) move status; registry sync after Approved is
+owned separately and is not done on decide.
 
 Every change request in an answer says what the caller may do with it (``can_decide``,
-``allowed_decisions``, ``can_cancel``, ``can_retry``, ``can_close``, ``can_sync_local``).
-Refusals a screen treats differently have their own ``code``: ``ALREADY_DECIDED`` (reload
-the request), ``OPEN_REQUEST_EXISTS``, ``NOTHING_TO_CHANGE``, and ``VALIDATION_ERROR``
-with ``details {field: message}`` when one field's value is not acceptable.
+``allowed_decisions``, ``can_cancel``, ``can_sync_local``). Refusals a screen treats
+differently have their own ``code``: ``ALREADY_DECIDED`` (reload the request),
+``OPEN_REQUEST_EXISTS``, ``NOTHING_TO_CHANGE``, and ``VALIDATION_ERROR`` with
+``details {field: message}`` when one field's value is not acceptable.
 """
 
 from __future__ import annotations
@@ -46,10 +46,8 @@ from oan_auth_service.api.utils import error_response, handle_api_errors, succes
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields, truthy
 from da_services.integrations.da_registry.client import DARegistryNotConfigured
-from da_services.services import constants as C
 from da_services.services import profile as svc
 from da_services.services import profile_lists
-from da_services.utils.permissions import require_permission
 
 
 def coded_refusals(endpoint):
@@ -148,12 +146,7 @@ def _upload(field: str = "file") -> tuple[str, bytes]:
 
 def _created(out: dict) -> dict:
 	frappe.response["http_status_code"] = 201
-	message = (
-		"Change request sent to an OAN Administrator"
-		if out["initiated_by_role"] == C.ROLE_SUPERVISOR
-		else "Change request sent to your Woreda supervisor"
-	)
-	return success_response(data=out, message=message)
+	return success_response(data=out, message="Change request submitted")
 
 
 @route(
@@ -166,7 +159,6 @@ def _created(out: dict) -> dict:
 @handle_api_errors
 @coded_refusals
 def qualification_change(**kwargs):
-	require_permission("DA Profile Change Request", "create")
 	b = request_fields(
 		kwargs, "action", "record_id", "values", "reason", "client_op_id", "da_id", json_keys=("values",)
 	)
@@ -189,7 +181,6 @@ def qualification_change(**kwargs):
 @handle_api_errors
 @coded_refusals
 def family_change(**kwargs):
-	require_permission("DA Profile Change Request", "create")
 	b = request_fields(
 		kwargs, "action", "member_id", "values", "reason", "client_op_id", "da_id", json_keys=("values",)
 	)
@@ -209,7 +200,6 @@ def family_change(**kwargs):
 @frappe.whitelist()
 @handle_api_errors
 def certificates(**kwargs):
-	require_permission("DA Certificate", "read")
 	q = request_fields(kwargs, "da_id")
 	return success_response(data=svc.list_certificates(q.get("da_id")))
 
@@ -221,7 +211,6 @@ def certificates(**kwargs):
 @handle_api_errors
 @coded_refusals
 def certificate_upload(**kwargs):
-	require_permission("DA Profile Change Request", "create")
 	filename, content = _upload()
 	b = request_fields(
 		kwargs,
@@ -259,7 +248,6 @@ def certificate_upload(**kwargs):
 @handle_api_errors
 @coded_refusals
 def certificate_remove(**kwargs):
-	require_permission("DA Profile Change Request", "create")
 	b = request_fields(kwargs, "record_id", "document_id", "reason", "client_op_id", "da_id")
 	return _created(
 		svc.submit_certificate_removal(
@@ -277,7 +265,6 @@ def certificate_remove(**kwargs):
 @handle_api_errors
 @coded_refusals
 def photo_upload(**kwargs):
-	require_permission("DA Profile Change Request", "create")
 	filename, content = _upload()
 	b = request_fields(kwargs, "reason", "client_op_id", "da_id")
 	return _created(
@@ -296,7 +283,6 @@ def photo_upload(**kwargs):
 @handle_api_errors
 @coded_refusals
 def photo_remove(**kwargs):
-	require_permission("DA Profile Change Request", "create")
 	b = request_fields(kwargs, "reason", "client_op_id", "da_id")
 	return _created(
 		svc.submit_photo(
@@ -317,7 +303,6 @@ def photo_remove(**kwargs):
 @handle_api_errors
 def request_file(request_id: str):
 	"""A raw download, not a JSON envelope (see api/v1/surveys.py export_responses)."""
-	require_permission("DA Profile Change Request", "read")
 	filename, content, content_type = svc.request_file(request_id)
 	frappe.response["type"] = "download"
 	frappe.response["filename"] = filename
@@ -331,7 +316,6 @@ def request_file(request_id: str):
 @handle_api_errors
 @coded_refusals
 def submit(**kwargs):
-	require_permission("DA Profile Change Request", "create")
 	b = request_fields(kwargs, "changes", "reason", "client_op_id", "da_id", json_keys=("changes",))
 	out = svc.submit_change_request(
 		changes=b.get("changes") or {},
@@ -339,31 +323,20 @@ def submit(**kwargs):
 		client_op_id=b.get("client_op_id"),
 		da_id=b.get("da_id"),
 	)
-	message = (
-		"Change request sent to an OAN Administrator"
-		if out["initiated_by_role"] == C.ROLE_SUPERVISOR
-		else "Change request sent to your Woreda supervisor"
-	)
-	return success_response(data=out, message=message)
+	return success_response(data=out, message="Change request submitted")
 
 
 @route("/profile/change-requests", methods=("GET",), summary="Profile change requests in my scope")
 @frappe.whitelist()
 @handle_api_errors
 def list_requests(**kwargs):
-	require_permission("DA Profile Change Request", "read")
-	q = request_fields(
-		kwargs, "status", "da_id", "woreda", "section", "mine", "no_supervisor_found", "limit", "start"
-	)
+	q = request_fields(kwargs, "status", "da_id", "mine", "limit", "start")
 	limit = int(q.get("limit") or 50)
 	start = int(q.get("start") or 0)
 	rows, total = svc.list_change_requests(
 		status=q.get("status"),
 		da_id=q.get("da_id"),
-		woreda=q.get("woreda"),
-		section=q.get("section"),
 		mine=truthy(q.get("mine")),
-		no_supervisor_found=truthy(q.get("no_supervisor_found")),
 		limit=limit,
 		start=start,
 	)
@@ -374,7 +347,6 @@ def list_requests(**kwargs):
 @frappe.whitelist()
 @handle_api_errors
 def get_request(request_id: str):
-	require_permission("DA Profile Change Request", "read")
 	return success_response(data=svc.get_change_request(request_id))
 
 
@@ -383,14 +355,13 @@ def get_request(request_id: str):
 @handle_api_errors
 @coded_refusals
 def cancel(request_id: str):
-	require_permission("DA Profile Change Request", "create")
 	return success_response(data=svc.cancel_change_request(request_id), message="Change request cancelled")
 
 
 @route(
 	"/profile/change-requests/<request_id>/decide",
 	methods=("POST",),
-	summary="Level 1 (Woreda Supervisor) or level 2 (OAN Administrator) decision",
+	summary="Approve or reject a Pending change request",
 )
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
@@ -417,13 +388,12 @@ def bulk_decide(**kwargs):
 @route(
 	"/profile/change-requests/<request_id>/retry",
 	methods=("POST",),
-	summary="Administrator: send a request the DA Registry did not apply again",
+	summary="Registry sync retry (deferred; not available yet)",
 )
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 @coded_refusals
 def retry(request_id: str):
-	require_permission("DA Profile Change Request", "write")
 	out = svc.retry_registry_push(request_id)
 	return success_response(data=out, message=svc.decision_message(out))
 
@@ -437,7 +407,6 @@ def retry(request_id: str):
 @handle_api_errors
 @coded_refusals
 def sync_local(request_id: str):
-	require_permission("DA Profile Change Request", "write")
 	out = svc.sync_local_after_transfer(request_id)
 	done = out.get("local_sync_state") == "Done"
 	return success_response(
@@ -448,13 +417,12 @@ def sync_local(request_id: str):
 @route(
 	"/profile/change-requests/<request_id>/close",
 	methods=("POST",),
-	summary="Administrator: close a request the DA Registry did not apply",
+	summary="Close a change request (Closed status removed)",
 )
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 @coded_refusals
 def close(request_id: str, **kwargs):
-	require_permission("DA Profile Change Request", "write")
 	b = request_fields(kwargs, "note")
 	out = svc.close_change_request(request_id, note=b.get("note"))
 	return success_response(data=out, message=svc.decision_message(out))

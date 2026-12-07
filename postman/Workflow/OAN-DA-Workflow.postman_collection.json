@@ -168,8 +168,8 @@
         "value": "application/json"
        }
       ],
-      "url": "{{base_url}}/api/v1/da-services/approvals?reference_doctype=DA Profile Change Request,DA Kebele Assignment&workflow_state=Pending Supervisor",
-      "description": "reference_doctype and workflow_state are multi-select: comma-separated, a JSON array, or repeated."
+      "url": "{{base_url}}/api/v1/da-services/approvals?reference_doctype=DA Profile Change Request,DA Kebele Assignment&workflow_state=Pending",
+      "description": "reference_doctype and workflow_state are multi-select: comma-separated, a JSON array, or repeated. PCR Workflow states: Pending / Approved / Rejected / Cancelled."
      },
      "event": [
       {
@@ -189,7 +189,7 @@
          "  });",
          "});",
          "if ((body.data || []).length) { pm.collectionVariables.set(\"workflow_action_id\", body.data[0].name); }",
-         "pm.test(\"only the asked states\", function () { (body.data || []).forEach(function (i) { pm.expect(i.workflow_state).to.eql(\"Pending Supervisor\"); }); });"
+         "pm.test(\"only the asked states\", function () { (body.data || []).forEach(function (i) { pm.expect(i.workflow_state).to.eql(\"Pending\"); }); });"
         ]
        }
       }

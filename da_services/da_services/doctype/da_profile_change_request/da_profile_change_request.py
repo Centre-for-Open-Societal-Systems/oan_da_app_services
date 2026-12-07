@@ -3,34 +3,31 @@
 
 """DA Profile Change Request: profile edits approved by site Workflow.
 
-States (Workflow owns transitions; Desk / Approvals call apply_workflow):
+Desk statuses (Workflow / Approvals via apply_workflow):
 
-    Pending Supervisor ──Approve──▶ Pending Administrator ──Approve──▶ Approved
-            │                               │                              │
-            ├─Reject─▶ Rejected             ├─Reject─▶ Rejected            └─▶ (registry sync enqueue later)
-            └─Cancel─▶ Cancelled            └─Cancel─▶ Cancelled
+    Pending ──Approve──▶ Approved
+       │
+       ├─Reject─▶ Rejected
+       └─Cancel─▶ Cancelled
 
-A Supervisor's own request may start at Pending Administrator. Registry sync / BG enqueue is
-temporarily skipped (see ``profile_registry_sync.REGISTRY_SYNC_ENABLED``). Rows are history
-and are never deleted.
+Registry sync after Approved is owned separately and is not hooked here.
+Rows are history and are never deleted.
 """
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
 
-PENDING_SUPERVISOR = "Pending Supervisor"
-PENDING_ADMINISTRATOR = "Pending Administrator"
+PENDING = "Pending"
 APPROVED = "Approved"
 REJECTED = "Rejected"
 CANCELLED = "Cancelled"
 
-PENDING_STATES = (PENDING_SUPERVISOR, PENDING_ADMINISTRATOR)
-# Still blocks a second change for the same field until the registry has applied it.
-OPEN_STATES = (PENDING_SUPERVISOR, PENDING_ADMINISTRATOR, APPROVED)
+PENDING_STATES = (PENDING,)
+# Blocks a second change for the same field until the registry has applied it.
+OPEN_STATES = (PENDING, APPROVED)
 TRANSITIONS = {
-	PENDING_SUPERVISOR: {PENDING_ADMINISTRATOR, REJECTED, CANCELLED},
-	PENDING_ADMINISTRATOR: {APPROVED, REJECTED, CANCELLED},
+	PENDING: {APPROVED, REJECTED, CANCELLED},
 	APPROVED: set(),
 	REJECTED: set(),
 	CANCELLED: set(),
@@ -52,8 +49,6 @@ class DAProfileChangeRequest(Document):
 		if self.is_new():
 			if self.status not in PENDING_STATES:
 				frappe.throw(_("A new change request must start waiting for a decision."))
-			if not self.change_items:
-				frappe.throw(_("Add at least one change row."), frappe.ValidationError)
 			return
 		before = self.get_doc_before_save()
 		if before and before.status != self.status and self.status not in TRANSITIONS.get(before.status, ()):
@@ -62,17 +57,6 @@ class DAProfileChangeRequest(Document):
 					self.name, before.status, self.status
 				)
 			)
-
-	def on_update(self):
-		before = self.get_doc_before_save()
-		if not before or before.status == self.status:
-			return
-		if self.status != APPROVED:
-			return
-		# Hook kept for when registry sync is re-enabled (no-op while flag is False).
-		from da_services.services.profile_registry_sync import enqueue_registry_sync
-
-		enqueue_registry_sync(self.name)
 
 	def on_trash(self):
 		frappe.throw(_("Change requests are history; cancel or reject them instead of deleting."))

@@ -514,18 +514,18 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 |---|---|---|
 | Header, stats, learning summary | `GET /profile/my_profile` | Registry projection + ours (certificates, kebeles) + Agrilearn mirror |
 | Photo, Education & Professional records (certificates), family members | `GET /profile/my_profile` (`photo`, `qualifications[]` with the `name` and `document_id` of each certificate, `family_members[]`); the link to a certificate, when the DA opens it: `GET /profile/documents/{document_id}` | DA Registry (#66) |
-| Change photo, education records, certificates, family members | `POST /profile/photo`, `/profile/photo/remove`, `/profile/qualifications`, `/profile/certificates`, `/profile/certificates/remove`, `/profile/family-members`; pending and verified certificates: `GET /profile/certificates` → same two approvals → DA Registry | ours: DA Profile Change Request, DA Certificate |
-| Edit profile (Contact incl. home address, Qualifications, Identity, Location; lists/photo) | `POST /profile/change-requests {changes, reason, da_id?}` → Workflow/Approvals to `Approved` → background registry sync (`docs/da-registry-integration.md`). Child `change_items`; `user` + fetched `da_id`. | ours: DA Profile Change Request + DA Profile Change Item |
+| Change photo, education records, certificates, family members | `POST /profile/photo`, `/profile/photo/remove`, `/profile/qualifications`, `/profile/certificates`, `/profile/certificates/remove`, `/profile/family-members`; pending and verified certificates: `GET /profile/certificates` → Workflow/Approvals (or decide) → `Approved` / `Rejected`; registry sync deferred | ours: DA Profile Change Request, DA Certificate |
+| Edit profile (Contact incl. home address, Qualifications, Identity, Location; lists/photo) | `POST /profile/change-requests {changes, reason, da_id?}` → status `Pending` → Workflow/Approvals preferred (or `POST …/decide` Approve\|Reject) → `Approved` / `Rejected`. Registry sync not on decide (`docs/da-registry-integration.md`). Storage: `user` + fetched `da_id` + child `change_items` (`section`, `property`, `original_value`, `new_value`). List: `?status=&da_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
 | Certificates | `GET /profile/certificates`, `POST /profile/certificates` (multipart) → `pending`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
 | Leave | `GET /profile/leave` → balances + history; `POST /profile/leave-requests {leave_type, from_date, to_date, reason, coverage}` | ours: DA Leave Balance, DA Leave Request (6.3) |
 | Attendance punch | `GET /attendance-punches/today` → `{next_action, id, punched_date, punched_time}`; `POST /attendance-punches {action, punched_date, punched_time, region?, zone?, woreda?, kebele?, lat?, lng?}` message-only; `GET /attendance-punches?user=&from_date=&to_date=` → daily rows with `user_name`, `kebele`, `check_in`/`check_out`, `hours_logged` | ours: DA Attendance Punch |
 
-Supervisor-side approvals for all of the above are the `ApprovalRequest` queue (`/approvals`): `kind
-(Onboarding | Profile change | Assignment | Specialization)`, `data[] {label, value, verified}`, `trail[]`,
-decisions approve / changes / reject with a note (min 5 chars). Onboarding is Registry; the other three are
-ours → `GET /approvals?kind&status&kebele`, `POST /approvals/{id}/decide {decision, note}` using the approval
-workflow pattern (data-model 6.1).
+Prefer Desk **Workflow / Approvals** for profile change decisions (`GET /approvals`,
+`POST /approvals/action`, `docs/workflow-actions-integration.md`). PCR statuses are
+`Pending` / `Approved` / `Rejected` / `Cancelled` only. Legacy
+`POST /profile/change-requests/{id}/decide {decision: Approve|Reject, note}` mirrors the same
+moves (reject note min 5 chars); it does not sync to the DA Registry.
 
 ### Attendance punches
 
