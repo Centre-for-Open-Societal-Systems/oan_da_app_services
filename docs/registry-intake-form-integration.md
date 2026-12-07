@@ -5,8 +5,6 @@
 | `GET /api/v1/da-services/registry_intake_form?form_name=<name>` | The form, exactly as the staff host renders it | `intake-form-metadata/render_intake_form` |
 | `POST /api/v1/da-services/registry_intake_form` | Save one section into a draft | `intake-form-data/save_intake_form_submission` |
 | `POST /api/v1/da-services/registry_intake_form/finalize` | Send the draft for approval | `intake-form-data/finalize_intake_form_submission` |
-| `GET /api/v1/da-services/registry_intake_form/search?form_name=&search_text=` | Search the form's own register | `register-data/search_in_a_register` |
-| `GET /api/v1/da-services/registry_intake_form/section_records?form_name=&subject_record_id=&section_register_id=` | The rows one register record has on a register of the form | `register-data/get_section_records` |
 
 The form is picked by `form_name`; its host, `register_id` and `form_id` come
 from **DA Services Settings**. Supported today: `livestock`.
@@ -76,8 +74,11 @@ POST /api/v1/da-services/registry_intake_form
   field names of its widgets.
 - A list section (`is_list`) belongs to another register. Each of its rows sends
   `link_internal_record_id`: the `internal_record_id` of the form's own register
-  row, read from the first save's `section_payloads[].records[]` (the entry whose
+  row, read from the newest save's `section_payloads[].records[]` (the entry whose
   `section_register_id` is the form's `register_id`).
+- The sections of the form's own register (same `section_register_id` as the
+  form's `register_id`) are one registry row: each save of one sends the whole
+  row so far plus that row's `internal_record_id`.
 - `data` is the staff save payload unchanged. The registry validates the rows
   (required fields, patterns, catalog values); its refusal comes back as 502 with
   the registry's message.
@@ -91,34 +92,17 @@ POST /api/v1/da-services/registry_intake_form/finalize
 
 Marks the draft FINAL and pending approval. `data` is the staff payload unchanged.
 
-## Read what the register already holds
+## A form is a new record
 
-A form about one subject (a farmer) starts from their records. Two reads, both with the Settings `register_id`:
-
-```http
-GET /api/v1/da-services/registry_intake_form/search?form_name=livestock&search_text=FR-0000000000
-```
-
-The first 100 hits of the form's own register for the text; `data` is the staff payload unchanged. A hit
-carries `internal_record_id` and `display_fields`, not the full row. The staff search is a text search, so the
-caller keeps only the hits it meant (the frontend also checks the id on the row it reads back).
-
-```http
-GET /api/v1/da-services/registry_intake_form/section_records
-    ?form_name=livestock&subject_record_id=<internal_record_id>&section_register_id=<register id>
-```
-
-The rows that record has on one register of the form. `section_register_id` is a section's
-`section_register_id` from the rendered form: the form's own register gives the record itself, a list
-section's register gives the rows linked to it (a farmer's animals). `data` is the staff payload unchanged.
-
-Submissions that are not approved yet are not read by these routes.
+Every submission is a new intake record for the farmer picked. Nothing is read back from the registry
+to fill the form: the farmer is picked from the Farmer Registry list (`GET /farmers`), and the animal
+pickers of the later sections offer the animals entered in the same form.
 
 ## Errors
 
 | HTTP | `error_code` | When |
 | --- | --- | --- |
-| 400 | — | `form_name` missing or not supported; save without `section_id`, `section_register_id` or a non-empty list of row objects; finalize without `submission_id`; search without `search_text`; section records without `subject_record_id` or `section_register_id` (no registry call) |
+| 400 | — | `form_name` missing or not supported; save without `section_id`, `section_register_id` or a non-empty list of row objects; finalize without `submission_id` (no registry call) |
 | 401 | `UNAUTHORIZED` | `Authorization` or `X-CSRF-Token` missing, or the staff host refused them (401/403, e.g. "CSRF token missing or invalid"). Sign in again with `POST /sso/login`. |
 | 500 | `REGISTRY_NOT_CONFIGURED` | A Settings field for that form is blank; the message names it |
 | 502 | `BAD_GATEWAY` | Staff answered another 4xx or a non-SUCCESS envelope, or a save/finalize returned no `submission_id` |
