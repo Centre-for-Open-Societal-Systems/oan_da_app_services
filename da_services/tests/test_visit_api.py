@@ -755,7 +755,6 @@ class TestVisitAPI(IntegrationTestCase):
 				blank,
 			)
 
-
 	# -- DA-44: weekly activity report -----------------------------------------------
 
 	def test_evidence_is_validated_before_storage(self):
