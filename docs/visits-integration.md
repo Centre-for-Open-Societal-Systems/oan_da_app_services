@@ -108,6 +108,8 @@ Visit evidence is **Garage (S3) only** via `da_services.services.storage` and **
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/farmers/<farmer_id>/advisory` | A farmer's Advisory questions and answers (below) |
+| GET | `/farmers/<farmer_id>/attachments` | All visit documents of a farmer, any scope (below) |
+| GET | `/farmers/<farmer_id>/attachments/<attachment_id>/view` | Open one of those documents inline from Garage |
 
 ## `GET /farmers/<farmer_id>/advisory`
 
@@ -128,6 +130,31 @@ visit and whatever the caller's kebele or role: this endpoint applies no DA Visi
 User Permissions or role check. Rows are found by the parent `DA Visit.farmer_id`. An Advisory
 visit with no questions gives no row. A blank `farmer_id` is a validation error.
 `GET /visits` does not carry the questions; `GET /visits/<id>` does (`advisory_qa[]`).
+
+## `GET /farmers/<farmer_id>/attachments`
+
+Farmer profile: **all** documents attached to any visit of this farmer — not only the
+caller's visits, and not only visits in the caller's scope. This is the farmer-wide
+evidence list; the per-visit list (`GET /visits/<id>/attachments`) stays visit-scoped.
+Rows are newest first and carry the same fields as a visit attachment plus `visit_id`
+and `farmer_id`. `file` is always an `s3://` Garage pointer; view streams via
+`storage.read_bytes` (no Frappe File lookup):
+
+```json
+{ "id": "a1b2c3d4e5", "name": "plot.png", "file": "s3://bucket/key-plot.png", "kind": "Crop",
+  "content_hash": "...", "captured_at": "2026-11-19T09:15:00", "gps": {"lat": 9.1, "lng": 37.5},
+  "sync_state": "Accepted", "view_url": "/api/v1/da-services/visits/.../attachments/.../view",
+  "visit_id": "DA-VIS-2026-0000001", "farmer_id": "FRM-000101" }
+```
+
+Query: `limit` (default 50, max 500), `start`. Meta: `{ total, limit, start }` (`total` is
+the returned page length). Like Advisory, this endpoint applies no DA Visit Role DocPerm,
+User Permissions or role check; rows are found by the parent `DA Visit.farmer_id`. A blank
+`farmer_id` is a validation error; a farmer with no visit documents gives an empty list.
+
+Open one inline: `GET /farmers/<farmer_id>/attachments/<attachment_id>/view` (`id` from the
+list; the id must belong to a visit of this farmer, otherwise 404). Content-Disposition is
+always `inline` — there is no download query. Bytes come from Garage only.
 
 ## Related
 

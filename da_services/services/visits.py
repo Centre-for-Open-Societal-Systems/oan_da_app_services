@@ -557,6 +557,73 @@ def read_attachment(visit_id: str, attachment_name: str) -> tuple[dict, bytes]:
 	return _attachment_dict(row, visit_id=doc.name), content
 
 
+def list_farmer_attachments(farmer_id: str, *, limit: int = 50, start: int = 0) -> list[dict]:
+	"""Every visit document of a farmer, newest first, whoever planned the visit.
+
+	No DocPerm / User Permission / role filter (same farmer-profile contract as Advisory).
+	Each row carries ``visit_id`` and ``farmer_id`` alongside the attachment fields.
+	"""
+	visit_names = frappe.get_all("DA Visit", filters={"farmer_id": farmer_id}, pluck="name")
+	if not visit_names:
+		return []
+	rows = frappe.get_all(
+		"DA Visit Attachment",
+		filters={"parent": ("in", visit_names), "parenttype": "DA Visit", "parentfield": "attachments"},
+		fields=[
+			"name",
+			"file",
+			"kind",
+			"content_hash",
+			"captured_at",
+			"gps_lat",
+			"gps_lng",
+			"sync_state",
+			"parent",
+		],
+		order_by="captured_at desc, creation desc",
+		limit_page_length=max(1, min(int(limit), 500)),
+		limit_start=max(0, int(start)),
+	)
+	return [
+		{**_attachment_dict(r, visit_id=r.parent), "visit_id": r.parent, "farmer_id": farmer_id} for r in rows
+	]
+
+
+def read_farmer_attachment(farmer_id: str, attachment_id: str) -> tuple[dict, bytes, str]:
+	"""A farmer's visit document by id, regardless of visit scope (Garage bytes only)."""
+	row = frappe.db.get_value(
+		"DA Visit Attachment",
+		attachment_id,
+		[
+			"name",
+			"file",
+			"kind",
+			"content_hash",
+			"captured_at",
+			"gps_lat",
+			"gps_lng",
+			"sync_state",
+			"parent",
+		],
+		as_dict=True,
+	)
+	if not row or frappe.db.get_value("DA Visit", row.parent, "farmer_id") != farmer_id:
+		raise frappe.DoesNotExistError(
+			_("Document {0} not found for farmer {1}.").format(attachment_id, farmer_id)
+		)
+	content = storage.read_bytes(row.file)
+	if content is None:
+		raise frappe.DoesNotExistError(
+			_("Document {0} not found for farmer {1}.").format(attachment_id, farmer_id)
+		)
+	meta = {
+		**_attachment_dict(row, visit_id=row.parent),
+		"visit_id": row.parent,
+		"farmer_id": farmer_id,
+	}
+	return meta, content, evidence_content_type(row.file)
+
+
 def evidence_file_name(file_pointer: str | None) -> str:
 	"""Original basename from an `s3://.../{uuid}-{name}` Garage pointer."""
 	if not file_pointer:
