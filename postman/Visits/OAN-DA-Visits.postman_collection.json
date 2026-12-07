@@ -61,6 +61,10 @@
       "value": ""
     },
     {
+      "key": "attachment_id",
+      "value": ""
+    },
+    {
       "key": "client_op_id",
       "value": ""
     },
@@ -917,15 +921,17 @@
                   "pm.test(\"Attachment upload returns 200 or 201\", function () {",
                   "  pm.expect([200, 201]).to.include(pm.response.code);",
                   "});",
-                  "const body = pm.response.json();",
-                  "if (body && body.data && body.data.name) {",
-                  "  pm.environment.set(\"attachment_name\", body.data.name);",
+                  "var uploadBody = (pm.response.json() || {}).data || {};",
+                  "var attachmentId = uploadBody.id;",
+                  "if (attachmentId) {",
+                  "  pm.collectionVariables.set(\"attachment_id\", attachmentId);",
+                  "  if (pm.environment.name) pm.environment.set(\"attachment_id\", attachmentId);",
                   "}",
-                  "if (body && body.data && body.data.view_url) {",
-                  "  pm.environment.set(\"attachment_view_url\", body.data.view_url);",
-                  "}",
-                  "pm.test(\"Attachment payload has view_url\", function () {",
-                  "  pm.expect(body.data.view_url).to.be.a(\"string\").and.include(\"/attachments/\");",
+                  "pm.test(\"Attachment is Garage s3:// with view_url\", function () {",
+                  "  pm.expect(uploadBody.file).to.be.a(\"string\").and.match(/^s3:\\/\\//);",
+                  "  pm.expect(uploadBody.view_url).to.be.a(\"string\").and.include(\"/attachments/\");",
+                  "  pm.expect(uploadBody.id).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(uploadBody.name).to.be.a(\"string\").and.not.empty;",
                   "});"
                 ]
               }
@@ -978,7 +984,46 @@
               ]
             },
             "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments",
-            "description": "multipart/form-data. Rate limit: 60/min per user. Accepted: JPG/PNG/WEBP/PDF/MP3 (voice). CLI uses fixtures/plot.png; in Postman Desktop pick a local file if needed.\n\nStores the blob in Frappe private File or Garage (S3) per DA Storage Settings.use_external_storage. Response includes view_url for open/download."
+            "description": "multipart/form-data. Returns `{id, name, file s3://…, view_url, …}`. Garage only via DA Storage Settings (fail closed if incomplete). Rate limit: 60/min per user. CLI uses fixtures/plot.png; in Postman Desktop pick a local file if needed."
+          },
+          "response": []
+        },
+        {
+          "name": "List attachments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List attachments returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var listRows = (pm.response.json() || {}).data || [];",
+                  "pm.test(\"List rows are Garage evidence\", function () {",
+                  "  pm.expect(listRows).to.be.an(\"array\").that.is.not.empty;",
+                  "  pm.expect(listRows[0].file).to.match(/^s3:\\/\\//);",
+                  "  pm.expect(listRows[0].id).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(listRows[0].name).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "if (listRows[0] && listRows[0].id) {",
+                  "  pm.collectionVariables.set(\"attachment_id\", listRows[0].id);",
+                  "  if (pm.environment.name) pm.environment.set(\"attachment_id\", listRows[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments",
+            "description": "Evidence on the visit. Each row has `id` (view path), `name` (display file name), `file` (`s3://…`), and `view_url`. Same shape as upload and GET visit `attachments[]`."
           },
           "response": []
         },
@@ -1008,8 +1053,58 @@
                 "value": "*/*"
               }
             ],
-            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments/{{attachment_name}}/view",
-            "description": "Streams evidence bytes after Visit DocPerm. Optional ?download=1 forces Content-Disposition: attachment. Never returns a Garage URL; the backend reads Frappe File or s3:// via Settings credentials."
+            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments/{{attachment_id}}/view",
+            "description": "Streams Garage evidence bytes after Visit DocPerm (`storage.read_bytes` on `s3://` only). Optional ?download=1 forces Content-Disposition: attachment. Never returns a Garage URL. Dependency: `attachment_id` from Upload or List."
+          },
+          "response": []
+        },
+        {
+          "name": "Download attachment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Download attachment returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Content-Disposition is attachment\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Disposition\") || \"\").to.include(\"attachment\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "*/*"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments/{{attachment_id}}/view?download=1",
+              "host": ["{{base_url}}"],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "visits",
+                "{{visit_id}}",
+                "attachments",
+                "{{attachment_id}}",
+                "view"
+              ],
+              "query": [
+                {
+                  "key": "download",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "Same as View with ?download=1. Bytes must match the uploaded fixture from Garage."
           },
           "response": []
         },

@@ -470,10 +470,13 @@ def _view_url(visit_id: str, attachment_name: str | None) -> str | None:
 
 
 def _attachment_dict(row, *, visit_id: str | None = None) -> dict:
+	"""FE shape: id for view URL, name = original file name for display."""
 	parent = visit_id or getattr(row, "parent", None)
+	file_url = row.file or ""
 	return {
-		"name": row.name,
-		"file": row.file,
+		"id": row.name,
+		"name": evidence_file_name(file_url),
+		"file": file_url,
 		"view_url": _view_url(parent, row.name),
 		"kind": row.kind,
 		"content_hash": row.content_hash,
@@ -481,6 +484,12 @@ def _attachment_dict(row, *, visit_id: str | None = None) -> dict:
 		"gps": {"lat": row.gps_lat, "lng": row.gps_lng},
 		"sync_state": row.sync_state,
 	}
+
+
+def list_attachments(visit_id: str) -> list[dict]:
+	"""Evidence rows on a visit, table order (DocPerm via get_doc)."""
+	doc = frappe.get_doc("DA Visit", visit_id)
+	return [_attachment_dict(r, visit_id=doc.name) for r in (doc.get("attachments") or [])]
 
 
 def add_attachment(
@@ -549,7 +558,7 @@ def read_attachment(visit_id: str, attachment_name: str) -> tuple[dict, bytes]:
 
 
 def evidence_file_name(file_pointer: str | None) -> str:
-	"""Original basename from a `/private/files/...` or `s3://.../{uuid}-{name}` pointer."""
+	"""Original basename from an `s3://.../{uuid}-{name}` Garage pointer."""
 	if not file_pointer:
 		return "evidence"
 	name = file_pointer.rsplit("/", 1)[-1] or "evidence"

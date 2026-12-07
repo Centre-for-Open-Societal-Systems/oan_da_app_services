@@ -55,16 +55,13 @@ class DAVisit(Document):
 		self._validate_plan()
 		self._validate_client_op_id()
 
-	def after_delete(self):
-		"""Drop evidence blobs (Frappe File or Garage) so hard-delete does not orphan storage."""
+	def on_trash(self):
+		"""Drop Garage evidence blobs before child rows are removed."""
 		for row in self.get("attachments") or []:
 			pointer = (row.file or "").strip()
 			if not pointer:
 				continue
-			storage.delete_object(
-				file_name=storage.frappe_file_name_for(pointer),
-				file_url=pointer,
-			)
+			storage.delete_object(file_url=pointer)
 
 	# -- rules -------------------------------------------------------------------
 

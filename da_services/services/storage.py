@@ -1,7 +1,7 @@
 # Copyright (c) 2026, COSS - Centre for Open Societal Systems and contributors
 # For license information, please see license.txt
 
-"""Object storage for DA-owned blobs: Frappe File or S3-compatible external storage (Garage)."""
+"""Garage (S3) object storage for DA-owned blobs. No Frappe File fallback."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from uuid import uuid4
 import boto3
 import frappe
 from botocore.config import Config as BotocoreConfig
+from frappe import _
 from frappe.utils import cint
 
 from da_services.services.utils import STORAGE_SETTINGS_DOCTYPE
@@ -45,20 +46,8 @@ def parse_s3_uri(uri: str) -> tuple[str, str]:
 
 
 def store_bytes(owner_key: str, file_name: str, content: bytes, mime_type: str) -> StoredObject:
-	"""Persist bytes to the configured backend (external S3 or Frappe File)."""
-	settings = _get_settings()
-	if settings and cint(settings.use_external_storage):
-		return _store_in_s3(settings, owner_key, file_name, content, mime_type)
-
-	stored = frappe.get_doc(
-		{
-			"doctype": "File",
-			"file_name": file_name,
-			"content": content,
-			"is_private": 1,
-		}
-	).insert(ignore_permissions=True)
-	return StoredObject(file=stored.name, file_url=stored.file_url, file_name=stored.file_name)
+	"""Persist bytes to Garage / S3 (DA Storage Settings)."""
+	return _store_in_s3(_require_settings(), owner_key, file_name, content, mime_type)
 
 
 def link_stored_file(
@@ -67,44 +56,66 @@ def link_stored_file(
 	attached_to_doctype: str,
 	attached_to_name: str,
 ) -> None:
-	"""Attach a Frappe File record to its owner document; no-op for S3."""
-	if not file_name:
-		return
-	frappe.db.set_value(
-		"File",
-		file_name,
-		{"attached_to_doctype": attached_to_doctype, "attached_to_name": attached_to_name},
-		update_modified=False,
-	)
+	"""No-op for Garage objects (no Frappe File row)."""
+	return
 
 
 def read_bytes(file_or_url: str | None) -> bytes | None:
-	"""Read raw bytes from S3 (`s3://`) or Frappe File."""
+	"""Read raw bytes from an `s3://` URI via Garage credentials."""
 	if not file_or_url:
 		return None
-	if is_s3_uri(file_or_url):
-		return _read_from_s3(file_or_url)
-	return _read_from_frappe_file(file_or_url)
+	if not is_s3_uri(file_or_url):
+		return None
+	return _read_from_s3(file_or_url)
+
+
+def frappe_file_name_for(file_or_url: str | None) -> str | None:
+	"""Legacy File row name for a `/private/files/...` pointer. Always None for `s3://`."""
+	if not file_or_url or is_s3_uri(file_or_url):
+		return None
+	return frappe.db.get_value("File", {"file_url": file_or_url}, "name")
 
 
 def delete_object(file_name: str | None = None, file_url: str | None = None) -> None:
-	"""Delete an object's underlying blob from Frappe File or S3."""
-	if file_name and frappe.db.exists("File", file_name):
-		frappe.delete_doc("File", file_name, force=True, ignore_permissions=True)
+	"""Delete a Garage object, or a legacy Frappe File when `file_name` is given."""
 	if is_s3_uri(file_url):
 		_delete_from_s3(file_url)
-	elif file_url and not file_name:
-		name = frappe_file_name_for(file_url)
-		if name and frappe.db.exists("File", name):
-			frappe.delete_doc("File", name, force=True, ignore_permissions=True)
+		return
+	if file_name and frappe.db.exists("File", file_name):
+		frappe.delete_doc("File", file_name, ignore_permissions=True, force=True)
 
 
-def frappe_file_name_for(value: str | None) -> str | None:
-	if not value or is_s3_uri(value):
-		return None
-	if value.startswith("/"):
-		return frappe.db.get_value("File", {"file_url": value}, "name")
-	return value if frappe.db.exists("File", value) else None
+def _require_settings():
+	"""DA Storage Settings with external S3 enabled and required fields filled."""
+	settings = _get_settings()
+	if not settings:
+		frappe.throw(
+			_("{0} is missing.").format(STORAGE_SETTINGS_DOCTYPE),
+			frappe.ValidationError,
+		)
+	if not cint(settings.use_external_storage):
+		frappe.throw(
+			_("Enable Use External S3 Storage on {0}.").format(STORAGE_SETTINGS_DOCTYPE),
+			frappe.ValidationError,
+		)
+	required = {
+		"s3_endpoint": _("Endpoint URL"),
+		"s3_bucket": _("Bucket"),
+		"s3_region": _("Region"),
+		"s3_access_key": _("Access Key ID"),
+	}
+	missing = [
+		label for field, label in required.items() if not (getattr(settings, field, None) or "").strip()
+	]
+	secret = settings.get_password("s3_secret_key", raise_exception=False)
+	if not secret:
+		missing.append(_("Secret Access Key"))
+	if missing:
+		frappe.throw(
+			_("{0}: set {1}.").format(STORAGE_SETTINGS_DOCTYPE, ", ".join(str(m) for m in missing)),
+			frappe.ValidationError,
+		)
+	return settings
 
 
 def _store_in_s3(settings, owner_key: str, file_name: str, content: bytes, mime_type: str) -> StoredObject:
@@ -121,44 +132,26 @@ def _store_in_s3(settings, owner_key: str, file_name: str, content: bytes, mime_
 
 
 def _read_from_s3(uri: str) -> bytes | None:
-	settings = _get_settings()
-	if not settings:
-		return None
 	try:
+		settings = _require_settings()
 		bucket, key = parse_s3_uri(uri)
 		response = _s3_client(settings).get_object(Bucket=bucket, Key=key)
 		return response["Body"].read()
+	except frappe.ValidationError:
+		raise
 	except Exception:
 		frappe.log_error(title="da_services: S3 storage read failed")
 		return None
 
 
 def _delete_from_s3(uri: str) -> None:
-	settings = _get_settings()
-	if not settings:
-		return
 	try:
+		settings = _require_settings()
 		bucket, key = parse_s3_uri(uri)
 		_s3_client(settings).delete_object(Bucket=bucket, Key=key)
 	except Exception:
 		# A storage outage must not block deleting the owning document.
 		frappe.log_error(title="da_services: S3 storage delete failed")
-
-
-def _read_from_frappe_file(file_or_url: str) -> bytes | None:
-	name = frappe_file_name_for(file_or_url)
-	if not name:
-		return None
-	try:
-		file_doc = frappe.get_doc("File", name)
-	except Exception:
-		return None
-
-	try:
-		content = file_doc.get_content(encodings=[])
-	except Exception:
-		return None
-	return content.encode("utf-8") if isinstance(content, str) else content
 
 
 def _build_object_key(prefix: str | None, owner_key: str, file_name: str) -> str:
