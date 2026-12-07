@@ -1,12 +1,9 @@
-"""v1: Registry intake form by name: render, save one section, finalize, read the register.
+"""v1: Registry intake form by name: render, save one section, finalize.
 
 GET  /api/v1/da-services/registry_intake_form?form_name=livestock
 POST /api/v1/da-services/registry_intake_form
      {form_name, submission_id?, section_id, section_register_id, section_payload: [...]}
 POST /api/v1/da-services/registry_intake_form/finalize   {form_name, submission_id}
-GET  /api/v1/da-services/registry_intake_form/search?form_name=&search_text=
-GET  /api/v1/da-services/registry_intake_form/section_records
-     ?form_name=&subject_record_id=&section_register_id=
 
 Each call is one staff call with the host, ``register_id`` and ``form_id`` from
 DA Services Settings. Render returns the staff ``render_intake_form`` payload
@@ -25,10 +22,8 @@ from da_services.api.router import route
 from da_services.api.v1.common import request_fields
 from da_services.integrations.registry_intake_form import (
 	finalize_intake_submission,
-	get_section_records,
 	render_intake_form,
 	save_intake_section,
-	search_register,
 )
 from da_services.services.utils import StaffAPIError
 
@@ -108,38 +103,3 @@ def finalize_registry_intake(**kwargs):
 	except StaffAPIError as exc:
 		return _registry_error(exc)
 	return success_response(data=data)
-
-
-@route("/registry_intake_form/search", methods=("GET",), summary="Search a registry form's own register")
-@frappe.whitelist()
-@handle_api_errors
-def search_registry_register():
-	"""Query ``form_name`` and ``search_text``: the first 100 hits of the form's own register."""
-	try:
-		rows = search_register(
-			frappe.form_dict.get("form_name"), search_text=frappe.form_dict.get("search_text")
-		)
-	except StaffAPIError as exc:
-		return _registry_error(exc)
-	return success_response(data=rows)
-
-
-@route(
-	"/registry_intake_form/section_records",
-	methods=("GET",),
-	summary="Rows of one register record on a register of the form",
-)
-@frappe.whitelist()
-@handle_api_errors
-def get_registry_section_records():
-	"""Query ``form_name``, ``subject_record_id`` (a search hit's ``internal_record_id``) and
-	``section_register_id`` (the register of a section of the rendered form)."""
-	try:
-		rows = get_section_records(
-			frappe.form_dict.get("form_name"),
-			subject_record_id=frappe.form_dict.get("subject_record_id"),
-			section_register_id=frappe.form_dict.get("section_register_id"),
-		)
-	except StaffAPIError as exc:
-		return _registry_error(exc)
-	return success_response(data=rows)

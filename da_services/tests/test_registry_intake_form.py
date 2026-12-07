@@ -13,10 +13,8 @@ import frappe
 from da_services.api.v1.registry_intake_form import get_registry_intake_form
 from da_services.integrations.registry_intake_form import (
 	finalize_intake_submission,
-	get_section_records,
 	render_intake_form,
 	save_intake_section,
-	search_register,
 )
 from da_services.services.utils import StaffAPIError
 
@@ -187,63 +185,6 @@ class TestSaveAndFinalize(unittest.TestCase):
 		self.assertEqual(kwargs["json"]["request_body"]["request_payload"], {"submission_id": "sub-1"})
 		with self.assertRaises(frappe.ValidationError):
 			finalize_intake_submission("livestock", submission_id="")
-
-
-class TestReadTheRegister(unittest.TestCase):
-	def _call(self, func, response, **kwargs):
-		post = Mock(return_value=response)
-		with (
-			patch(f"{_CLIENT}.frappe.db.get_value", return_value=_SETTINGS),
-			patch(f"{_CLIENT}.frappe.get_request_header", side_effect=_headers),
-			patch(f"{_CLIENT}.requests.post", post),
-		):
-			return func("livestock", **kwargs), post
-
-	def test_search_looks_in_the_settings_register_for_the_text(self):
-		hits = [{"internal_record_id": "row-1", "display_fields": [{"value": "FR-0000000001"}]}]
-		result, post = self._call(search_register, _success(hits), search_text=" FR-0000000001 ")
-
-		self.assertEqual(result, hits)
-		args, kwargs = post.call_args
-		self.assertEqual(args[0], "https://staff-livestock.test/register-data/search_in_a_register")
-		body = kwargs["json"]["request_body"]
-		self.assertEqual(body["request_payload"], {"register_id": "reg-livestock"})
-		self.assertEqual(body["pagination_request"]["search_text"], "FR-0000000001")
-		self.assertEqual(kwargs["cookies"], {"X-CSRF-Token": "caller-csrf"})
-
-	def test_section_records_reads_one_record_on_one_register(self):
-		rows = [{"internal_record_id": "animal-1", "link_internal_record_id": "row-1"}]
-		result, post = self._call(
-			get_section_records, _success(rows), subject_record_id="row-1", section_register_id="reg-animal"
-		)
-
-		self.assertEqual(result, rows)
-		args, kwargs = post.call_args
-		self.assertEqual(args[0], "https://staff-livestock.test/register-data/get_section_records")
-		self.assertEqual(
-			kwargs["json"]["request_body"]["request_payload"],
-			{
-				"subject_register_id": "reg-livestock",
-				"subject_record_id": "row-1",
-				"section_register_id": "reg-animal",
-			},
-		)
-
-	def test_no_rows_is_an_empty_list(self):
-		result, _post = self._call(search_register, _success(None), search_text="FR-1")
-		self.assertEqual(result, [])
-
-	def test_missing_inputs_are_refused_before_any_call(self):
-		cases = [
-			(search_register, {"search_text": " "}),
-			(get_section_records, {"subject_record_id": "", "section_register_id": "reg-animal"}),
-			(get_section_records, {"subject_record_id": "row-1", "section_register_id": None}),
-		]
-		for func, kwargs in cases:
-			with self.subTest(func=func.__name__, kwargs=kwargs), patch(f"{_CLIENT}.requests.post") as post:
-				with self.assertRaises(frappe.ValidationError):
-					func("livestock", **kwargs)
-				post.assert_not_called()
 
 
 class TestRegistryIntakeFormRoute(unittest.TestCase):

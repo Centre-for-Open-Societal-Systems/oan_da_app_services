@@ -1,4 +1,4 @@
-"""Registry intake form by ``form_name``: render, save one section, finalize, and read what the register holds.
+"""Registry intake form by ``form_name``: render, save one section, finalize.
 
 ``FORMS`` maps a ``form_name`` to the DA Services Settings fields that hold its
 staff host, register id and form id. Adding a registry is one entry here plus
@@ -9,8 +9,6 @@ discovery:
 - render:          ``POST {domain}/intake-form-metadata/render_intake_form``
 - save:            ``POST {domain}/intake-form-data/save_intake_form_submission``
 - finalize:        ``POST {domain}/intake-form-data/finalize_intake_form_submission``
-- search:          ``POST {domain}/register-data/search_in_a_register``
-- section records: ``POST {domain}/register-data/get_section_records``
 
 Auth is the caller's SSO bearer and ``X-CSRF-Token``, forwarded as header and
 cookie (double submit) to the configured host only. CSRF is never generated.
@@ -36,8 +34,6 @@ from da_services.services.utils import (
 RENDER_PATH = "/intake-form-metadata/render_intake_form"
 SAVE_PATH = "/intake-form-data/save_intake_form_submission"
 FINALIZE_PATH = "/intake-form-data/finalize_intake_form_submission"
-SEARCH_PATH = "/register-data/search_in_a_register"
-SECTION_RECORDS_PATH = "/register-data/get_section_records"
 _SENDER_APP = "OAN_REGISTRY_API_TEST"
 _TIMEOUT_SECONDS = 30
 
@@ -145,53 +141,6 @@ def finalize_intake_submission(form_name: str | None, *, submission_id) -> dict:
 	return _with_submission_id(finalized, target, "finalize_intake_form_submission")
 
 
-def search_register(form_name: str | None, *, search_text) -> list:
-	"""The first page (100 rows) of the form's own register that matches ``search_text``.
-
-	The register is the Settings ``register_id``. Returns the staff payload unchanged: search
-	hits carry ``internal_record_id`` and ``display_fields``, not the full row; read a hit's row
-	with ``get_section_records``. The staff search is a text search, so the caller keeps only
-	the hits it meant. Errors as ``render_intake_form``.
-	"""
-	if not isinstance(search_text, str) or not search_text.strip():
-		frappe.throw(_("search_text is required."), frappe.ValidationError)
-	target = _target(form_name)
-	payload = _post_staff(
-		target,
-		SEARCH_PATH,
-		{"register_id": target.register_id},
-		"search_in_a_register",
-		search_text=search_text.strip(),
-	)
-	return payload if isinstance(payload, list) else []
-
-
-def get_section_records(form_name: str | None, *, subject_record_id, section_register_id) -> list:
-	"""The rows one record of the form's own register has on a register of the form.
-
-	``subject_record_id`` is the record's ``internal_record_id`` (from ``search_register``).
-	``section_register_id`` is the register of a section of the rendered form: the form's own
-	register gives the record itself, a list section's register gives the rows linked to it.
-	Returns the staff payload unchanged. Errors as ``render_intake_form``.
-	"""
-	if not isinstance(subject_record_id, str) or not subject_record_id.strip():
-		frappe.throw(_("subject_record_id is required."), frappe.ValidationError)
-	if not isinstance(section_register_id, str) or not section_register_id.strip():
-		frappe.throw(_("section_register_id is required."), frappe.ValidationError)
-	target = _target(form_name)
-	payload = _post_staff(
-		target,
-		SECTION_RECORDS_PATH,
-		{
-			"subject_register_id": target.register_id,
-			"subject_record_id": subject_record_id.strip(),
-			"section_register_id": section_register_id.strip(),
-		},
-		"get_section_records",
-	)
-	return payload if isinstance(payload, list) else []
-
-
 def _target(form_name) -> _Target:
 	name = form_name.strip().lower() if isinstance(form_name, str) else ""
 	form = FORMS.get(name)
@@ -224,7 +173,7 @@ def _with_submission_id(payload, target: _Target, action: str) -> dict:
 	return payload
 
 
-def _post_staff(target: _Target, path: str, request_payload: dict, action: str, *, search_text: str = ""):
+def _post_staff(target: _Target, path: str, request_payload: dict, action: str):
 	"""One staff-envelope POST with the caller's session; returns ``response_payload``."""
 	auth = frappe.get_request_header("Authorization")
 	csrf = frappe.get_request_header("X-CSRF-Token")
@@ -238,7 +187,7 @@ def _post_staff(target: _Target, path: str, request_payload: dict, action: str, 
 		sender_app=_SENDER_APP,
 		timestamp=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
 		page_size=100,
-		search_text=search_text,
+		search_text="",
 		include_instance_id=False,
 		include_sort_by=False,
 		empty_filter={},
