@@ -1292,7 +1292,7 @@
                 "assignments"
               ]
             },
-            "description": "Creates an Effective DA Kebele Assignment (mode Automatic) with frappe.new_doc. user and kebele are required; effective_date defaults to today; da_id is fetched from the user's username. region / zone / woreda must exist but are re-derived from the Kebele on save. client_op_id is unique: a repeat is refused. The DA's earlier live assignments become Superseded. The DA gets an Assignment notification (event assignment_created). Returns 201 with the same row shape as 2.3."
+            "description": "Creates a Proposed DA Kebele Assignment (mode Automatic) with frappe.new_doc: a decision to review, not yet in force. user and kebele are required; effective_date defaults to today; da_id is fetched from the user's username. region / zone / woreda must exist but are re-derived from the Kebele on save. client_op_id is unique: a repeat is refused. The DA's earlier pending assignments (Proposed / Validated / Flagged) become Superseded; their Effective one is untouched. No notification is sent. Returns 201 with the same row shape as 2.3."
           },
           "event": [
             {
@@ -1305,8 +1305,8 @@
                   "});",
                   "const b = pm.response.json();",
                   "if (b.data && b.data.assignment_id) { pm.collectionVariables.set('assignment_id', b.data.assignment_id); }",
-                  "pm.test('Effective', function () {",
-                  "    pm.expect(b.data.assignment_status).to.eql('Effective');",
+                  "pm.test('Proposed', function () {",
+                  "    pm.expect(b.data.assignment_status).to.eql('Proposed');",
                   "});"
                 ]
               }
