@@ -786,9 +786,12 @@ spec:
       - /v1/da-services/farmers/:farmer_id/attachments
       - /v1/da-services/farmers/:farmer_id/attachments/:attachment_id/view
       - /v1/da-services/farmers/:farmer_id/change-requests
+      - /v1/da-services/farmers/:farmer_id/credit-applications
+      - /v1/da-services/farmers/:farmer_id/credit-applications/:application_id/full-profile
       - /v1/da-services/farmers/:farmer_id/crops
       - /v1/da-services/farmers/:farmer_id/documents
       - /v1/da-services/farmers/:farmer_id/documents/:attachment_id/view
+      - /v1/da-services/farmers/:farmer_id/leads/:lead_id/credit-info
       - /v1/da-services/farmers/:farmer_id/livestock
       - /v1/da-services/farmers/:farmer_id/permissions
       - /v1/da-services/farmers/:farmer_id/photo
