@@ -678,10 +678,10 @@ class TestMyTeamAPI(IntegrationTestCase):
 	def test_supervisor_woreda_falls_back_to_woreda_permissions(self):
 		frappe.db.set_value("DA Hierarchy", {"user": SUP_W01}, "woreda", None)
 		frappe.db.commit()
-		granted = {"regions": set(), "zones": set(), "woredas": {"ET03-W02"}, "kebeles": set()}
+		granted = {"regions": set(), "zones": set(), "woredas": {"ET04-W01"}, "kebeles": set()}
 		with patch("da_services.services.da_service.granted_areas", return_value=granted):
 			data = self._team(SUP_W01)
-		self.assertEqual((data["areas"], data["ids"]), (["ET03-W02"], {"DA-000003", "DA-000004"}))
+		self.assertEqual((data["areas"], data["ids"]), (["ET04-W01"], {"DA-000001", "DA-000002"}))
 
 	def test_supervisor_without_woreda_gets_empty_list(self):
 		frappe.db.set_value("DA Hierarchy", {"user": SUP_W01}, "woreda", None)
@@ -715,7 +715,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 		"""DA2 and DA4 posted to DA1's Kebele join DA1's list, DA4 under another Supervisor; a
 		node in that Kebele whose position is not a Development Agent (SUP_W01) does not."""
 		self._da_record(DA2, kebele="ET04-W01-K03")
-		self._da_record(self.DA4, kebele="ET04-W01-K03")
+		self._da_record(self.DA4, region="ET04", zone="ET04-Z01", woreda="ET04-W01", kebele="ET04-W01-K03")
 		self._da_record(SUP_W01, kebele="ET04-W01-K03")
 		self.assertEqual(self._team(DA1)["users"], {DA1, DA2, self.DA4})
 
