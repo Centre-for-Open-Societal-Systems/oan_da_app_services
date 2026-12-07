@@ -703,6 +703,58 @@ class TestVisitAPI(IntegrationTestCase):
 			err,
 		)
 
+	def test_farmer_attachments_list_all_and_view_regardless_of_scope(self):
+		frappe.set_user(DA1)
+		v = self._plan(date=today(), time="08:00", client_op_id="vapi-farm-att-mine")["data"]
+		mine_content = _png("magenta")
+		fake = _FakeS3()
+		with (
+			patch.object(storage, "_get_settings", return_value=_garage_settings()),
+			patch.object(storage, "_s3_client", return_value=fake),
+		):
+			mine = svc.add_attachment(v["name"], content=mine_content, filename="mine.png", kind="Crop")
+
+			# Another DA's visit for the same farmer, outside DA1's scope.
+			frappe.set_user("Administrator")
+			other_visit = self._plan(
+				da_id="DA-000003",
+				farmer_id="FRM-000101",
+				visit_type="Livestock Survey",
+				client_op_id="vapi-farm-att-other",
+			)["data"]
+			other_content = _png("orange")
+			other = svc.add_attachment(other_visit["name"], content=other_content, filename="other.png")
+
+			frappe.set_user(DA1)
+			listed = farmers_api.get_farmer_attachments("FRM-000101")
+			rows = listed.get("data") or []
+			by_id = {r["id"]: r for r in rows}
+			self.assertIn(mine["id"], by_id)
+			self.assertIn(other["id"], by_id)
+			self.assertEqual(by_id[mine["id"]]["visit_id"], v["name"])
+			self.assertEqual(by_id[other["id"]]["visit_id"], other_visit["name"])
+			self.assertEqual(by_id[other["id"]]["name"], "other.png")
+			self.assertTrue(all(r["farmer_id"] == "FRM-000101" for r in rows))
+			self.assertTrue(all(r["file"].startswith("s3://") for r in rows))
+
+			viewed = farmers_api.view_farmer_attachment("FRM-000101", other["id"])
+			self.assertEqual(viewed.get_data(as_text=False), other_content)
+			self.assertEqual(viewed.mimetype, "image/png")
+			self.assertIn("inline", viewed.headers.get("Content-Disposition", ""))
+
+			cross = farmers_api.view_farmer_attachment("FRM-000102", other["id"])
+			self.assertTrue(
+				cross.get("status") == "error" or frappe.response.get("http_status_code") == 404,
+				cross,
+			)
+			self.assertEqual(frappe.response.get("http_status_code"), 404)
+			self.assertEqual(farmers_api.get_farmer_attachments("FRM-000102").get("data"), [])
+			blank = farmers_api.get_farmer_attachments(" ")
+			self.assertTrue(
+				blank.get("status") == "error" or frappe.response.get("http_status_code") in (400, 417, 422),
+				blank,
+			)
+
 	# -- DA-44: weekly activity report -----------------------------------------------
 
 	def test_evidence_is_validated_before_storage(self):
