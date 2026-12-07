@@ -504,6 +504,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		self.NODES = (DA1, DA2, self.DA3, self.DA4, self.LONE, SUP_W01, SUP_W02, EXEC_ET04)
 		self._delete_nodes()
+		frappe.db.delete("User Permission", {"user": ("in", self.NODES), "allow": "DA Kebele"})
 
 		for u, roles in (
 			(DA1, [C.ROLE_DA]),
@@ -565,11 +566,24 @@ class TestMyTeamAPI(IntegrationTestCase):
 				},
 			)
 
+		# The DAs' DA Kebele User Permissions (what their DA Kebele Assignments grant); DA3 has none
+		for u, kebele in ((DA1, "ET04-W01-K03"), (DA2, "ET04-W01-K07"), (self.DA4, "ET03-W02-K01")):
+			frappe.get_doc(
+				{
+					"doctype": "User Permission",
+					"user": u,
+					"allow": "DA Kebele",
+					"for_value": kebele,
+					"apply_to_all_doctypes": 1,
+				}
+			).insert(ignore_permissions=True, ignore_links=True)
+
 		MockDARegistryClient.reset()
 		frappe.db.commit()
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
+		frappe.db.delete("User Permission", {"user": ("in", self.NODES), "allow": "DA Kebele"})
 		frappe.db.delete("DA Attendance Punch", {"user": ("in", self.NODES)})
 		self._delete_nodes()
 		frappe.db.delete("DA Position", {"name": ("in", [self.DA_POS, self.BOSS_POS])})
@@ -687,8 +701,9 @@ class TestMyTeamAPI(IntegrationTestCase):
 		frappe.db.commit()
 
 	def test_da_sees_the_das_of_their_kebele(self):
-		"""A DA's list is every DA posted to the Kebele on their node, them included: DA1 alone in
-		ET04-W01-K03 (DA2 is in K07), and DA4 alone in ET03-W02-K01."""
+		"""A DA's list is every DA node in the Kebele their DA Kebele User Permission grants, them
+		included: DA1 alone in ET04-W01-K03 (DA2 is in K07), DA4 alone in ET03-W02-K01. The
+		nodes with no Kebele (DA3, LONE) are not in it."""
 		data = self._team(DA1)
 		self.assertEqual(
 			(data["team"], data["areas"], data["root"]["user"]), ("kebele", ["ET04-W01-K03"], DA1)
@@ -703,11 +718,10 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self._da_record(self.DA4, kebele="ET04-W01-K03")
 		self._da_record(SUP_W01, kebele="ET04-W01-K03")
 		self.assertEqual(self._team(DA1)["users"], {DA1, DA2, self.DA4})
-		self.assertEqual(self._team(self.DA4)["users"], {DA1, DA2, self.DA4})
 
 	def test_da_without_kebele_sees_their_supervisors_das(self):
-		"""A DA whose node has no Kebele gets the DAs under their boss, them included: DA3 (no
-		Kebele) and DA4 under SUP_W02."""
+		"""A DA with no DA Kebele User Permission gets the DAs under their boss, them included: DA3
+		and DA4 under SUP_W02."""
 		data = self._team(self.DA3)
 		self.assertEqual((data["team"], data["areas"], data["root"]["user"]), ("peers", [], SUP_W02))
 		self.assertEqual(data["ids"], {"DA-000003", "DA-000004"})

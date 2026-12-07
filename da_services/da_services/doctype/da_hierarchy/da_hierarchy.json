@@ -75,6 +75,7 @@
    "description": "Empty only on the root, All DA Hierarchy.",
    "fieldname": "user",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "in_list_view": 1,
    "label": "User",
    "options": "User",
@@ -191,7 +192,7 @@
  "index_web_pages_for_search": 1,
  "is_tree": 1,
  "links": [],
- "modified": "2026-12-04 16:00:00.000000",
+ "modified": "2026-12-07 18:30:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Hierarchy",
@@ -210,6 +211,26 @@
    "role": "System Manager",
    "share": 1,
    "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "OAN Administrator"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Executive"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Supervisor"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Development Agent"
   }
  ],
  "row_format": "Dynamic",

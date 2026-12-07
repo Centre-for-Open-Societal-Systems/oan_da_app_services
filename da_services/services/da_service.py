@@ -289,9 +289,10 @@ def list_my_team(
 
 	The team is the DA nodes of the DA Hierarchy subtree under team_root(): the whole tree for
 	an Admin and the caller's reports (every level) for someone with people under them. A DA
-	gets the DA nodes of their own Kebele instead (see below). A DA node has a user and a
+	gets the DA nodes of their Kebele instead (see below). A DA node has a user and a
 	designation whose DA Position has Is Development Agent ticked. Every list is read from the
-	DA Hierarchy alone, with no DA Registry call: see _hierarchy_das for the row fields.
+	DA Hierarchy alone with frappe.get_list as the caller, so their User Permissions narrow it,
+	with no DA Registry call: see _hierarchy_das for the row fields.
 
 	Args:
 	    search: Search by DA-ID or full name (case-insensitive partial match)
@@ -311,15 +312,16 @@ def list_my_team(
 	"woreda"); the Woreda is the one on their DA Hierarchy node, else their DA Woreda User
 	Permissions.
 
-	A DA (someone with nobody under them) gets an area too: every DA node posted to the Kebele
-	on their own DA Hierarchy node, them included (team "kebele"), wherever those nodes sit in
-	the tree. A DA whose node has no Kebele gets their boss's Development Agents, them included
-	(team "peers"), or just themselves with no boss (team "self").
+	A DA (someone with nobody under them) with a DA Kebele User Permission (from their DA Kebele
+	Assignment) gets every DA node frappe.get_list lets them read: the DA nodes of their Kebele,
+	them included (team "kebele"), wherever those nodes sit in the tree. A DA with none gets
+	their boss's Development Agents, them included (team "peers"), or just themselves with no
+	boss (team "self").
 
 	Returns:
 	    {"team": "all" | "woreda" | "reports" | "kebele" | "peers" | "self" | "none",
 	     "root": {node} | None, "areas": [codes], "agents": [...], "total": int, "facets": {...}}
-	    areas: the Woreda codes for "woreda", the Kebele code for "kebele", else [].
+	    areas: the Woreda codes for "woreda", the Kebele codes for "kebele", else [].
 	    reports_to: the caller's boss in the DA Hierarchy (their parent node), None at the top.
 
 	Example:
@@ -331,25 +333,28 @@ def list_my_team(
 	# Step 1: The node whose subtree is the team
 	team, root = team_root(user)
 
-	# Step 2: The team's DAs, from the DA Hierarchy alone: every DA node for an Admin, the DA
-	# nodes of a Supervisor's Woreda or of a DA's Kebele, the DA's own node with no boss and no
-	# Kebele, else the DA nodes under root
+	# Step 2: The team's DAs, from the DA Hierarchy alone (frappe.get_list as the caller, so
+	# their User Permissions narrow it): every DA node for an Admin, the DA nodes of a
+	# Supervisor's Woreda or of a DA's Kebele, the DA's own node with no boss and no Kebele,
+	# else the DA nodes under root
 	areas: list[str] = []
-	own = _own_node(user) if team in (TEAM_PEERS, TEAM_SELF) else None
+	kebeles = sorted(granted_areas(user).get("kebeles", ())) if team in (TEAM_PEERS, TEAM_SELF) else []
 	if team == TEAM_ALL:
-		team_das = _hierarchy_das({})
+		team_das = _hierarchy_das({}, user)
 	elif C.ROLE_SUPERVISOR in frappe.get_roles(user):
 		root = _own_node(user)
 		areas = _own_woredas(user, root)
 		team = TEAM_WOREDA
-		team_das = _hierarchy_das({"woreda": ("in", areas)}) if areas else []
-	elif own and own.kebele:
-		root, areas, team = own, [own.kebele], TEAM_KEBELE
-		team_das = _hierarchy_das({"kebele": own.kebele})
+		team_das = _hierarchy_das({"woreda": ("in", areas)}, user) if areas else []
+	elif kebeles:
+		# Their DA Kebele User Permissions pick the Kebeles; "is set" drops the nodes with no
+		# Kebele, which non-strict User Permissions let through.
+		root, areas, team = _own_node(user), kebeles, TEAM_KEBELE
+		team_das = _hierarchy_das({"kebele": ("is", "set")}, user)
 	elif team == TEAM_SELF:
-		team_das = _hierarchy_das({"name": root.name})
+		team_das = _hierarchy_das({"name": root.name}, user)
 	elif root:
-		team_das = _hierarchy_das({"lft": (">", root.lft), "rgt": ("<", root.rgt)})
+		team_das = _hierarchy_das({"lft": (">", root.lft), "rgt": ("<", root.rgt)}, user)
 	else:
 		team_das = []
 
@@ -448,12 +453,14 @@ def _development_agent_positions() -> list[str]:
 	return frappe.get_all(POSITION, filters={"is_development_agent": 1}, pluck="name")
 
 
-def _hierarchy_das(filters: dict) -> list[DAReference]:
+def _hierarchy_das(filters: dict, user: str | None = None) -> list[DAReference]:
 	"""The DA nodes of the DA Hierarchy matching ``filters``, as DAReference rows for _query.
 
 	A DA node has a user and a designation whose DA Position has Is Development Agent ticked;
 	with no such position nobody is listed. Where the node sits in the tree (people under it
-	or not) does not matter.
+	or not) does not matter. The nodes are read with frappe.get_list as ``user``: their DocPerms
+	and User Permissions (DA Region / Zone / Woreda / Kebele) narrow them; the node's ``user``
+	link ignores User Permissions, so the hierarchy's User grants do not.
 
 	DA-ID is the node user's ``username`` (empty without one); Fayda ID, Specialisation (a
 	DA_SPECIALISATION code) and the mobile number (phone) are the node's DA Record fields,
@@ -464,12 +471,13 @@ def _hierarchy_das(filters: dict) -> list[DAReference]:
 	positions = _development_agent_positions()
 	if not positions:
 		return []
-	nodes = frappe.get_all(
+	nodes = frappe.get_list(
 		HIERARCHY,
 		filters={**filters, "user": ("is", "set"), "designation": ("in", positions)},
 		fields=[*_NODE_FIELDS, *_DA_RECORD_FIELDS],
 		order_by="lft asc",
 		limit_page_length=0,
+		user=user,
 	)
 	da_ids = _da_ids_of([n.user for n in nodes if n.user])
 	names = _area_names(nodes)

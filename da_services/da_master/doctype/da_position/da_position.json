@@ -58,7 +58,7 @@
   },
   {
    "default": "0",
-   "description": "Tick for the positions to be treated as Development Agents. Set in Desk; the Master Data sync never changes it.",
+   "description": "Tick for the positions to be treated as Development Agents. AGENT and DEVELOPMENT_AGENT are ticked when created; set the others in Desk. The Master Data sync never changes it.",
    "fieldname": "is_development_agent",
    "fieldtype": "Check",
    "in_list_view": 1,
@@ -89,7 +89,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-29 16:00:00.000000",
+ "modified": "2026-12-07 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Master",
  "name": "DA Position",

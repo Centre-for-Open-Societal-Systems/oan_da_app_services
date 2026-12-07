@@ -49,11 +49,16 @@ def require_permission(doctype: str, ptype: str = "read", doc=None, user: str | 
 
 
 # User Permission doctype -> key in granted_areas().
-_AREA_KEYS = {"DA Region": "regions", "DA Zone": "zones", "DA Woreda": "woredas"}
+_AREA_KEYS = {
+	"DA Region": "regions",
+	"DA Zone": "zones",
+	"DA Woreda": "woredas",
+	"DA Kebele": "kebeles",
+}
 
 
 def granted_areas(user: str | None = None) -> dict[str, frozenset[str]]:
-	"""The DA Region / Zone / Woreda codes in the user's User Permissions, as data: what
+	"""The DA Region / Zone / Woreda / Kebele codes in the user's User Permissions, as data: what
 	`/me` reports and the default Woreda some lists start from. It restricts nothing; the
 	User Permissions themselves do."""
 	allowed = frappe.permissions.get_user_permissions(user or frappe.session.user)
