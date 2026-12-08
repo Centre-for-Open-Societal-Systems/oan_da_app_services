@@ -3,40 +3,28 @@
 GET  /api/v1/da-services/profile/my_profile                     the signed-in DA's own profile
 GET  /api/v1/da-services/profile/agents/<da_id>                 Supervisor / Executive / Administrator
 GET  /api/v1/da-services/profile/documents/<document_id>         ?da_id= (none: own record) -> {url}
-POST /api/v1/da-services/profile/qualifications                 {action, record_id, values, reason, da_id}
-POST /api/v1/da-services/profile/family-members                 {action, member_id, values, reason, da_id}
 GET  /api/v1/da-services/profile/certificates                   ?da_id=
-POST /api/v1/da-services/profile/certificates                   multipart: file, record_id, title, issuer,
-                                                                issued_on, expires_on, replaces, reason, da_id
-POST /api/v1/da-services/profile/certificates/remove            {record_id, document_id, reason, da_id}
-POST /api/v1/da-services/profile/photo                          multipart: file, reason, da_id
-POST /api/v1/da-services/profile/photo/remove                   {reason, da_id}
 GET  /api/v1/da-services/profile/change-requests/<id>/file      the file a certificate / photo request carries
-POST /api/v1/da-services/profile/change-requests                {changes {field: value}, reason, client_op_id, da_id}
+POST /api/v1/da-services/profile/change-requests                scalar ``changes`` or list/file ``section``
 GET  /api/v1/da-services/profile/change-requests                ?status=a,b&da_id=&mine=1&limit=&start=
-GET  /api/v1/da-services/profile/change-requests/<id>
-POST /api/v1/da-services/profile/change-requests/<id>/cancel
-POST /api/v1/da-services/profile/change-requests/<id>/decide    {decision: Approve | Reject, note}
-POST /api/v1/da-services/profile/change-requests/bulk-decide    {ids: [...], decision, note}  (at most 20)
-POST /api/v1/da-services/profile/change-requests/<id>/sync-local Administrator (failed local update of a transfer)
-POST /api/v1/da-services/profile/change-requests/<id>/retry     (registry sync deferred)
-POST /api/v1/da-services/profile/change-requests/<id>/close     (Closed status removed)
 
-A Supervisor asks for a change on a DA of their Woreda (``da_id``). Edits are stored as
-``user`` + child ``change_items``. Desk statuses: Pending, Approved, Rejected, Cancelled.
-Approvals / site Workflow (or ``decide``) move status; registry sync after Approved is
-owned separately and is not done on decide.
+Omit ``da_id`` for the signed-in DA's own record; with ``da_id``, a Supervisor of that
+DA's Woreda asks on their behalf. One request = one section: Contact / Qualifications /
+Identity / Location via ``changes``, or Education records / Family members / Certificates /
+Photo via ``section`` (+ multipart ``file`` when adding a certificate or photo). Edits are
+stored as ``user`` + child ``change_items``. Desk statuses: Pending, Approved, Rejected,
+Cancelled. Approvals / site Workflow move status; registry sync after Approved is owned
+separately.
 
-Every change request in an answer says what the caller may do with it (``can_decide``,
-``allowed_decisions``, ``can_cancel``, ``can_sync_local``). Refusals a screen treats
-differently have their own ``code``: ``ALREADY_DECIDED`` (reload the request),
-``OPEN_REQUEST_EXISTS``, ``NOTHING_TO_CHANGE``, and ``VALIDATION_ERROR`` with
-``details {field: message}`` when one field's value is not acceptable.
+Refusals a screen treats differently have their own ``code``: ``OPEN_REQUEST_EXISTS``,
+``NOTHING_TO_CHANGE``, and ``VALIDATION_ERROR`` with ``details {field: message}`` when one
+field's value is not acceptable.
 """
 
 from __future__ import annotations
 
 import functools
+import json
 
 import frappe
 from frappe import _
@@ -44,7 +32,7 @@ from frappe.utils.response import build_response
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 
 from da_services.api.router import route
-from da_services.api.v1.common import request_fields, truthy
+from da_services.api.v1.common import MAX_JSON_FIELD_CHARS, request_fields, truthy
 from da_services.integrations.da_registry.client import DARegistryNotConfigured
 from da_services.services import profile as svc
 from da_services.services import profile_lists
@@ -103,6 +91,51 @@ def registry_settings_required(endpoint):
 	return wrapper
 
 
+def _read_upload_if_any(field: str = "file") -> tuple[str | None, bytes | None]:
+	"""Optional multipart file part; at most a byte over the list/file size limit is read."""
+	request = getattr(frappe.local, "request", None)
+	upload = request.files.get(field) if request is not None and request.files else None
+	if upload is None:
+		return None, None
+	return upload.filename or "", upload.read(profile_lists.MAX_FILE_BYTES + 1)
+
+
+def _request_body(**kwargs) -> dict:
+	"""JSON body, multipart form fields, or test kwargs — same field names either way."""
+	names = (
+		"section",
+		"changes",
+		"action",
+		"record_id",
+		"member_id",
+		"document_id",
+		"values",
+		"title",
+		"issuer",
+		"issued_on",
+		"expires_on",
+		"replaces",
+		"reason",
+		"client_op_id",
+		"da_id",
+	)
+	b = request_fields(kwargs, *names, json_keys=("changes", "values"))
+	form = frappe.form_dict or {}
+	for name in names:
+		if b.get(name) in (None, "") and name in form:
+			b[name] = form.get(name)
+	for key in ("changes", "values"):
+		raw = b.get(key)
+		if isinstance(raw, str):
+			if len(raw) > MAX_JSON_FIELD_CHARS:
+				frappe.throw(_("{0} is too large.").format(key), frappe.ValidationError)
+			try:
+				b[key] = json.loads(raw)
+			except ValueError:
+				frappe.throw(_("{0} must be JSON.").format(key), frappe.ValidationError)
+	return b
+
+
 @route(
 	"/profile/my_profile",
 	methods=("GET",),
@@ -135,163 +168,12 @@ def document(document_id: str, **kwargs):
 	return success_response(data=svc.document_link(document_id, da_id=q.get("da_id")))
 
 
-def _upload(field: str = "file") -> tuple[str, bytes]:
-	"""The multipart file of the request; at most a byte over the limit is read."""
-	request = getattr(frappe.local, "request", None)
-	upload = request.files.get(field) if request is not None and request.files else None
-	if upload is None:
-		frappe.throw(frappe._("file is required (multipart/form-data)."), frappe.ValidationError)
-	return upload.filename or "", upload.read(profile_lists.MAX_FILE_BYTES + 1)
-
-
-def _created(out: dict) -> dict:
-	frappe.response["http_status_code"] = 201
-	return success_response(data=out, message="Change request submitted")
-
-
-@route(
-	"/profile/qualifications",
-	methods=("POST",),
-	status=201,
-	summary="Add, change or remove an education record",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def qualification_change(**kwargs):
-	b = request_fields(
-		kwargs, "action", "record_id", "values", "reason", "client_op_id", "da_id", json_keys=("values",)
-	)
-	return _created(
-		svc.submit_record_change(
-			action=b.get("action"),
-			record_id=b.get("record_id"),
-			values=b.get("values") or {},
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
-@route(
-	"/profile/family-members", methods=("POST",), status=201, summary="Add, change or remove a family member"
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def family_change(**kwargs):
-	b = request_fields(
-		kwargs, "action", "member_id", "values", "reason", "client_op_id", "da_id", json_keys=("values",)
-	)
-	return _created(
-		svc.submit_family_change(
-			action=b.get("action"),
-			member_id=b.get("member_id"),
-			values=b.get("values") or {},
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
 @route("/profile/certificates", methods=("GET",), summary="A DA's certificates: verified, pending, rejected")
 @frappe.whitelist()
 @handle_api_errors
 def certificates(**kwargs):
 	q = request_fields(kwargs, "da_id")
 	return success_response(data=svc.list_certificates(q.get("da_id")))
-
-
-@route(
-	"/profile/certificates", methods=("POST",), status=201, summary="Upload a certificate for verification"
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def certificate_upload(**kwargs):
-	filename, content = _upload()
-	b = request_fields(
-		kwargs,
-		"record_id",
-		"title",
-		"issuer",
-		"issued_on",
-		"expires_on",
-		"replaces",
-		"reason",
-		"client_op_id",
-		"da_id",
-	)
-	return _created(
-		svc.submit_certificate(
-			record_id=b.get("record_id"),
-			filename=filename,
-			content=content,
-			title=b.get("title"),
-			issuer=b.get("issuer"),
-			issued_on=b.get("issued_on"),
-			expires_on=b.get("expires_on"),
-			replaces=b.get("replaces"),
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
-@route(
-	"/profile/certificates/remove", methods=("POST",), status=201, summary="Take a certificate off a record"
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def certificate_remove(**kwargs):
-	b = request_fields(kwargs, "record_id", "document_id", "reason", "client_op_id", "da_id")
-	return _created(
-		svc.submit_certificate_removal(
-			record_id=b.get("record_id"),
-			document_id=b.get("document_id"),
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
-@route("/profile/photo", methods=("POST",), status=201, summary="Ask for a new profile photo")
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def photo_upload(**kwargs):
-	filename, content = _upload()
-	b = request_fields(kwargs, "reason", "client_op_id", "da_id")
-	return _created(
-		svc.submit_photo(
-			filename=filename,
-			content=content,
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
-@route("/profile/photo/remove", methods=("POST",), status=201, summary="Ask to remove the profile photo")
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def photo_remove(**kwargs):
-	b = request_fields(kwargs, "reason", "client_op_id", "da_id")
-	return _created(
-		svc.submit_photo(
-			remove=True,
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
 
 
 @route(
@@ -316,9 +198,27 @@ def request_file(request_id: str):
 @handle_api_errors
 @coded_refusals
 def submit(**kwargs):
-	b = request_fields(kwargs, "changes", "reason", "client_op_id", "da_id", json_keys=("changes",))
+	"""Parse the body (and optional multipart file), then hand off to the profile service."""
+	b = _request_body(**kwargs)
+	filename, content = _read_upload_if_any()
+	# Unit tests inject the file as kwargs when there is no real multipart request.
+	if filename is None and kwargs.get("filename") is not None:
+		filename, content = kwargs.get("filename"), kwargs.get("content")
 	out = svc.submit_change_request(
-		changes=b.get("changes") or {},
+		changes=b.get("changes"),
+		section=b.get("section"),
+		action=b.get("action"),
+		record_id=b.get("record_id"),
+		member_id=b.get("member_id"),
+		document_id=b.get("document_id"),
+		values=b.get("values"),
+		title=b.get("title"),
+		issuer=b.get("issuer"),
+		issued_on=b.get("issued_on"),
+		expires_on=b.get("expires_on"),
+		replaces=b.get("replaces"),
+		filename=filename,
+		content=content,
 		reason=b.get("reason"),
 		client_op_id=b.get("client_op_id"),
 		da_id=b.get("da_id"),
@@ -341,88 +241,3 @@ def list_requests(**kwargs):
 		start=start,
 	)
 	return success_response(data=rows, meta={"total": total, "limit": limit, "start": start})
-
-
-@route("/profile/change-requests/<request_id>", methods=("GET",), summary="One profile change request")
-@frappe.whitelist()
-@handle_api_errors
-def get_request(request_id: str):
-	return success_response(data=svc.get_change_request(request_id))
-
-
-@route("/profile/change-requests/<request_id>/cancel", methods=("POST",), summary="Cancel a waiting request")
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def cancel(request_id: str):
-	return success_response(data=svc.cancel_change_request(request_id), message="Change request cancelled")
-
-
-@route(
-	"/profile/change-requests/<request_id>/decide",
-	methods=("POST",),
-	summary="Approve or reject a Pending change request",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def decide(request_id: str, **kwargs):
-	b = request_fields(kwargs, "decision", "note")
-	out = svc.decide(request_id, decision=(b.get("decision") or "").strip(), note=b.get("note"))
-	return success_response(data=out, message=svc.decision_message(out))
-
-
-@route(
-	"/profile/change-requests/bulk-decide",
-	methods=("POST",),
-	summary="The same decision on several change requests (Approvals screen)",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-def bulk_decide(**kwargs):
-	b = request_fields(kwargs, "ids", "decision", "note", json_keys=("ids",))
-	out = svc.decide_many(b.get("ids") or [], decision=(b.get("decision") or "").strip(), note=b.get("note"))
-	return success_response(data=out, message=f"{out['decided']} decided, {out['failed']} not decided")
-
-
-@route(
-	"/profile/change-requests/<request_id>/retry",
-	methods=("POST",),
-	summary="Registry sync retry (deferred; not available yet)",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def retry(request_id: str):
-	out = svc.retry_registry_push(request_id)
-	return success_response(data=out, message=svc.decision_message(out))
-
-
-@route(
-	"/profile/change-requests/<request_id>/sync-local",
-	methods=("POST",),
-	summary="Administrator: repeat the DA Services update after an applied location change",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def sync_local(request_id: str):
-	out = svc.sync_local_after_transfer(request_id)
-	done = out.get("local_sync_state") == "Done"
-	return success_response(
-		data=out, message="DA Services scope updated" if done else "The local update failed again"
-	)
-
-
-@route(
-	"/profile/change-requests/<request_id>/close",
-	methods=("POST",),
-	summary="Close a change request (Closed status removed)",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def close(request_id: str, **kwargs):
-	b = request_fields(kwargs, "note")
-	out = svc.close_change_request(request_id, note=b.get("note"))
-	return success_response(data=out, message=svc.decision_message(out))

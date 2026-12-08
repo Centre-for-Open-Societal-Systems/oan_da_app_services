@@ -43,7 +43,7 @@ sequenceDiagram
     DA->>MD: POST /geo/get_all_geo_levels, /geo/get_geo_level_values (location only)
     DA->>Reg: POST /register-data/search_in_a_register
     Note over DA: Inserts DA Profile Change Request (Pending) with change_items
-  else Profile change decided (Approvals / Workflow preferred; or decide API)
+  else Profile change decided (Desk Approvals / Workflow)
     Note over DA: Approve → Approved; Reject → Rejected. No registry write on decide
   else The request is opened again, or the DA's profile is viewed (once a minute per request)
     Note over DA,Reg: Only when an Approved row already has registry_sync_state Accepted
@@ -63,25 +63,15 @@ Prefix: `/api/v1/da-services`
 | Route | Staff call |
 | --- | --- |
 | `GET /me` | The DA's record: search by DA-ID (exact match on top of the partial search; the record id found is kept for a day, so the search runs once per DA-ID), then the `da_details_tab` records |
-| `GET /profile/my_profile` | The signed-in DA's own record, read directly by the registry's record id (`User.da_registry_id`, the `da_id` claim of IAM): one `get_tab_records`, no search. That is the only registry call of this route: the record comes with its education records and family members, the photo's link is on the record, the person the DA reports to is their DA-ID only, and no document link is asked for (`GET /profile/documents/{document_id}` gives one when the DA opens a certificate). A DA-ID in that field (`DA-…`) is searched first, as for `GET /me`. 404 when the User has no id or the registry does not know it. The answer is `profile`, `pending_requests` and `validation`; what a DA may ask to change is not part of it |
+| `GET /profile/my_profile` | The signed-in DA's own record, keyed by `User.username` (that field holds the DA-ID; IAM may send it lower-cased). That is the only registry call of this route: the record comes with its education records and family members, the photo's link is on the record, the person the DA reports to is their DA-ID only, and no document link is asked for (`GET /profile/documents/{document_id}` gives one when the DA opens a certificate). A `DA-…` username is searched by DA-ID; anything else is treated as a registry record id. 404 when the User has no username or the registry does not know it. The answer is `profile`, `pending_requests` and `validation`; what a DA may ask to change is not part of it |
 | `GET /profile/agents/{da_id}` (Supervisor, Administrator) | The DA's record (one `get_tab_records` once the DA-ID's record id is known), plus the read-back of the DA's `Approved` changes with `registry_sync_state = Accepted` and pending registry approval, each asked about at most once a minute (`last_checked_at`). No Master Data call and no second DA lookup: `reports_to_name` and `reports_to_position` come from the DA Hierarchy node of the user bound to that DA-ID |
-| `POST /profile/change-requests` | Reads only: the DA's record, one Master Data call per code list among the changed fields, the geo chain for a location change. Inserts a `DA Profile Change Request` with `user` (Link), fetched `da_id`, and child `change_items` (`section`, `property`, `original_value`, `new_value`). Status starts `Pending` |
-| `GET …`, `GET …/{id}`, `POST …/{id}/cancel` | DA Services only; `GET …/{id}` asks the registry about an Accepted sync still pending registry approval and records the answer |
-| Site Workflow / Approvals (preferred) or `POST /profile/change-requests/{id}/decide` | DA Services only for status moves. `Approve` → `Approved`; `Reject` → `Rejected`. Registry sync is **not** done on decide (deferred) |
-| `GET /profile/change-requests?status=&da_id=&mine=&limit=&start=` | DA Services only (DocPerm + User Permissions on `user`). Filters: `status` (Pending / Approved / Rejected / Cancelled; one or comma-separated), `da_id`, `mine`, `limit`, `start`. No `woreda` / `section` / `no_supervisor_found`. Rows carry `user`, `da_id`, `change_items`, `registry_sync_state` |
-| `POST /profile/change-requests/bulk-decide` `{ids, decision, note}` (at most 20) | As `decide` for each request; approved requests answer `Approved` (no registry write) |
-| `POST /profile/change-requests/{id}/retry` | Not available yet (registry sync deferred); refuses rather than acting |
-| `POST /profile/change-requests/{id}/sync-local` (Administrator) | DA Services only: repeats the move of the DA's DA RBAC grant after an applied location change (`local_sync_state = Failed`) |
-| `POST /profile/change-requests/{id}/close` | Closed status removed; returns `ALREADY_DECIDED` |
+| `POST /profile/change-requests` | One submit for all PCR kinds. Scalar: JSON `{changes {field: value}, reason, client_op_id?, da_id?}`. List/file: same path with `section` — `Education records` / `Family members` (JSON `action`, ids, `values`), `Certificates` (multipart `file` + `record_id`/`title`/…, or JSON `action=delete` + `document_id`), `Photo` (multipart `file`, or JSON `action=delete`). Reads the DA's record (+ Master Data / geo as needed). Inserts `DA Profile Change Request` with `user`, fetched `da_id`, child `change_items`. Certificate/photo file is staged on the PCR until a later registry sync. Status starts `Pending`. One section per request |
+| `GET /profile/change-requests?status=&da_id=&mine=&limit=&start=` | DA Services only (DocPerm + User Permissions on `user`). Filters: `status` (Pending / Approved / Rejected / Cancelled; one or comma-separated), `da_id`, `mine`, `limit`, `start`. Rows carry `user`, `da_id`, `change_items`, `registry_sync_state` |
+| Site Workflow / Approvals | Status moves on Desk (`Approve` → `Approved`; `Reject` → `Rejected`). Registry sync is **not** done on approve (deferred). HTTP decide / cancel / retry / close / bulk-decide / sync-local are removed |
 | `GET /profile/documents/{document_id}?da_id=` (a DA: own, without `da_id`) | Reads only: `documents/get_documents` for a short-lived link. Only a document on that DA's record (the photo, a certificate) opens |
-| `POST /profile/qualifications` `{action: add/update/delete, record_id, values, reason, da_id}` | Reads only, then a `DA Profile Change Request` (section `Education records`). `values`: `education_level` (a `DA_EDUCATION_LEVEL` code; its label is accepted too) and `passout_year` (EC year, 1950 to now), both needed to add; nothing else (position, specialisation and joining date are Position and reporting fields). A Development Agent or Senior DA keeps at least one record |
-| `POST /profile/family-members` `{action, member_id, values, reason, da_id}` | As above (section `Family members`). `values`: `name`, `relationship` (`DA_RELATIONSHIP`), `date_of_birth` |
-| `POST /profile/certificates` (multipart: `file`, `record_id`, `title`, `issuer`, `issued_on`, `expires_on`, `replaces`, `reason`, `da_id`) | Reads only. The file is kept in DA Services, private, on a request of section `Certificates`. PDF, JPG, PNG or WebP, up to 2 MB, at most 3 on a record; `replaces` is the `document_id` it takes the place of |
-| `POST /profile/certificates/remove` `{record_id, document_id, reason, da_id}` | Reads only, then a request of section `Certificates` |
 | `GET /profile/certificates?da_id=` | DA Services only: each certificate's title, issuer and dates with `status` (`Pending verification`, `Verified`, `Rejected`); the registry keeps the file and its name only |
-| `POST /profile/photo` (multipart: `file`, `reason`, `da_id`), `POST /profile/photo/remove` | Reads only, then a request of section `Photo`. JPG, PNG or WebP, up to 2 MB (as the registry portal allows) |
 | `GET /profile/change-requests/{id}/file` | DA Services only: the file a `Certificates` or `Photo` request carries, to look at before deciding |
-| Registry push of Certificates / Photo / list sections after `Approved` | Deferred (not done on decide). When wired: `documents/upload_documents` for the request's file (once; a retry reuses the id), then `create_change_request` on the list section (`edit_action` ADD / UPDATE / DELETE; a record's `certificates` as its whole list) or, for the photo, `record_image_document_id` on the identity section. `documents/delete_documents` is never called |
+| Registry push of Certificates / Photo / list sections after `Approved` | Deferred (not done on approve). When wired: `documents/upload_documents` for the request's file (once; a retry reuses the id), then `create_change_request` on the list section (`edit_action` ADD / UPDATE / DELETE; a record's `certificates` as its whole list) or, for the photo, `record_image_document_id` on the identity section. `documents/delete_documents` is never called |
 
 What the portal gets with these answers, so it repeats none of the rules:
 
@@ -93,8 +83,10 @@ What the portal gets with these answers, so it repeats none of the rules:
   `date_of_birth`; also under its earlier name `profile.dependents[]`). A certificate opens through `GET /profile/documents/{document_id}`;
   `GET /profile/my_profile` adds `validation {record_found, record_status, is_active}` and the profile carries
   `internal_record_id`, `record_status`, `last_approved_at`, `last_approved_by` and `source` of the record.
-  They change through the list and file requests in the table above, approved like every other
-  profile change. `profile.home_address` (the registry's `address_line_1`, where the DA lives) is one
+  List/file edits (education records, family members, certificates, photo) use the same
+  `POST /profile/change-requests` with `section` (multipart when a file is required); decide
+  on Desk Workflow / Approvals. Registry sync after `Approved` is deferred.
+  `profile.home_address` (the registry's `address_line_1`, where the DA lives) is one
   line of up to 100 characters and changes with the Contact section (`home_address`).
 
 - **`fields`** (both profile calls): per field `section`, `kind`, `note_required`, `profile_key` (the
@@ -115,10 +107,8 @@ What the portal gets with these answers, so it repeats none of the rules:
   registry was last asked about an Accepted sync. Date-times are ISO 8601 in the site's time zone,
   without an offset.
 - **`GET /profile/change-requests?mine=1`**: the requests the caller sent (`owner` = session user).
-- **Bulk results**: each item has `ok`, `status`, `status_label`, `code` and `message`.
-- **Error codes** (all HTTP 400): `ALREADY_DECIDED` (the request left the state the action needs:
-  reload it), `OPEN_REQUEST_EXISTS`, `NOTHING_TO_CHANGE`, and `VALIDATION_ERROR`, with
-  `details {field: message}` when one field's value is not acceptable.
+- **Error codes** (all HTTP 400): `OPEN_REQUEST_EXISTS`, `NOTHING_TO_CHANGE`, and
+  `VALIDATION_ERROR`, with `details {field: message}` when one field's value is not acceptable.
 | `GET /agents`, `GET /agents/{da_id}`, `GET /experts`, `GET /assignments` | Search filtered by `woreda_code` / `region_code`, then one `get_tab_records` per DA (8 workers, records cached 5 minutes; a single DA is always read live). No Master Data call: `education_tier`, `specialisation` and `position` are codes, the `education_tier` and `specialisation` filters and facets take and give codes, and `by_specialisation` of `GET /experts` is keyed by code |
 | `GET /agent-imports/template`, `POST /agent-imports/validate` | DA Services only |
 | `POST /agent-imports` | `upload_documents`, then `enqueue_import_file` with the intake form id and the data model id of DA Services Settings |
@@ -129,12 +119,12 @@ Scope is checked against the registry's own Region / Zone / Woreda codes on the 
 
 ## Profile changes
 
-Nobody edits the register from DA Services directly. A change to an existing DA is approved in DA Services. Prefer site **Workflow / Approvals** (`docs/workflow-actions-integration.md`); the legacy `POST …/decide` API mirrors the same status moves. Registry sync after `Approved` is **deferred** (not run on decide). Registering a new DA is unchanged.
+Nobody edits the register from DA Services directly. A change to an existing DA is approved in DA Services via site **Workflow / Approvals** (`docs/workflow-actions-integration.md`). Registry sync after `Approved` is **deferred** (not run on approve). Registering a new DA is unchanged.
 
-1. **Request.** The DA asks for a change to their own profile (omit `da_id`), or the Woreda Supervisor asks for one on a DA of their Woreda (`da_id` → User by `username`). The row stores `user`, fetched `da_id`, and child `DA Profile Change Item` rows (`section`, `property`, `original_value`, `new_value`). Mixed sections are allowed on one request.
-2. **Pending.** Status starts `Pending`. Workflow / Approvals (preferred) or `POST …/decide` with `Approve` | `Reject` moves it to `Approved` or `Rejected`. Nobody decides a request they sent. Decide does **not** call the DA Registry.
-3. **Approved.** Status stays `Approved`. Pushing `change_items` to the registry is owned separately and is not hooked on the PCR DocType or on decide.
-4. **Read-back.** When a row already has `registry_sync_state = Accepted` and a `registry_reference`, the registry's decision is read (`approval_status`) when the request is opened and when the DA's profile is viewed by an officer (at most once a minute per request: `last_checked_at`). On registry APPROVED, `registry_approval` and `applied_at` are set; status remains `Approved`.
+1. **Request.** The signed-in DA asks for their own profile (`POST /profile/change-requests` without `da_id`), or the Woreda Supervisor asks for a DA of their Woreda (`da_id` → User by `username`, case-insensitive). Scalar fields use `changes`; education / family / certificates / photo use `section` (see route table). The row stores `user`, fetched `da_id`, and child `DA Profile Change Item` rows (`section`, `property`, `original_value`, `new_value`).
+2. **Pending.** Status starts `Pending`. Workflow / Approvals moves it to `Approved` or `Rejected`. Nobody decides a request they sent. Approve does **not** call the DA Registry.
+3. **Approved.** Status stays `Approved`. Pushing `change_items` to the registry is owned separately and is not hooked on the PCR DocType or on approve.
+4. **Read-back.** When a row already has `registry_sync_state = Accepted` and a `registry_reference`, the registry's decision is read (`approval_status`) when the DA's profile is viewed by an officer (at most once a minute per request: `last_checked_at`). On registry APPROVED, `registry_approval` and `applied_at` are set; status remains `Approved`.
 
 | Status | Meaning |
 | --- | --- |
@@ -153,11 +143,22 @@ A field can be in one open request at a time (`Pending`, or `Approved` until `ap
 | Identity, `da_identity_section_01` | `prefix`, `first_name`, `father_name`, `grandfather_name`, `fayda_id`, `gender`, `marital_status`, `birth_month_ec`, `birth_year_ec` | `prefix`, `first_name`, `middle_name`, `last_name`, `foundational_id`, `gender`, `marital_status`, `birth_month_ec`, `birth_year_ec` | Lists `PREFIX`, `GENDER`, `MARITAL_STATUS`; Fayda ID 16 digits; names Latin or Ethiopic letters, spaces, apostrophes and hyphens, 100 at most (the registry's rule); month 1-13. A change of a name or the Fayda ID needs a reason of at least 10 characters |
 | Location, `da_location_section_03` | `region`, `zone`, `woreda`, `kebele` (Master Data codes, all four) | `geo_lowest_level_value_id`, `geo_code_hierarchy_json` | Each level a child of the one above in Master Data |
 
+### List and file sections (`services/profile_lists.py`)
+
+Same `POST /profile/change-requests`, with `section` (do not send scalar `changes` in the same body):
+
+| Section | Body | Checks |
+| --- | --- | --- |
+| Education records | JSON `action` add/update/delete, `record_id?`, `values` (`education_level`, `passout_year` only) | Master Data `DA_EDUCATION_LEVEL`; passout year range; DA/Senior DA keep ≥1 record |
+| Family members | JSON `action` add/update/delete, `member_id?`, `values` (`name`, `relationship`, optional `date_of_birth`) | Master Data `DA_RELATIONSHIP` |
+| Certificates | multipart add/replace: `file`, `record_id`, `title`, `issuer?`, dates?, `replaces?`; JSON delete: `action=delete`, `record_id`, `document_id` | File ≤2 MB (PDF/JPG/PNG/WebP); max 3 per education record; metadata on `DA Certificate` |
+| Photo | multipart set: `file`; JSON remove: `action=delete` | JPEG/PNG/WebP ≤2 MB |
+
 Anything else is refused before a row is stored. Coded values are stored and sent as codes. The registry still checks formats, codes and duplicate Fayda IDs; its refusal (HTTP 200, `response_status` ERROR) is logged with `response_error_code` and shown to the Administrator.
 
 ### Location changes
 
-The chain is built from Master Data with the sender's token, never hard-coded: one entry per level from the country down (`level`, `level_id`, `level_mnemonic`, `level_value_id`, `level_value_mnemonic`) plus `lowest_level_value_id`; it is rebuilt when a registry push runs. The registry derives the names and flat codes itself. After the registry has applied a location change, the new Woreda's Supervisors are notified; DA Services ends the DA's DA RBAC Assignment (kept as history) and starts a new one with the new Region / Zone / Woreda codes. Kebele Assignments are not changed: the Administrator who approved is notified to review them. The move of the grant is all or nothing; if it fails the request stays `Approved` with `local_sync_state = Failed` and `local_sync_error`, the Administrator is told, and `…/sync-local` repeats it. Until the registry re-derives the flat columns on Dev, the profile reads the location from `geo_code_hierarchy_json` first.
+The chain is built from Master Data with the sender's token, never hard-coded: one entry per level from the country down (`level`, `level_id`, `level_mnemonic`, `level_value_id`, `level_value_mnemonic`) plus `lowest_level_value_id`; it is rebuilt when a registry push runs. The registry derives the names and flat codes itself. After the registry has applied a location change, the new Woreda's Supervisors are notified; DA Services ends the DA's DA RBAC Assignment (kept as history) and starts a new one with the new Region / Zone / Woreda codes. Kebele Assignments are not changed: the Administrator who approved is notified to review them. The move of the grant is all or nothing; if it fails the request stays `Approved` with `local_sync_state = Failed` and `local_sync_error`, and the Administrator is told. Until the registry re-derives the flat columns on Dev, the profile reads the location from `geo_code_hierarchy_json` first.
 
 ## Bulk import
 
@@ -196,6 +197,9 @@ This change needs these steps on each environment, and the UI change that resolv
 1. Run `bench migrate` (new DA Services Settings fields; `last_checked_at` on DA Profile Change Request).
 2. In DA Services Settings fill DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID, Master Data Domain, and for the bulk import DA Registry Intake Form ID and DA Registry Import Data Model ID. Set DA Registry Timeout only when 10 seconds is not right.
 3. Remove from `site_config.json`: `da_registry_backend`, `da_registry_auth`, `da_registry_keycloak`, `da_registry_master_data_url`, `da_registry_timeout_seconds`, `da_registry_sender_app`, `da_registry_intake_form_id`, `da_registry_import_data_model_id`, `da_registry_cr_readback_seconds`. None of them is read any more.
+4. Deploy APISIX from this repo (`apisix/adc.yaml` / `apisix/k8s/templates/apisix-route.yaml`): old dedicated list/file PCR routes (`/profile/qualifications`, `/profile/family-members`, `/profile/certificates` POST, `/profile/photo`, decide/cancel/retry/…) are removed. Keep `GET/POST /profile/change-requests`, `GET /profile/change-requests/:request_id/file`, and `GET /profile/certificates`.
+5. Ensure an **active Desk Workflow** on `DA Profile Change Request` with state field `status`, states `Pending` / `Approved` / `Rejected` / `Cancelled`, and transitions **Approve** / **Reject** / **Cancel** from `Pending` for **OAN Administrator** (Cancel may also be allowed for the submitter’s role if product wants owner cancel). Without it, Approvals lists no PCR rows and `POST /approvals/action` cannot decide. Workflow is site data, not shipped as an app fixture.
+6. Confirm DA Users bind the registry DA-ID in **User.username** (own-profile and PCR `da_id` resolution).
 
 ## Roles
 

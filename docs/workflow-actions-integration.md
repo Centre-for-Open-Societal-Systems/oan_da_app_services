@@ -151,8 +151,8 @@ Why not `frappe.model.workflow.bulk_workflow_approval`: it takes one doctype, re
 are desk pop-ups), takes no remark, and from 20 documents on runs in a background job, so the caller cannot
 learn the outcome. It calls `apply_workflow` for each document too, so it is not faster.
 
-**DA Profile Change Request:** Prefer Approvals / `apply_workflow` for Desk decisions. They only move
+**DA Profile Change Request:** Use Approvals / `apply_workflow` for Desk decisions. They only move
 Workflow status (`Pending` → `Approved` / `Rejected` / `Cancelled`). Registry sync after `Approved` is
-deferred and is not hooked here (`workflow_actions.py` unchanged). The legacy
-`POST /profile/change-requests/<id>/decide` API mirrors `Approve` → `Approved` and `Reject` → `Rejected`
-and also does not push to the DA Registry.
+deferred and is not hooked here (`workflow_actions.py` unchanged). HTTP decide / cancel / retry /
+close / bulk-decide on `/profile/change-requests/…` are removed — status moves only through this
+Approvals API (or Desk Workflow).
