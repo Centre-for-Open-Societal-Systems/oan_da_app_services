@@ -114,11 +114,6 @@ request.", "Registry is unavailable. Try again shortly."). What actually went wr
 (the host, the blank Settings field, the staff answer) is written once to the Error
 Log as "Registry intake form failed" and is not returned.
 
-One thing is passed on: when the registry refused the rows with its own explanation
-(`response_error_message`, e.g. "Breed 'Abergele' belongs to species 'Goat', not
-'Sheep'"), a 502 carries it as `details.registry_message`, so the user can correct
-the form. No other status has it.
-
 ## Adding another registry
 
 Add one entry to `FORMS` in `da_services/integrations/registry_intake_form/client.py`
