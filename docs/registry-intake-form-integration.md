@@ -14,7 +14,7 @@ from **DA Services Settings**. Supported today: `livestock`.
 1. The frontend sends `form_name` with the SSO session it already holds:
    `Authorization: Bearer <access_token>` and `X-CSRF-Token: <csrf_token>`
    (both from `POST /sso/login`).
-2. DA Services reads that form's Settings fields (below). A blank field → 500.
+2. DA Services reads that form's Settings fields (below). A blank field → 500 (the Error Log names it).
 3. One staff call, no `get_all_registers` / `get_all_intake_forms` discovery:
 
    ```
@@ -103,10 +103,21 @@ pickers of the later sections offer the animals entered in the same form.
 | HTTP | `error_code` | When |
 | --- | --- | --- |
 | 400 | — | `form_name` missing or not supported; save without `section_id`, `section_register_id` or a non-empty list of row objects; finalize without `submission_id` (no registry call) |
-| 401 | `UNAUTHORIZED` | `Authorization` or `X-CSRF-Token` missing, or the staff host refused them (401/403, e.g. "CSRF token missing or invalid"). Sign in again with `POST /sso/login`. |
-| 500 | `REGISTRY_NOT_CONFIGURED` | A Settings field for that form is blank; the message names it |
-| 502 | `BAD_GATEWAY` | Staff answered another 4xx or a non-SUCCESS envelope, or a save/finalize returned no `submission_id` |
-| 503 | `SERVICE_UNAVAILABLE` | Staff unreachable, 5xx, or not JSON |
+| 403 | `REGISTRY_ACCESS_DENIED` | `Authorization` or `X-CSRF-Token` missing, or the staff host refused them (401/403). It is 403, not 401: the user has no access to that registry, the portal session itself is not over. |
+| 500 | `REGISTRY_NOT_CONFIGURED` | A Settings field for that form is blank |
+| 502 | `BAD_GATEWAY` | Staff answered another 4xx, something that is not JSON, or a non-SUCCESS envelope, or a save/finalize returned no `submission_id` |
+| 503 | `SERVICE_UNAVAILABLE` | Staff unreachable or 5xx |
+
+The `message` of these four is fixed per status ("Registry is not configured.",
+"Registry access is not there. Contact Admin.", "Registry could not complete the
+request.", "Registry is unavailable. Try again shortly."). What actually went wrong
+(the host, the blank Settings field, the staff answer) is written once to the Error
+Log as "Registry intake form failed" and is not returned.
+
+One thing is passed on: when the registry refused the rows with its own explanation
+(`response_error_message`, e.g. "Breed 'Abergele' belongs to species 'Goat', not
+'Sheep'"), a 502 carries it as `details.registry_message`, so the user can correct
+the form. No other status has it.
 
 ## Adding another registry
 

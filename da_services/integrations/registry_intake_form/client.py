@@ -12,30 +12,28 @@ discovery:
 
 Auth is the caller's SSO bearer and ``X-CSRF-Token``, forwarded as header and
 cookie (double submit) to the configured host only. CSRF is never generated.
+The POST itself is ``services.utils.post_staff_api``, shared with the other
+staff calls.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import NamedTuple
 
 import frappe
-import requests
 from frappe import _
 
-from da_services.integrations.staff_api.transport import http_failure, staff_envelope
 from da_services.services.utils import (
 	SETTINGS_DOCTYPE,
 	StaffAPIError,
 	base_url_from_domain,
+	post_staff_api,
 	required_setting_value,
 )
 
 RENDER_PATH = "/intake-form-metadata/render_intake_form"
 SAVE_PATH = "/intake-form-data/save_intake_form_submission"
 FINALIZE_PATH = "/intake-form-data/finalize_intake_form_submission"
-_SENDER_APP = "OAN_REGISTRY_API_TEST"
-_TIMEOUT_SECONDS = 30
 
 
 class RegistryForm(NamedTuple):
@@ -71,8 +69,8 @@ def render_intake_form(form_name: str | None) -> dict:
 	Returns ``{form_name, register_id, form_id, intake_form}``. Raises
 	ValidationError for an unknown ``form_name`` and StaffAPIError otherwise:
 	``config`` (Settings blank), ``unauthorized`` (no caller token, or staff
-	refused it), ``unavailable`` (unreachable / 5xx / not JSON), ``rejected``
-	(other 4xx or a non-SUCCESS envelope).
+	refused it), ``unavailable`` (unreachable / 5xx), ``rejected`` (other 4xx,
+	not JSON, or a non-SUCCESS envelope).
 	"""
 	target = _target(form_name)
 	payload = _post_staff(target, RENDER_PATH, {"form_id": target.form_id}, "render_intake_form")
@@ -175,56 +173,12 @@ def _with_submission_id(payload, target: _Target, action: str) -> dict:
 
 def _post_staff(target: _Target, path: str, request_payload: dict, action: str):
 	"""One staff-envelope POST with the caller's session; returns ``response_payload``."""
-	auth = frappe.get_request_header("Authorization")
-	csrf = frappe.get_request_header("X-CSRF-Token")
-	if not auth or not csrf:
-		raise StaffAPIError("Missing Authorization or X-CSRF-Token header", kind="unauthorized")
-
-	url = f"{target.base_url}{path}"
-	label = target.label
-	envelope = staff_envelope(
+	return post_staff_api(
+		f"{target.base_url}{path}",
 		request_payload,
-		sender_app=_SENDER_APP,
-		timestamp=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-		page_size=100,
-		search_text="",
-		include_instance_id=False,
-		include_sort_by=False,
-		empty_filter={},
+		headers={
+			"Authorization": frappe.get_request_header("Authorization"),
+			"X-CSRF-Token": frappe.get_request_header("X-CSRF-Token"),
+		},
+		action=f"{action} on {target.label}",
 	)
-	try:
-		response = requests.post(
-			url,
-			headers={
-				"Authorization": auth,
-				"X-CSRF-Token": csrf,
-				"Content-Type": "application/json",
-				"Accept": "application/json",
-			},
-			cookies={"X-CSRF-Token": csrf},
-			json=envelope,
-			timeout=_TIMEOUT_SECONDS,
-		)
-	except requests.RequestException as exc:
-		frappe.log_error(title=f"{label} unreachable", message=f"{action} {url}: {exc}")
-		raise StaffAPIError(f"{label} is unreachable", kind="unavailable") from exc
-
-	failure = http_failure(response)
-	if failure:
-		kind, code, snippet = failure
-		if code in (401, 403):
-			raise StaffAPIError(f"{label} refused the token (HTTP {code}): {snippet}", kind="unauthorized")
-		raise StaffAPIError(
-			f"{label} {action} failed (HTTP {code}): {snippet}",
-			kind="unavailable" if kind == "server" else "rejected",
-		)
-
-	try:
-		body = response.json()
-	except ValueError as exc:
-		raise StaffAPIError(f"{label} returned non-JSON for {action}", kind="unavailable") from exc
-	header = body.get("response_header") if isinstance(body, dict) else None
-	if not isinstance(header, dict) or header.get("response_status") != "SUCCESS":
-		message = (header or {}).get("response_error_message") or (header or {}).get("response_error_code")
-		raise StaffAPIError(f"{label} rejected {action}: {message or 'unknown error'}")
-	return (body.get("response_body") or {}).get("response_payload")
