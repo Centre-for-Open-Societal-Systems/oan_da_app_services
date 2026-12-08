@@ -3,18 +3,18 @@
 GET  /api/v1/da-services/profile/my_profile                     the signed-in DA's own profile
 GET  /api/v1/da-services/profile/agents/<da_id>                 Supervisor / Executive / Administrator
 GET  /api/v1/da-services/profile/documents/<document_id>         ?da_id= (none: own record) -> {url}
+POST /api/v1/da-services/profile/uploads                        multipart file → registry document_id
 GET  /api/v1/da-services/profile/certificates                   ?da_id=
-GET  /api/v1/da-services/profile/change-requests/<id>/file      the file a certificate / photo request carries
-POST /api/v1/da-services/profile/change-requests                scalar ``changes`` or list/file ``section``
+GET  /api/v1/da-services/profile/change-requests/<id>/file      legacy staged file (pre-upload API)
+POST /api/v1/da-services/profile/change-requests                section + action + changes[{property,old,new}]
 GET  /api/v1/da-services/profile/change-requests                ?status=a,b&da_id=&mine=1&limit=&start=
 
 Omit ``da_id`` for the signed-in DA's own record; with ``da_id``, a Supervisor of that
-DA's Woreda asks on their behalf. One request = one section: Contact / Qualifications /
-Identity / Location via ``changes``, or Education records / Family members / Certificates /
-Photo via ``section`` (+ multipart ``file`` when adding a certificate or photo). Edits are
-stored as ``user`` + child ``change_items``. Desk statuses: Pending, Approved, Rejected,
-Cancelled. Approvals / site Workflow move status; registry sync after Approved is owned
-separately.
+DA's Woreda asks on their behalf. One request = one section with parent ``action`` and
+FE-owned ``changes`` (``old`` / ``new``). Certificate/photo files go through
+``POST /profile/uploads`` first; submit carries ``document_id`` in ``new``. Desk statuses:
+Pending, Approved, Rejected, Cancelled. Approvals / site Workflow move status; registry
+sync after Approved is owned separately.
 
 Refusals a screen treats differently have their own ``code``: ``OPEN_REQUEST_EXISTS``,
 ``NOTHING_TO_CHANGE``, and ``VALIDATION_ERROR`` with ``details {field: message}`` when one
@@ -91,48 +91,27 @@ def registry_settings_required(endpoint):
 	return wrapper
 
 
-def _read_upload_if_any(field: str = "file") -> tuple[str | None, bytes | None]:
-	"""Optional multipart file part; at most a byte over the list/file size limit is read."""
+def _read_upload(field: str = "file") -> tuple[str | None, bytes | None, str | None]:
+	"""Multipart file part; at most a byte over the list/file size limit is read."""
 	request = getattr(frappe.local, "request", None)
 	upload = request.files.get(field) if request is not None and request.files else None
 	if upload is None:
-		return None, None
-	return upload.filename or "", upload.read(profile_lists.MAX_FILE_BYTES + 1)
+		return None, None, None
+	content_type = getattr(upload, "content_type", None) or getattr(upload, "mimetype", None)
+	return upload.filename or "", upload.read(profile_lists.MAX_FILE_BYTES + 1), content_type
 
 
-def _request_body(**kwargs) -> dict:
-	"""JSON body, multipart form fields, or test kwargs — same field names either way."""
-	names = (
-		"section",
-		"changes",
-		"action",
-		"record_id",
-		"member_id",
-		"document_id",
-		"values",
-		"title",
-		"issuer",
-		"issued_on",
-		"expires_on",
-		"replaces",
-		"reason",
-		"client_op_id",
-		"da_id",
-	)
-	b = request_fields(kwargs, *names, json_keys=("changes", "values"))
-	form = frappe.form_dict or {}
-	for name in names:
-		if b.get(name) in (None, "") and name in form:
-			b[name] = form.get(name)
-	for key in ("changes", "values"):
-		raw = b.get(key)
-		if isinstance(raw, str):
-			if len(raw) > MAX_JSON_FIELD_CHARS:
-				frappe.throw(_("{0} is too large.").format(key), frappe.ValidationError)
-			try:
-				b[key] = json.loads(raw)
-			except ValueError:
-				frappe.throw(_("{0} must be JSON.").format(key), frappe.ValidationError)
+def _submit_body(**kwargs) -> dict:
+	"""JSON body or test kwargs for FE-owned change-request submit."""
+	b = request_fields(kwargs, "section", "action", "changes", "reason", "client_op_id", "da_id")
+	raw = b.get("changes")
+	if isinstance(raw, str):
+		if len(raw) > MAX_JSON_FIELD_CHARS:
+			frappe.throw(_("changes is too large."), frappe.ValidationError)
+		try:
+			b["changes"] = json.loads(raw)
+		except ValueError:
+			frappe.throw(_("changes must be JSON."), frappe.ValidationError)
 	return b
 
 
@@ -168,6 +147,27 @@ def document(document_id: str, **kwargs):
 	return success_response(data=svc.document_link(document_id, da_id=q.get("da_id")))
 
 
+@route(
+	"/profile/uploads",
+	methods=("POST",),
+	status=201,
+	summary="Upload a certificate or photo file to the DA Registry document store",
+)
+@frappe.whitelist(methods=["POST"])
+@handle_api_errors
+@registry_settings_required
+@coded_refusals
+def upload_document(**kwargs):
+	"""multipart ``file`` → ``{document_id, file_name, url?}`` for a later change request."""
+	filename, content, _content_type = _read_upload()
+	if filename is None and kwargs.get("filename") is not None:
+		filename, content = kwargs.get("filename"), kwargs.get("content")
+	if filename is None or content is None:
+		frappe.throw(_("file is required (multipart/form-data)."), frappe.ValidationError)
+	out = svc.upload_profile_document(filename=filename, content=content)
+	return success_response(data=out, message=_("Document uploaded."))
+
+
 @route("/profile/certificates", methods=("GET",), summary="A DA's certificates: verified, pending, rejected")
 @frappe.whitelist()
 @handle_api_errors
@@ -179,7 +179,7 @@ def certificates(**kwargs):
 @route(
 	"/profile/change-requests/<request_id>/file",
 	methods=("GET",),
-	summary="The file a certificate or photo request carries (to look at it before deciding)",
+	summary="Legacy staged certificate/photo file on a change request (pre-upload API rows)",
 )
 @frappe.whitelist()
 @handle_api_errors
@@ -198,27 +198,12 @@ def request_file(request_id: str):
 @handle_api_errors
 @coded_refusals
 def submit(**kwargs):
-	"""Parse the body (and optional multipart file), then hand off to the profile service."""
-	b = _request_body(**kwargs)
-	filename, content = _read_upload_if_any()
-	# Unit tests inject the file as kwargs when there is no real multipart request.
-	if filename is None and kwargs.get("filename") is not None:
-		filename, content = kwargs.get("filename"), kwargs.get("content")
+	"""Parse FE-owned JSON body, then hand off to the profile service."""
+	b = _submit_body(**kwargs)
 	out = svc.submit_change_request(
-		changes=b.get("changes"),
 		section=b.get("section"),
 		action=b.get("action"),
-		record_id=b.get("record_id"),
-		member_id=b.get("member_id"),
-		document_id=b.get("document_id"),
-		values=b.get("values"),
-		title=b.get("title"),
-		issuer=b.get("issuer"),
-		issued_on=b.get("issued_on"),
-		expires_on=b.get("expires_on"),
-		replaces=b.get("replaces"),
-		filename=filename,
-		content=content,
+		changes=b.get("changes"),
 		reason=b.get("reason"),
 		client_op_id=b.get("client_op_id"),
 		da_id=b.get("da_id"),

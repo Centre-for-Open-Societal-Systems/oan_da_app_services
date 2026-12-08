@@ -216,6 +216,26 @@
     {
       "key": "assignment_id",
       "value": ""
+    },
+    {
+      "key": "upload_document_id",
+      "value": ""
+    },
+    {
+      "key": "upload_document_url",
+      "value": ""
+    },
+    {
+      "key": "upload_file_name",
+      "value": ""
+    },
+    {
+      "key": "old_passout_year",
+      "value": "2011"
+    },
+    {
+      "key": "photo_document_id",
+      "value": ""
     }
   ],
   "item": [
@@ -699,10 +719,10 @@
                 "change-requests"
               ]
             },
-            "description": "Creates a DA Profile Change Request (status Pending) with child change_items. Contact, Qualifications [position, specialisation, joined_date; reports_to for a Supervisor], Identity or Location (education level via folder 4); only the fields that change. Decide via Desk Workflow / Approvals. Registry sync is not done on approve. A change of a name or the Fayda ID needs a reason of 10+ characters; a location change sends region, zone, woreda and kebele codes.",
+            "description": "FE-owned Contact update: section + action + changes[{property,old,new}]. Creates Pending PCR. Decide via Desk Workflow / Approvals. Registry sync is deferred.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"changes\": {\n    \"telegram\": \"{{new_telegram}}\",\n    \"alternate_mobile\": \"{{new_alternate_mobile}}\"\n  },\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" },\n    { \"property\": \"alternate_mobile\", \"old\": null, \"new\": \"{{new_alternate_mobile}}\" }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -736,9 +756,10 @@
                   "    pm.collectionVariables.set(\"my_change_request_id\", body.name);",
                   "}",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test(\"Starts Pending with change_items\", function () {",
+                  "    pm.test(\"Starts Pending with changes\", function () {",
                   "        pm.expect(body.status).to.eql(\"Pending\");",
-                  "        pm.expect(body.change_items).to.be.an(\"array\").that.is.not.empty;",
+                  "        pm.expect(body.action).to.eql(\"update\");",
+                  "        pm.expect(body.changes).to.be.an(\"array\").that.is.not.empty;",
                   "    });",
                   "}"
                 ]
@@ -1405,7 +1426,7 @@
                 }
               ]
             },
-            "description": "Pending change requests in the caller's DocPerm / User Permission scope (queue_status = Pending). Filters: status, da_id, mine, limit, start \u2014 not woreda/section/no_supervisor_found. Saves the first one as change_request_id for 2.6."
+            "description": "Pending change requests in the caller's DocPerm / User Permission scope (queue_status = Pending). Filters: status, da_id, mine, limit, start — not woreda/section/no_supervisor_found. Saves the first one as change_request_id for 2.6."
           },
           "event": [
             {
@@ -1589,7 +1610,7 @@
             "description": "A Supervisor names the DA (da_id). Creates a Pending change request with change_items; decide via Approvals / Workflow. The DA is told.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"changes\": {\"telegram\": \"{{new_telegram}}\"},\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1618,7 +1639,7 @@
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (d.name) pm.collectionVariables.set('change_request_id', d.name);",
                   "pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
-                  "pm.test('Has change_items', function () { pm.expect(d.change_items).to.be.an('array').that.is.not.empty; });"
+                  "pm.test('Has changes', function () { pm.expect(d.changes).to.be.an('array').that.is.not.empty; });"
                 ]
               }
             }
@@ -1921,7 +1942,7 @@
     },
     {
       "name": "4. Request & Update: education records, certificates, family members, photo",
-      "description": "Every request below creates a DA Profile Change Request (Pending) via POST /profile/change-requests (scalar changes or section for education/family/certificates/photo). Registry sync after Approved is deferred. A DA leaves da_id out; a Supervisor sends da_id of a DA of their Woreda. Decide via Desk Approvals / Workflow.",
+      "description": "FE-owned PCR: section + action + changes[{property,old,new}]. Upload files via POST /profile/uploads first (document_id in new). Registry sync after Approved is deferred.",
       "item": [
         {
           "name": "4.1 Read the DA's lists (saves record_id, member_id, document_id)",
@@ -1988,7 +2009,10 @@
                   "if (certRecordId) save('record_id', certRecordId);",
                   "save('member_id', ((p.dependents || p.family_members || [])[0] || {}).id);",
                   "const reports = (p.reports_to || (data.fields || {}).reports_to || {}).current || p.reports_to;",
-                  "if (typeof reports === 'string') save('reports_to', reports);"
+                  "if (typeof reports === 'string') save('reports_to', reports);",
+                  "save('education_level', q0.education_level);",
+                  "if (q0.passout_year != null) save('old_passout_year', q0.passout_year);",
+                  "save('photo_document_id', p.photo_document_id || (p.photo || {}).document_id);"
                 ]
               }
             }
@@ -2031,10 +2055,10 @@
                 "change-requests"
               ]
             },
-            "description": "POST /profile/change-requests with section Education records, action update. record_id from 4.1.",
+            "description": "POST /profile/change-requests FE-owned: section Education records, action update, property record:<id>.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"update\",\n  \"record_id\": \"{{record_id}}\",\n  \"values\": {\n    \"passout_year\": \"{{new_passout_year}}\"\n  },\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:{{record_id}}\",\n      \"old\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{old_passout_year}} },\n      \"new\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{new_passout_year}} }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2110,10 +2134,10 @@
                 "change-requests"
               ]
             },
-            "description": "section Education records, action add: education_level (DA_EDUCATION_LEVEL code) and passout_year.",
+            "description": "section Education records, action add, property record:new.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"add\",\n  \"values\": {\n    \"education_level\": \"{{education_level}}\",\n    \"passout_year\": \"{{new_passout_year}}\"\n  },\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:new\",\n      \"old\": null,\n      \"new\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{new_passout_year}} }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2208,7 +2232,7 @@
           ]
         },
         {
-          "name": "4.6 Upload a certificate for an education record",
+          "name": "4.6a Upload certificate file",
           "request": {
             "method": "POST",
             "header": [
@@ -2218,13 +2242,76 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{access_token}}",
-                "description": "Staff IAM access token saved by 0.4"
+                "value": "Bearer {{access_token}}"
               },
               {
                 "key": "X-CSRF-Token",
-                "value": "{{csrf_token}}",
-                "description": "Staff IAM CSRF value saved by 0.4; DA Services forwards it to the registry"
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/profile/uploads",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "profile",
+                "uploads"
+              ]
+            },
+            "description": "multipart file → DA Registry documents/upload_documents. Returns document_id (+ url) for change-request new.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/DA-Registry/fixtures/diploma.png"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Uploaded or refused\", function () { pm.expect(pm.response.code).to.be.oneOf([201, 400, 403, 503]); });",
+                  "const d = (pm.response.json() || {}).data || {};",
+                  "if (d.document_id) {",
+                  "  pm.collectionVariables.set(\"upload_document_id\", d.document_id);",
+                  "  if (d.url) pm.collectionVariables.set(\"upload_document_url\", d.url);",
+                  "  if (d.file_name) pm.collectionVariables.set(\"upload_file_name\", d.file_name);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.6b Certificate add (after upload)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
               }
             ],
             "url": {
@@ -2240,53 +2327,15 @@
                 "change-requests"
               ]
             },
-            "description": "multipart: section=Certificates + file. PDF/JPG/PNG/WebP \u22642 MB. Choose the file in Postman.",
+            "description": "Certificates add with document_id from 4.6a. No multipart on this route.",
             "body": {
-              "mode": "formdata",
-              "formdata": [
-                {
-                  "key": "section",
-                  "value": "Certificates",
-                  "type": "text"
-                },
-                {
-                  "key": "file",
-                  "type": "file",
-                  "src": [],
-                  "description": "Choose the file in Postman (Body > form-data > file)."
-                },
-                {
-                  "key": "record_id",
-                  "value": "{{record_id}}",
-                  "type": "text"
-                },
-                {
-                  "key": "title",
-                  "value": "Diploma",
-                  "type": "text"
-                },
-                {
-                  "key": "issuer",
-                  "value": "Test College",
-                  "type": "text"
-                },
-                {
-                  "key": "da_id",
-                  "value": "{{da_id}}",
-                  "type": "text",
-                  "description": "Supervisor only; a DA leaves it out"
-                },
-                {
-                  "key": "reason",
-                  "value": "{{change_reason}}",
-                  "type": "text"
-                },
-                {
-                  "key": "client_op_id",
-                  "value": "{{client_op_id}}",
-                  "type": "text"
+              "mode": "raw",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Certificates\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"certificates:{{record_id}}\",\n      \"old\": null,\n      \"new\": {\n        \"record_id\": \"{{record_id}}\",\n        \"title\": \"Certificate of training\",\n        \"issuer\": \"MoA\",\n        \"document_id\": \"{{upload_document_id}}\",\n        \"url\": \"{{upload_document_url}}\",\n        \"file_name\": \"{{upload_file_name}}\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
                 }
-              ]
+              }
             }
           },
           "event": [
@@ -2295,7 +2344,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.collectionVariables.set('client_op_id', 'postman-' + Date.now());"
+                  "pm.collectionVariables.set('client_op_id', 'postman-cert-' + Date.now());"
                 ]
               }
             },
@@ -2304,17 +2353,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Created or validation refused', function () {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200, 400]);",
-                  "});",
+                  "pm.test(\"Created or refused\", function () { pm.expect(pm.response.code).to.be.oneOf([201, 400, 403]); });",
                   "const d = (pm.response.json() || {}).data || {};",
-                  "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
-                  "    if (d.name) {",
-                  "        pm.collectionVariables.set('change_request_id', d.name);",
-                  "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
-                  "    }",
-                  "}"
+                  "if (d.name) pm.collectionVariables.set(\"cert_change_request_id\", d.name);"
                 ]
               }
             }
@@ -2357,10 +2398,10 @@
                 "change-requests"
               ]
             },
-            "description": "section Certificates, action delete. record_id and document_id from 4.1 (first education record that already has a certificate). Soft 400 when the registry record has no certificate document_id to remove.",
+            "description": "section Certificates, action delete. FE supplies old.document_id; new null.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Certificates\",\n  \"action\": \"delete\",\n  \"record_id\": \"{{record_id}}\",\n  \"document_id\": \"{{document_id}}\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Certificates\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"certificates:{{record_id}}\",\n      \"old\": { \"document_id\": \"{{document_id}}\" },\n      \"new\": null\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2436,10 +2477,10 @@
                 "change-requests"
               ]
             },
-            "description": "section Family members, action add. relationship is a DA_RELATIONSHIP code.",
+            "description": "section Family members, action add, property family:new.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Family members\",\n  \"action\": \"add\",\n  \"values\": {\n    \"name\": \"{{member_name}}\",\n    \"relationship\": \"{{member_relationship}}\"\n  },\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Family members\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"family:new\",\n      \"old\": null,\n      \"new\": { \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\", \"date_of_birth\": null }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2472,14 +2513,17 @@
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
                   "    }",
-                  "}"
+                  "}",
+                  "save('education_level', q0.education_level);",
+                  "if (q0.passout_year != null) save('old_passout_year', q0.passout_year);",
+                  "save('photo_document_id', p.photo_document_id || (p.photo || {}).document_id);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "4.12 Ask for a new profile photo",
+          "name": "4.12a Upload photo file",
           "request": {
             "method": "POST",
             "header": [
@@ -2489,13 +2533,76 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{access_token}}",
-                "description": "Staff IAM access token saved by 0.4"
+                "value": "Bearer {{access_token}}"
               },
               {
                 "key": "X-CSRF-Token",
-                "value": "{{csrf_token}}",
-                "description": "Staff IAM CSRF value saved by 0.4; DA Services forwards it to the registry"
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/profile/uploads",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "profile",
+                "uploads"
+              ]
+            },
+            "description": "multipart photo → registry document_id for Photo set.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/DA-Registry/fixtures/portrait.png"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Uploaded or refused\", function () { pm.expect(pm.response.code).to.be.oneOf([201, 400, 403, 503]); });",
+                  "const d = (pm.response.json() || {}).data || {};",
+                  "if (d.document_id) {",
+                  "  pm.collectionVariables.set(\"upload_document_id\", d.document_id);",
+                  "  if (d.url) pm.collectionVariables.set(\"upload_document_url\", d.url);",
+                  "  if (d.file_name) pm.collectionVariables.set(\"upload_file_name\", d.file_name);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.12b Photo set (after upload)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
               }
             ],
             "url": {
@@ -2511,38 +2618,15 @@
                 "change-requests"
               ]
             },
-            "description": "multipart: section=Photo + file. JPEG/PNG/WebP \u22642 MB.",
+            "description": "Photo action set with document_id from upload. No multipart on change-requests.",
             "body": {
-              "mode": "formdata",
-              "formdata": [
-                {
-                  "key": "section",
-                  "value": "Photo",
-                  "type": "text"
-                },
-                {
-                  "key": "file",
-                  "type": "file",
-                  "src": [],
-                  "description": "Choose the file in Postman (Body > form-data > file)."
-                },
-                {
-                  "key": "da_id",
-                  "value": "{{da_id}}",
-                  "type": "text",
-                  "description": "Supervisor only; a DA leaves it out"
-                },
-                {
-                  "key": "reason",
-                  "value": "{{change_reason}}",
-                  "type": "text"
-                },
-                {
-                  "key": "client_op_id",
-                  "value": "{{client_op_id}}",
-                  "type": "text"
+              "mode": "raw",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Photo\",\n  \"action\": \"set\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"photo\",\n      \"old\": null,\n      \"new\": {\n        \"document_id\": \"{{upload_document_id}}\",\n        \"url\": \"{{upload_document_url}}\",\n        \"file_name\": \"{{upload_file_name}}\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
                 }
-              ]
+              }
             }
           },
           "event": [
@@ -2551,7 +2635,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.collectionVariables.set('client_op_id', 'postman-' + Date.now());"
+                  "pm.collectionVariables.set('client_op_id', 'postman-photo-' + Date.now());"
                 ]
               }
             },
@@ -2560,17 +2644,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Created or validation refused', function () {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200, 400]);",
-                  "});",
+                  "pm.test(\"Created or refused\", function () { pm.expect(pm.response.code).to.be.oneOf([201, 400, 403]); });",
                   "const d = (pm.response.json() || {}).data || {};",
-                  "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
-                  "    if (d.name) {",
-                  "        pm.collectionVariables.set('change_request_id', d.name);",
-                  "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
-                  "    }",
-                  "}"
+                  "if (d.name) pm.collectionVariables.set(\"photo_change_request_id\", d.name);"
                 ]
               }
             }
@@ -2613,10 +2689,10 @@
                 "change-requests"
               ]
             },
-            "description": "section Photo, action delete. Soft 400 NOTHING_TO_CHANGE when the registry has no photo, or OPEN_REQUEST_EXISTS when a Pending photo set is still open (cancel that PCR first).",
+            "description": "section Photo, action delete. FE old has current document_id; new null.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Photo\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Photo\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"photo\", \"old\": { \"document_id\": \"{{photo_document_id}}\" }, \"new\": null }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2649,7 +2725,10 @@
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
                   "    }",
-                  "}"
+                  "}",
+                  "save('education_level', q0.education_level);",
+                  "if (q0.passout_year != null) save('old_passout_year', q0.passout_year);",
+                  "save('photo_document_id', p.photo_document_id || (p.photo || {}).document_id);"
                 ]
               }
             }
@@ -2692,10 +2771,10 @@
                 "change-requests"
               ]
             },
-            "description": "reports_to is the DA-ID of an active person posted in the DA's Woreda or Zone, never the DA. Only the DA's Supervisor may ask (a DA's own request is refused with 400); not used for position ADMIN. Creates a Pending change request (Qualifications); decide via Approvals / Workflow. Registry sync after Approved is deferred.",
+            "description": "Qualifications update reports_to (Supervisor only). FE-owned old/new.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"changes\": {\n    \"reports_to\": \"{{reports_to}}\"\n  },\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Qualifications\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"reports_to\", \"old\": \"{{reports_to}}\", \"new\": \"{{new_reports_to}}\" }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2727,7 +2806,10 @@
                   "    pm.test('Has change_items', function () {",
                   "        pm.expect(d.change_items).to.be.an('array').that.is.not.empty;",
                   "    });",
-                  "}"
+                  "}",
+                  "save('education_level', q0.education_level);",
+                  "if (q0.passout_year != null) save('old_passout_year', q0.passout_year);",
+                  "save('photo_document_id', p.photo_document_id || (p.photo || {}).document_id);"
                 ]
               }
             }

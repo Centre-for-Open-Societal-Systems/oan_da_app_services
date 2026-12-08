@@ -567,7 +567,10 @@ def _read_cell(value):
 
 
 def request_section(doc) -> str | None:
-	"""The section of a change request, from its first change item."""
+	"""The section of a change request (parent field, else first change item)."""
+	section = (doc.get("section") or "").strip()
+	if section:
+		return section
 	items = doc.get("change_items") or []
 	return items[0].get("section") if items else None
 
@@ -575,16 +578,35 @@ def request_section(doc) -> str | None:
 def diff_from_doc(doc) -> dict:
 	"""Rebuild ``{property: entry}`` from a request's change items.
 
-	The inverse of ``change_items_from_diff`` (services/profile.py): ``original_value`` holds
-	the entry's ``from`` and ``new_value`` the rest of the entry (its ``to`` and any action or
-	labels), each JSON-decoded when it was stored as JSON.
+	FE-owned rows store ``old`` / ``new`` in ``original_value`` / ``new_value``; parent
+	``action`` is applied to every entry. Legacy rows kept ``from`` in original and the
+	rest of the entry (including ``to`` / ``action``) as JSON in ``new_value``.
 	"""
 	diff: dict = {}
+	parent_action = (doc.get("action") or "").strip().lower() or None
 	for item in doc.get("change_items") or []:
-		rest = _read_cell(item.get("new_value"))
-		if not isinstance(rest, dict):
-			rest = {"to": rest}
-		diff[item.get("property")] = {"from": _read_cell(item.get("original_value")), **rest}
+		prop = item.get("property")
+		old = _read_cell(item.get("original_value"))
+		raw_new = _read_cell(item.get("new_value"))
+		if not parent_action:
+			# Legacy rows: new_value held the entry minus ``from``.
+			if not isinstance(raw_new, dict):
+				raw_new = {"to": raw_new}
+			diff[prop] = {"from": old, **raw_new}
+			continue
+		mapped = parent_action
+		if parent_action == "delete" and request_section(doc) in FILE_SECTIONS:
+			mapped = "remove"
+		entry = {"from": old, "to": raw_new, "action": mapped}
+		if prop and prop.startswith("family:") and prop != "family:new":
+			entry["member_id"] = prop.split(":", 1)[1]
+		elif prop and prop.startswith("record:") and prop != "record:new":
+			entry["record_id"] = prop.split(":", 1)[1]
+		elif prop and prop.startswith("certificates:"):
+			entry["record_id"] = (
+				raw_new.get("record_id") if isinstance(raw_new, dict) else None
+			) or prop.split(":", 1)[1]
+		diff[prop] = entry
 	return diff
 
 

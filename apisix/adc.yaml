@@ -482,6 +482,7 @@ services:
     - /v1/da-services/profile/change-requests/:request_id/file
     - /v1/da-services/profile/documents/:document_id
     - /v1/da-services/profile/my_profile
+    - /v1/da-services/profile/uploads
     - /v1/da-services/rbac-assignments
     - /v1/da-services/rbac-assignments/:assignment_id
     - /v1/da-services/registries/:registry/field-options
@@ -589,6 +590,7 @@ services:
     - /v1/da-services/password/change
     - /v1/da-services/password/change/verify
     - /v1/da-services/profile/change-requests
+    - /v1/da-services/profile/uploads
     - /v1/da-services/rbac-assignments
     - /v1/da-services/rbac-assignments/:assignment_id/revoke
     - /v1/da-services/surveys/:survey_id/responses

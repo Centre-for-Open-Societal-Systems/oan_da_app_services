@@ -74,6 +74,8 @@ FIELDS = [
 	"user",
 	"da_id",
 	"status",
+	"section",
+	"action",
 	"reason",
 	"registry_sync_state",
 	"registry_reference",
@@ -94,6 +96,10 @@ FIELDS = [
 	"creation",
 	"modified",
 ]
+
+# Parent ``action`` values (FE-owned submit). Photo uses ``set`` instead of ``add``.
+ACTIONS = ("add", "update", "delete", "set")
+ALL_SECTIONS = profile_fields.SECTIONS + profile_lists.SECTIONS
 _DATETIMES = (
 	"last_push_at",
 	"last_checked_at",
@@ -128,29 +134,43 @@ def _change_items(names) -> dict[str, list]:
 	return out
 
 
-def change_items_from_diff(section: str, diff: dict) -> list[dict]:
-	"""One ``DA Profile Change Item`` row per changed property (the inverse of
-	``profile_lists.diff_from_doc``).
+def _cell(value) -> str | None:
+	"""Store a change-item cell: plain string, else JSON (including null as empty)."""
+	if value is None:
+		return None
+	if isinstance(value, str):
+		return value
+	return frappe.as_json(value)
 
-	``original_value`` holds the entry's ``from`` and ``new_value`` the rest of the entry (its
-	``to`` and any action or labels); a value that is not a string is stored as JSON.
-	"""
+
+def change_items_from_fe(section: str, changes: list[dict]) -> list[dict]:
+	"""Child rows from FE ``[{property, old, new}, …]`` (old → original_value, new → new_value)."""
 	rows = []
-	for prop, entry in diff.items():
-		original = entry.get("from")
-		if original is None or isinstance(original, str):
-			original_cell = original
-		else:
-			original_cell = frappe.as_json(original)
+	for item in changes:
+		prop = (item.get("property") or "").strip()
 		rows.append(
 			{
 				"section": section,
 				"property": prop,
-				"original_value": original_cell,
-				"new_value": frappe.as_json({k: v for k, v in entry.items() if k != "from"}),
+				"original_value": _cell(item.get("old")),
+				"new_value": _cell(item.get("new")),
 			}
 		)
 	return rows
+
+
+def _fe_changes(items) -> list[dict]:
+	"""API ``changes`` array from child rows."""
+	from da_services.services.profile_lists import _read_cell
+
+	return [
+		{
+			"property": it.get("property"),
+			"old": _read_cell(it.get("original_value")),
+			"new": _read_cell(it.get("new_value")),
+		}
+		for it in items
+	]
 
 
 def serialize(row, names: dict[str, str] | None = None, items=None) -> dict:
@@ -171,19 +191,9 @@ def serialize(row, names: dict[str, str] | None = None, items=None) -> dict:
 	out["owner_name"] = names.get(out.get("owner")) if out.get("owner") else None
 	if items is None:
 		items = row.get("change_items") or []
-	out["change_items"] = [
-		{
-			"section": it.get("section"),
-			"property": it.get("property"),
-			"original_value": it.get("original_value"),
-			"new_value": it.get("new_value"),
-		}
-		for it in items
-	]
-	# Convenience for the front end, derived from the children:
-	out["section"] = out["change_items"][0]["section"] if out["change_items"] else None
-	out["sections"] = sorted({c["section"] for c in out["change_items"] if c["section"]})
-	out["changes"] = diff_from_doc(frappe._dict(change_items=items))
+	out["changes"] = _fe_changes(items)
+	if not out.get("section") and items:
+		out["section"] = items[0].get("section")
 	out.update(_actions(out))
 	return out
 
@@ -452,6 +462,34 @@ def _supervises(woreda: str | None) -> bool:
 	return any(row.get("doc") == woreda for row in allowed)
 
 
+# -- upload (registry document store) -------------------------------------------------
+
+
+def upload_profile_document(*, filename: str | None, content: bytes | None) -> dict:
+	"""Upload a certificate/photo file to the DA Registry document store.
+
+	Returns ``{document_id, file_name, url?}``. FE puts ``document_id`` into a later
+	``POST /profile/change-requests`` ``changes[].new``. Does not attach to the DA record.
+	"""
+	file_name, mime = profile_lists.check_file(filename, content, photo=False)
+	client = get_client()
+	try:
+		document_id = client.upload_document(file_name, content, mime)
+	except DARegistryUnavailable:
+		frappe.throw(_("The DA Registry is unavailable. Try again shortly."), frappe.ValidationError)
+	except DARegistryError as exc:
+		frappe.throw(
+			_("The DA Registry rejected the file: {0}").format(exc),
+			frappe.ValidationError,
+		)
+	url = None
+	try:
+		url = client.document_links([document_id]).get(document_id)
+	except DARegistryUnavailable, DARegistryError:
+		url = None
+	return {"document_id": document_id, "file_name": file_name, "url": url}
+
+
 # -- submit -----------------------------------------------------------------
 
 
@@ -461,215 +499,267 @@ def _reuse_client_op(client_op_id: str | None) -> tuple[str | None, dict | None]
 	if client_op_id:
 		existing = frappe.db.get_value(DOCTYPE, {"client_op_id": client_op_id}, "name")
 		if existing:
-			return client_op_id, serialize(frappe.get_doc(DOCTYPE, existing))
+			return client_op_id, serialize_submit(frappe.get_doc(DOCTYPE, existing))
 	return client_op_id, None
+
+
+def serialize_submit(doc) -> dict:
+	"""Success body for ``POST /profile/change-requests`` (FE echo shape)."""
+	items = doc.get("change_items") or []
+	out = {
+		"name": doc.name,
+		"da_id": doc.da_id,
+		"section": doc.get("section") or (items[0].get("section") if items else None),
+		"action": doc.get("action"),
+		"status": doc.status,
+		"reason": doc.reason,
+		"changes": _fe_changes(items),
+	}
+	if doc.get("client_op_id"):
+		out["client_op_id"] = doc.client_op_id
+	return out
 
 
 def submit_change_request(
 	*,
-	changes: dict | None = None,
 	section: str | None = None,
 	action: str | None = None,
-	record_id: str | None = None,
-	member_id: str | None = None,
-	document_id: str | None = None,
-	values: dict | None = None,
-	title: str | None = None,
-	issuer: str | None = None,
-	issued_on: str | None = None,
-	expires_on: str | None = None,
-	replaces: str | None = None,
-	filename: str | None = None,
-	content: bytes | None = None,
+	changes: list | None = None,
 	reason: str | None = None,
 	client_op_id: str | None = None,
 	da_id: str | None = None,
 ) -> dict:
-	"""Create one Pending profile change request (scalar fields or one list/file section).
+	"""Create one Pending PCR from FE-owned ``section`` + ``action`` + ``changes[{property,old,new}]``.
 
-	- Scalar: ``changes`` only (Contact / Qualifications / Identity / Location).
-	- List/file: ``section`` in Education records / Family members / Certificates / Photo.
-	- With ``da_id``: Supervisor of that DA's Woreda. Without: the signed-in DA's own record.
-	- ``filename`` / ``content``: the uploaded file for certificate add/replace or photo set
-	  (HTTP layer reads multipart; this layer checks and stages it).
+	Does not call the registry to derive current values. With ``da_id``: Supervisor of that
+	DA's Woreda. Without: the signed-in DA's own record.
 	"""
 	client_op_id, done = _reuse_client_op(client_op_id)
 	if done:
 		return done
 
 	section = (section or "").strip()
-	changes = changes if isinstance(changes, dict) else {}
 	action = (action or "").strip().lower()
-	if section and changes:
+	if section not in ALL_SECTIONS:
 		frappe.throw(
-			_("Send either changes (profile fields) or section (list/file), not both."),
+			_("Unknown section: {0}. Use one of {1}.").format(section, ", ".join(ALL_SECTIONS)),
 			frappe.ValidationError,
 		)
-	if not section:
-		named = bool((da_id or "").strip())
-		ref = _target(da_id)
-		sec, diff = profile_fields.validate_changes(
-			changes, ref=ref, reason=reason, client=get_client(), as_supervisor=named
+	if action not in ACTIONS:
+		frappe.throw(
+			_("action must be one of {0}.").format(", ".join(ACTIONS)),
+			frappe.ValidationError,
 		)
-		return _submit(ref, sec, diff, reason, client_op_id)
+	if not isinstance(changes, list) or not changes:
+		frappe.throw(_("changes must be a non-empty array."), frappe.ValidationError)
 
-	if section not in profile_lists.SECTIONS:
-		frappe.throw(
-			_("Unknown section: {0}. Use one of {1}.").format(section, ", ".join(profile_lists.SECTIONS)),
-			frappe.ValidationError,
-		)
-	if section == profile_lists.SECTION_RECORDS:
-		return _submit_record(
-			action=action,
-			record_id=record_id,
-			values=values,
-			reason=reason,
-			client_op_id=client_op_id,
-			da_id=da_id,
-		)
-	if section == profile_lists.SECTION_FAMILY:
-		return _submit_family(
-			action=action,
-			member_id=member_id,
-			values=values,
-			reason=reason,
-			client_op_id=client_op_id,
-			da_id=da_id,
-		)
-	if section == profile_lists.SECTION_CERTIFICATES:
-		if action in ("delete", "remove"):
-			return _submit_certificate_removal(
-				record_id=record_id,
-				document_id=document_id,
-				reason=reason,
-				client_op_id=client_op_id,
-				da_id=da_id,
-			)
-		return _submit_certificate(
-			record_id=record_id,
-			filename=filename,
-			content=content,
-			title=title,
-			issuer=issuer,
-			issued_on=issued_on,
-			expires_on=expires_on,
-			replaces=replaces,
-			reason=reason,
-			client_op_id=client_op_id,
-			da_id=da_id,
-		)
-	# Photo
-	if action in ("delete", "remove"):
-		return _submit_photo(remove=True, reason=reason, client_op_id=client_op_id, da_id=da_id)
-	return _submit_photo(
-		filename=filename,
-		content=content,
+	named = bool((da_id or "").strip())
+	ref = _target(da_id)
+	normalized = _validate_fe_changes(
+		section=section,
+		action=action,
+		changes=changes,
 		reason=reason,
-		client_op_id=client_op_id,
-		da_id=da_id,
+		ref=ref,
+		as_supervisor=named,
 	)
+	return _submit(ref, section, action, normalized, reason, client_op_id)
 
 
-def _submit_record(
+def _validate_fe_changes(
 	*,
+	section: str,
 	action: str,
-	record_id: str | None,
-	values: dict | None,
+	changes: list,
 	reason: str | None,
-	client_op_id: str | None,
-	da_id: str | None,
-) -> dict:
-	ref = _target(da_id)
-	section, diff = profile_lists.record_change(
-		ref, get_client(), action=action, record_id=record_id, values=values or {}
-	)
-	return _submit(ref, section, diff, reason, client_op_id)
+	ref: DAReference,
+	as_supervisor: bool,
+) -> list[dict]:
+	"""Structural / format checks on FE ``changes``; returns normalised ``[{property, old, new}]``."""
+	_check_section_action(section, action)
+	out: list[dict] = []
+	seen: set[str] = set()
+	client = get_client() if section in profile_fields.SECTIONS else None
+	for raw in changes:
+		if not isinstance(raw, dict):
+			frappe.throw(
+				_("Each change must be an object with property, old, and new."), frappe.ValidationError
+			)
+		prop = (raw.get("property") or "").strip()
+		if not prop:
+			frappe.throw(_("Each change needs a property."), frappe.ValidationError)
+		if prop in seen:
+			frappe.throw(_("Duplicate property in changes: {0}.").format(prop), frappe.ValidationError)
+		seen.add(prop)
+		old, new = raw.get("old"), raw.get("new")
+		if section in profile_fields.SECTIONS:
+			old, new = _validate_scalar_change(
+				section, prop, old, new, reason=reason, client=client, ref=ref, as_supervisor=as_supervisor
+			)
+		elif section == profile_lists.SECTION_RECORDS:
+			_validate_record_change(action, prop, old, new)
+		elif section == profile_lists.SECTION_FAMILY:
+			_validate_family_change(action, prop, old, new)
+		elif section == profile_lists.SECTION_CERTIFICATES:
+			_validate_certificate_change(action, prop, old, new)
+		else:
+			_validate_photo_change(action, prop, old, new)
+		out.append({"property": prop, "old": old, "new": new})
+	if section == "Location":
+		missing = [level for level in profile_fields.GEO_LEVELS if level not in seen]
+		if missing:
+			frappe.throw(
+				_("A location change needs region, zone, woreda and kebele; missing: {0}.").format(
+					", ".join(missing)
+				),
+				frappe.ValidationError,
+			)
+	return out
 
 
-def _submit_family(
+def _check_section_action(section: str, action: str) -> None:
+	if section in profile_fields.SECTIONS and action != "update":
+		frappe.throw(
+			_("Profile section {0} only accepts action update.").format(section),
+			frappe.ValidationError,
+		)
+	if section == profile_lists.SECTION_PHOTO and action not in ("set", "delete"):
+		frappe.throw(_("Photo action must be set or delete."), frappe.ValidationError)
+	if section in (
+		profile_lists.SECTION_RECORDS,
+		profile_lists.SECTION_FAMILY,
+		profile_lists.SECTION_CERTIFICATES,
+	) and action not in ("add", "update", "delete"):
+		frappe.throw(
+			_("action must be add, update, or delete for {0}.").format(section),
+			frappe.ValidationError,
+		)
+	if section != profile_lists.SECTION_PHOTO and action == "set":
+		frappe.throw(_("action set is only valid for Photo."), frappe.ValidationError)
+
+
+def _validate_scalar_change(
+	section: str,
+	prop: str,
+	old,
+	new,
 	*,
-	action: str,
-	member_id: str | None,
-	values: dict | None,
 	reason: str | None,
-	client_op_id: str | None,
-	da_id: str | None,
-) -> dict:
-	ref = _target(da_id)
-	section, diff = profile_lists.member_change(
-		ref, get_client(), action=action, member_id=member_id, values=values or {}
-	)
-	return _submit(ref, section, diff, reason, client_op_id)
+	client,
+	ref: DAReference,
+	as_supervisor: bool,
+):
+	spec = profile_fields.FIELDS.get(prop)
+	if not spec or spec.section != section:
+		frappe.throw(
+			_("{0} is not a field of section {1}.").format(prop, section),
+			frappe.ValidationError,
+		)
+	if new is None or (isinstance(new, str) and not new.strip()):
+		frappe.throw(_("{0} cannot be empty.").format(prop), frappe.ValidationError)
+	if prop == "reports_to" and not as_supervisor:
+		frappe.throw(
+			_("Only the DA's Supervisor can ask to change whom the DA reports to."),
+			frappe.ValidationError,
+		)
+	if section == "Location":
+		text = profile_fields._text(new)
+		if not text:
+			frappe.throw(_("{0} cannot be empty.").format(prop), frappe.ValidationError)
+		new = text
+	elif prop == "reports_to":
+		da_id = profile_fields._text(new).upper()
+		if not profile_fields._DA_ID_RE.match(da_id):
+			frappe.throw(_("reports_to must be a DA-ID such as DA-1234567890."), frappe.ValidationError)
+		if da_id == ref.da_id.upper():
+			frappe.throw(_("A DA cannot report to themselves."), frappe.ValidationError)
+		new = da_id
+	else:
+		try:
+			new, _label = profile_fields._check_value(prop, spec, new, client)
+		except profile_fields.InvalidProfileChange as exc:
+			exc.field = exc.field or prop
+			raise
+	if spec.note_required and len(profile_fields._text(reason)) < profile_fields.NOTE_MIN_LENGTH:
+		frappe.throw(
+			_("A change of {0} needs a reason of at least {1} characters.").format(
+				prop, profile_fields.NOTE_MIN_LENGTH
+			),
+			frappe.ValidationError,
+		)
+	return old, new
 
 
-def _submit_certificate(
-	*,
-	record_id: str | None,
-	filename: str | None,
-	content: bytes | None,
-	title: str | None,
-	issuer: str | None,
-	issued_on: str | None,
-	expires_on: str | None,
-	replaces: str | None,
-	reason: str | None,
-	client_op_id: str | None,
-	da_id: str | None,
-) -> dict:
-	file_name, _type = profile_lists.check_file(filename, content, photo=False)
-	ref = _target(da_id)
-	section, diff = profile_lists.certificate_change(
-		ref,
-		record_id=record_id,
-		file_name=file_name,
-		title=title,
-		issuer=issuer,
-		issued_on=issued_on,
-		expires_on=expires_on,
-		replaces=replaces,
-	)
-	entry = next(iter(diff.values()))
-
-	def keep(doc):
-		profile_lists.attach_file(doc, file_name, content)
-		profile_lists.save_certificate(doc, entry)
-
-	return _submit(ref, section, diff, reason, client_op_id, keep)
+def _validate_record_change(action: str, prop: str, old, new) -> None:
+	if action == "add":
+		if prop != "record:new":
+			frappe.throw(_("Education add must use property record:new."), frappe.ValidationError)
+		if not isinstance(new, dict):
+			frappe.throw(_("Education add needs a new object."), frappe.ValidationError)
+		if not profile_fields._text(new.get("education_level")):
+			frappe.throw(_("education_level is required."), frappe.ValidationError)
+		year = new.get("passout_year")
+		if year is None or (isinstance(year, str) and not str(year).strip()):
+			frappe.throw(_("passout_year is required."), frappe.ValidationError)
+		return
+	if not prop.startswith("record:") or prop == "record:new":
+		frappe.throw(_("Education update/delete needs property record:<id>."), frappe.ValidationError)
+	if action == "delete":
+		if new is not None:
+			frappe.throw(_("Education delete must send new as null."), frappe.ValidationError)
+		return
+	if not isinstance(new, dict) or not new:
+		frappe.throw(_("Education update needs a non-empty new object."), frappe.ValidationError)
 
 
-def _submit_certificate_removal(
-	*,
-	record_id: str | None,
-	document_id: str | None,
-	reason: str | None,
-	client_op_id: str | None,
-	da_id: str | None,
-) -> dict:
-	ref = _target(da_id)
-	section, diff = profile_lists.certificate_removal(ref, record_id=record_id, document_id=document_id)
-	return _submit(ref, section, diff, reason, client_op_id)
+def _validate_family_change(action: str, prop: str, old, new) -> None:
+	if action == "add":
+		if prop != "family:new":
+			frappe.throw(_("Family add must use property family:new."), frappe.ValidationError)
+		if not isinstance(new, dict):
+			frappe.throw(_("Family add needs a new object."), frappe.ValidationError)
+		if not profile_fields._text(new.get("name")):
+			frappe.throw(_("name is required."), frappe.ValidationError)
+		if not profile_fields._text(new.get("relationship")):
+			frappe.throw(_("relationship is required."), frappe.ValidationError)
+		return
+	if not prop.startswith("family:") or prop == "family:new":
+		frappe.throw(_("Family update/delete needs property family:<id>."), frappe.ValidationError)
+	if action == "delete":
+		if new is not None:
+			frappe.throw(_("Family delete must send new as null."), frappe.ValidationError)
+		return
+	if not isinstance(new, dict) or not new:
+		frappe.throw(_("Family update needs a non-empty new object."), frappe.ValidationError)
 
 
-def _submit_photo(
-	*,
-	filename: str | None = None,
-	content: bytes | None = None,
-	remove: bool = False,
-	reason: str | None = None,
-	client_op_id: str | None = None,
-	da_id: str | None = None,
-) -> dict:
-	file_name = None
-	if not remove:
-		file_name, _type = profile_lists.check_file(filename, content, photo=True)
-	ref = _target(da_id)
-	section, diff = profile_lists.photo_change(ref, file_name=file_name)
+def _validate_certificate_change(action: str, prop: str, old, new) -> None:
+	if not prop.startswith("certificates:"):
+		frappe.throw(
+			_("Certificate property must be certificates:<record_id>."),
+			frappe.ValidationError,
+		)
+	if action == "delete":
+		if new is not None:
+			frappe.throw(_("Certificate delete must send new as null."), frappe.ValidationError)
+		return
+	if not isinstance(new, dict):
+		frappe.throw(_("Certificate add/update needs a new object."), frappe.ValidationError)
+	if not profile_fields._text(new.get("document_id")):
+		frappe.throw(_("document_id is required (upload the file first)."), frappe.ValidationError)
+	if action == "add" and not profile_fields._text(new.get("title")):
+		frappe.throw(_("title is required."), frappe.ValidationError)
 
-	def keep(doc):
-		if file_name:
-			profile_lists.attach_file(doc, file_name, content)
 
-	return _submit(ref, section, diff, reason, client_op_id, keep)
+def _validate_photo_change(action: str, prop: str, old, new) -> None:
+	if prop != "photo":
+		frappe.throw(_("Photo property must be photo."), frappe.ValidationError)
+	if action == "delete":
+		if new is not None:
+			frappe.throw(_("Photo delete must send new as null."), frappe.ValidationError)
+		return
+	if not isinstance(new, dict) or not profile_fields._text(new.get("document_id")):
+		frappe.throw(_("Photo set needs new.document_id (upload the file first)."), frappe.ValidationError)
 
 
 def _target(da_id: str | None) -> DAReference:
@@ -680,33 +770,30 @@ def _target(da_id: str | None) -> DAReference:
 	"""
 	target = (da_id or "").strip()
 	if not target:
-		ref = _own_da()
-	else:
-		ref = _named_da(target)
-		if not _supervises(ref.woreda):
-			frappe.throw(_("DA {0} is not posted in your Woreda.").format(ref.da_id), frappe.PermissionError)
-	if _refresh_registry_results(ref.da_id):
-		ref = get_da_reference(ref.da_id)  # an earlier change just landed: diff against it
+		return _own_da()
+	ref = _named_da(target)
+	if not _supervises(ref.woreda):
+		frappe.throw(_("DA {0} is not posted in your Woreda.").format(ref.da_id), frappe.PermissionError)
 	return ref
 
 
 def _submit(
 	ref: DAReference,
 	section: str,
-	diff: dict,
+	action: str,
+	changes: list[dict],
 	reason: str | None,
 	client_op_id: str | None,
-	on_created=None,
 ) -> dict:
-	"""Store a checked request. ``on_created(doc)`` adds what belongs to it (a file)."""
+	"""Store a checked FE-owned request."""
 	# A transaction reads the database as it was when it began: start a new one, so the
 	# check below sees a request another call has just committed.
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	if client_op_id:
 		existing = frappe.db.get_value(DOCTYPE, {"client_op_id": client_op_id}, "name")
 		if existing:
-			return serialize(frappe.get_doc(DOCTYPE, existing))  # the same operation, sent twice
-	out = _create_request(ref, section, diff, reason, client_op_id, on_created)
+			return serialize_submit(frappe.get_doc(DOCTYPE, existing))
+	out = _create_request(ref, section, action, changes, reason, client_op_id)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	return out
 
@@ -816,16 +903,21 @@ def _content_type(file_name: str) -> str:
 
 
 def _push_list_change(doc, client):
-	"""Upload the request's file (once: a retry reuses the id), then the change request."""
+	"""Push an approved list/file PCR: reuse FE ``document_id`` from ``new`` (or legacy staging)."""
 	ref = client.get_da(doc.da_id)
 	section = request_section(doc)
 	entry = next(iter(diff_from_doc(doc).values()))
 	document_id = doc.get("uploaded_document_id")
+	to = entry.get("to") if isinstance(entry.get("to"), dict) else {}
+	if not document_id and to.get("document_id"):
+		document_id = to["document_id"]
+		doc.db_set("uploaded_document_id", document_id, update_modified=False)
 	if (
 		section in profile_lists.FILE_SECTIONS
 		and entry.get("action") in ("add", "replace", "set")
 		and not document_id
 	):
+		# Legacy Garage-staged rows only.
 		staged = profile_lists.request_file_bytes(doc)
 		if not staged:
 			raise profile_fields.InvalidProfileChange(_("The file of this request is missing."))
@@ -839,14 +931,15 @@ def _push_list_change(doc, client):
 def _create_request(
 	ref: DAReference,
 	section: str,
-	diff: dict,
+	action: str,
+	changes: list[dict],
 	reason: str | None,
 	client_op_id: str | None,
-	on_created=None,
 ) -> dict:
 	# One open request per property: a new request may change other properties, never one
 	# that is already in an open request (Pending, or Approved until the registry applies
 	# it). The four location levels travel together, so Location is one property set.
+	props = {c["property"] for c in changes}
 	for name in frappe.get_all(
 		DOCTYPE,
 		filters={"da_id": ref.da_id, "status": ("in", list(OPEN_STATES))},
@@ -854,7 +947,7 @@ def _create_request(
 		order_by="creation asc",
 	):
 		open_request = frappe.get_doc(DOCTYPE, name)
-		taken = sorted(set(diff) & set(diff_from_doc(open_request)))
+		taken = sorted(props & set(diff_from_doc(open_request)))
 		if taken:
 			label = STATUS_LABELS.get(open_request.status, open_request.status)
 			raise OpenRequestExists(
@@ -872,23 +965,50 @@ def _create_request(
 			# da_id is read-only, fetched from user.username.
 			"user": user,
 			"status": PENDING,
+			"section": section,
+			"action": action,
 			"reason": (reason or "").strip() or None,
 			"client_op_id": client_op_id,
-			"change_items": change_items_from_diff(section, diff),
+			"change_items": change_items_from_fe(section, changes),
 		}
 	)
 	doc.insert()
-	if on_created:
-		on_created(doc)
+	_after_create_certificate(doc, section, action, changes)
 	audit.record(
 		"profile_change_requested",
 		entity_type=doc.doctype,
 		entity_name=doc.name,
-		details={"section": section, "changes": diff},
+		details={"section": section, "action": action, "changes": changes},
 	)
 	_tell_da(doc, _("A change to your {0} was requested").format((section or "profile").lower()))
 	_tell_administrators(doc)
-	return serialize(doc)
+	return serialize_submit(doc)
+
+
+def _after_create_certificate(doc, section: str, action: str, changes: list[dict]) -> None:
+	"""Keep a local DA Certificate row for pending list (document already in registry)."""
+	if section != profile_lists.SECTION_CERTIFICATES or action not in ("add", "update"):
+		return
+	for item in changes:
+		new = item.get("new") if isinstance(item.get("new"), dict) else None
+		if not new or not new.get("document_id"):
+			continue
+		record_id = new.get("record_id") or item["property"].split(":", 1)[1]
+		profile_lists.save_certificate(
+			doc,
+			{
+				"record_id": record_id,
+				"from": item.get("old") if isinstance(item.get("old"), dict) else None,
+				"to": {
+					"title": new.get("title"),
+					"issuer": new.get("issuer"),
+					"issued_on": new.get("issued_on"),
+					"expires_on": new.get("expires_on"),
+					"name": new.get("file_name") or new.get("name"),
+				},
+			},
+			document_id=new.get("document_id"),
+		)
 
 
 # -- list ----------------------------------------------------------------------
