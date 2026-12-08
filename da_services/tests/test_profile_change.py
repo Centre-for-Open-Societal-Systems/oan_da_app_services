@@ -468,7 +468,12 @@ class TestProfileChangeRequest(IntegrationTestCase):
 				frappe.PermissionError,
 				lambda: svc.submit_photo(filename="me.png", content=PNG, da_id="DA-000001"),
 			)
-		with as_user(SUP):
+		fake, settings = _garage_fake()
+		with (
+			as_user(SUP),
+			patch.object(storage, "_get_settings", return_value=settings),
+			patch.object(storage, "_s3_client", return_value=fake),
+		):
 			r = svc.submit_certificate(
 				record_id="qual-000001-1", filename="a.pdf", content=PDF, title="A", da_id="DA-000001"
 			)
