@@ -104,7 +104,7 @@ class TestRenderIntakeForm(unittest.TestCase):
 			self._render(response=refused)
 		self.assertEqual(caught.exception.kind, "unauthorized")
 
-	def test_registry_refusal_keeps_the_registry_message_apart(self):
+	def test_registry_refusal_is_rejected(self):
 		refused = _response(
 			200,
 			{
@@ -117,7 +117,6 @@ class TestRenderIntakeForm(unittest.TestCase):
 		with self.assertRaises(StaffAPIError) as caught:
 			self._render(response=refused)
 		self.assertEqual(caught.exception.kind, "rejected")
-		self.assertEqual(caught.exception.registry_message, "Breed does not match")
 
 
 class TestSaveAndFinalize(unittest.TestCase):
@@ -245,15 +244,3 @@ class TestRegistryIntakeFormRoute(unittest.TestCase):
 				self.assertEqual(result["details"], {})
 				log_error.assert_called_once()
 				self.assertIn("internal.host", log_error.call_args.kwargs["message"])
-
-	def test_a_refusal_the_registry_explained_carries_its_message_in_details(self):
-		error = StaffAPIError(
-			"Refused to save: Breed does not match", registry_message="Breed does not match"
-		)
-		result, got, _log = self._get(Mock(side_effect=error))
-		self.assertEqual(got, 502)
-		self.assertEqual(result["message"], "Registry could not complete the request.")
-		self.assertEqual(result["details"], {"registry_message": "Breed does not match"})
-		# Only a refusal: another kind never passes a registry text on.
-		denied = StaffAPIError("no", kind="unauthorized", registry_message="Forbidden")
-		self.assertEqual(self._get(Mock(side_effect=denied))[0]["details"], {})

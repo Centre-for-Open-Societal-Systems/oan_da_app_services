@@ -45,16 +45,11 @@ GEO_FILTER_DOCTYPES = {
 
 
 class StaffAPIError(Exception):
-	"""``kind`` is one of config, unauthorized, unavailable, rejected.
+	"""``kind`` is one of config, unauthorized, unavailable, rejected."""
 
-	``registry_message`` is the staff envelope's own ``response_error_message`` when the
-	registry refused the request with one (its validation reason); None otherwise.
-	"""
-
-	def __init__(self, message: str, *, kind: str = "rejected", registry_message: str | None = None):
+	def __init__(self, message: str, *, kind: str = "rejected"):
 		super().__init__(message)
 		self.kind = kind
-		self.registry_message = registry_message
 
 
 def base_url_from_domain(domain: str | None, label: str) -> str:
@@ -173,10 +168,7 @@ def post_staff_api(
 	header = data.get("response_header") or {}
 	if response.status_code >= 400 or header.get("response_status") != "SUCCESS":
 		message = header.get("response_error_message") or header.get("response_error_code") or ""
-		raise StaffAPIError(
-			f"Refused to {action}: {message or response.status_code}",
-			registry_message=header.get("response_error_message") or None,
-		)
+		raise StaffAPIError(f"Refused to {action}: {message or response.status_code}")
 	return (data.get("response_body") or {}).get("response_payload")
 
 
