@@ -19,6 +19,9 @@ from da_services.integrations.registry_intake_form import (
 from da_services.services.utils import StaffAPIError
 
 _CLIENT = "da_services.integrations.registry_intake_form.client"
+_API = "da_services.api.v1.registry_intake_form"
+# The POST itself is the shared helper's.
+_POST = "da_services.services.utils.requests.post"
 _SETTINGS = frappe._dict(
 	livestock_registry_domain="staff-livestock.test",
 	livestock_registry_register_id="reg-livestock",
@@ -48,7 +51,7 @@ class TestRenderIntakeForm(unittest.TestCase):
 		with (
 			patch(f"{_CLIENT}.frappe.db.get_value", return_value=settings),
 			patch(f"{_CLIENT}.frappe.get_request_header", side_effect=headers),
-			patch(f"{_CLIENT}.requests.post", post),
+			patch(_POST, post),
 		):
 			return render_intake_form(form_name), post
 
@@ -71,10 +74,11 @@ class TestRenderIntakeForm(unittest.TestCase):
 		self.assertEqual(kwargs["headers"]["Authorization"], "Bearer caller-token")
 		self.assertEqual(kwargs["headers"]["X-CSRF-Token"], "caller-csrf")
 		self.assertEqual(kwargs["cookies"], {"X-CSRF-Token": "caller-csrf"})
+		self.assertEqual(kwargs["json"]["request_header"]["sender_app_mnemonic"], "da-services")
 
 	def test_unknown_or_missing_form_name_is_rejected_before_any_call(self):
 		for form_name in (None, "", "crop"):
-			with self.subTest(form_name=form_name), patch(f"{_CLIENT}.requests.post") as post:
+			with self.subTest(form_name=form_name), patch(_POST) as post:
 				with self.assertRaises(frappe.ValidationError):
 					render_intake_form(form_name)
 				post.assert_not_called()
@@ -99,7 +103,21 @@ class TestRenderIntakeForm(unittest.TestCase):
 		with self.assertRaises(StaffAPIError) as caught:
 			self._render(response=refused)
 		self.assertEqual(caught.exception.kind, "unauthorized")
-		self.assertIn("CSRF", str(caught.exception))
+
+	def test_registry_refusal_keeps_the_registry_message_apart(self):
+		refused = _response(
+			200,
+			{
+				"response_header": {
+					"response_status": "ERROR",
+					"response_error_message": "Breed does not match",
+				}
+			},
+		)
+		with self.assertRaises(StaffAPIError) as caught:
+			self._render(response=refused)
+		self.assertEqual(caught.exception.kind, "rejected")
+		self.assertEqual(caught.exception.registry_message, "Breed does not match")
 
 
 class TestSaveAndFinalize(unittest.TestCase):
@@ -108,7 +126,7 @@ class TestSaveAndFinalize(unittest.TestCase):
 		with (
 			patch(f"{_CLIENT}.frappe.db.get_value", return_value=_SETTINGS),
 			patch(f"{_CLIENT}.frappe.get_request_header", side_effect=_headers),
-			patch(f"{_CLIENT}.requests.post", post),
+			patch(_POST, post),
 		):
 			return func("livestock", **kwargs), post
 
@@ -157,7 +175,7 @@ class TestSaveAndFinalize(unittest.TestCase):
 			},
 		}
 		for name, kwargs in cases.items():
-			with self.subTest(name), patch(f"{_CLIENT}.requests.post") as post:
+			with self.subTest(name), patch(_POST) as post:
 				with self.assertRaises(frappe.ValidationError):
 					save_intake_section("livestock", **kwargs)
 				post.assert_not_called()
@@ -189,24 +207,53 @@ class TestSaveAndFinalize(unittest.TestCase):
 
 class TestRegistryIntakeFormRoute(unittest.TestCase):
 	def _get(self, render):
-		previous_form, previous_response = frappe.local.form_dict, frappe.local.response
-		frappe.local.form_dict = frappe._dict(form_name="livestock")
+		previous = frappe.local.response
 		frappe.local.response = frappe._dict()
 		try:
-			with patch("da_services.api.v1.registry_intake_form.render_intake_form", render):
-				return get_registry_intake_form(), frappe.local.response.get("http_status_code")
+			with (
+				patch(f"{_API}.render_intake_form", render),
+				patch(f"{_API}.frappe.log_error") as log_error,
+			):
+				result = get_registry_intake_form(form_name="livestock")
+				return result, frappe.local.response.get("http_status_code"), log_error
 		finally:
-			frappe.local.form_dict, frappe.local.response = previous_form, previous_response
+			frappe.local.response = previous
 
 	def test_success_returns_the_rendered_form(self):
 		data = {"form_name": "livestock", "register_id": "r", "form_id": "f", "intake_form": _FORM}
-		result, _status = self._get(Mock(return_value=data))
+		render = Mock(return_value=data)
+		result, _status, _log = self._get(render)
 		self.assertEqual(result["data"], data)
+		render.assert_called_once_with("livestock")
 
-	def test_registry_errors_map_to_http_status(self):
-		cases = {"unauthorized": 401, "unavailable": 503, "config": 500, "rejected": 502}
-		for kind, status in cases.items():
+	def test_registry_errors_map_to_a_stable_status_code_and_message(self):
+		cases = {
+			"config": (500, "REGISTRY_NOT_CONFIGURED"),
+			# No access to the registry is not a signed-out session.
+			"unauthorized": (403, "REGISTRY_ACCESS_DENIED"),
+			"unavailable": (503, "SERVICE_UNAVAILABLE"),
+			"rejected": (502, "BAD_GATEWAY"),
+			"something new": (502, "BAD_GATEWAY"),
+		}
+		for kind, (status, code) in cases.items():
 			with self.subTest(kind=kind):
-				result, got = self._get(Mock(side_effect=StaffAPIError("boom", kind=kind)))
-				self.assertEqual(got, status)
-				self.assertEqual(result["status"], "error")
+				error = StaffAPIError("https://internal.host set Livestock Registry Domain", kind=kind)
+				result, got, log_error = self._get(Mock(side_effect=error))
+				self.assertEqual((got, result["code"], result["status"]), (status, code, "error"))
+				# The detail is logged once, never returned.
+				self.assertNotIn("internal.host", result["message"])
+				self.assertEqual(result["details"], {})
+				log_error.assert_called_once()
+				self.assertIn("internal.host", log_error.call_args.kwargs["message"])
+
+	def test_a_refusal_the_registry_explained_carries_its_message_in_details(self):
+		error = StaffAPIError(
+			"Refused to save: Breed does not match", registry_message="Breed does not match"
+		)
+		result, got, _log = self._get(Mock(side_effect=error))
+		self.assertEqual(got, 502)
+		self.assertEqual(result["message"], "Registry could not complete the request.")
+		self.assertEqual(result["details"], {"registry_message": "Breed does not match"})
+		# Only a refusal: another kind never passes a registry text on.
+		denied = StaffAPIError("no", kind="unauthorized", registry_message="Forbidden")
+		self.assertEqual(self._get(Mock(side_effect=denied))[0]["details"], {})
