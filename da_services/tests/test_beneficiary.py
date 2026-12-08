@@ -396,6 +396,23 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		self.assertEqual(res["data"]["skipped"], [f"{TAG}-F1"])
 		self.assertEqual(frappe.db.count("Farmer Beneficiary", {"farmer_id": f"{TAG}-F1"}), 1)
 
+	def test_a_farmer_is_in_a_segment_only_once_from_any_path(self):
+		# F1 is in segment A already; F4 is in segment B only.
+		with self.assertRaises(frappe.DuplicateEntryError):
+			_beneficiary("F1", self.seg_a, LOC_W02)
+		with self.assertRaises(frappe.DuplicateEntryError):
+			_beneficiary("F1  ", self.seg_a, LOC_W01)  # trailing spaces are stripped
+		_beneficiary("F4", self.seg_a, LOC_W02)  # the same farmer in another segment is fine
+		# Moving a row into a segment the farmer is already in is refused too
+		row = frappe.get_doc(
+			"Farmer Beneficiary", {"farmer_id": f"{TAG}-F4", "beneficiary_segment": self.seg_b}
+		)
+		row.beneficiary_segment = self.seg_a
+		with self.assertRaises(frappe.DuplicateEntryError):
+			row.save(ignore_permissions=True)
+		# Re-saving a row as it is is not a duplicate
+		frappe.get_doc("Farmer Beneficiary", {"farmer_id": f"{TAG}-F1"}).save(ignore_permissions=True)
+
 	def test_create_when_every_farmer_is_already_in_the_segment(self):
 		res = self._create([f"{TAG}-F1", f"{TAG}-F2"], segment=self.seg_a)
 		self.assertEqual(_code(res), "ok")

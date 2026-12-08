@@ -67,6 +67,15 @@ they are. The response is the same row shape as create.
 
 There is no delete.
 
+## Farmer Beneficiary: one row per farmer and segment
+
+A farmer is in a Beneficiary Segment at most once. The DocType's `validate` refuses a second
+Farmer Beneficiary with the same `farmer_id` (trimmed) and `beneficiary_segment`, from any path
+(API, Desk, import), and refuses moving a row into a segment the farmer is already in:
+`DuplicateEntryError` (409 `DUPLICATE_ENTRY` through the API). The same farmer may be in several
+segments. `POST /farmer-beneficiaries` checks first and lists such farmers in `skipped` instead of
+failing.
+
 ## Errors
 
 | Case | Answer |
