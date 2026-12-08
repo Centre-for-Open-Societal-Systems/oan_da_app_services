@@ -44,20 +44,13 @@ _MESSAGES = {
 
 
 def _registry_error(exc: StaffAPIError):
-	"""The error answer for a failed registry call: a stable message and status per kind.
-
-	A refusal the registry explained (its validation of the rows sent) also carries that
-	explanation as ``details.registry_message``, for the user to correct the form.
-	"""
+	"""The error answer for a failed registry call: a stable message and status per kind."""
 	kind = exc.kind if exc.kind in _ERRORS else "rejected"
 	status, code = _ERRORS[kind]
 	# The message can name internal hosts and Settings fields; log it, return a stable one.
 	frappe.log_error(title="Registry intake form failed", message=f"{exc.kind}: {exc}")
 	frappe.response["http_status_code"] = status
-	details = (
-		{"registry_message": exc.registry_message} if kind == "rejected" and exc.registry_message else None
-	)
-	return error_response(str(_(_MESSAGES[kind])), code, details=details)
+	return error_response(str(_(_MESSAGES[kind])), code)
 
 
 @route("/registry_intake_form", methods=("GET",), summary="Registry intake form by form_name")

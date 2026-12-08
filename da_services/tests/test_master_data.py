@@ -68,7 +68,6 @@ class TestMasterData(unittest.TestCase):
 				"field_name": "zone",
 				"parent": "ET04",
 				"sort_order": 0,
-				"attributes": {},
 			},
 		)
 		levels_call, values_call = post.call_args_list
@@ -115,7 +114,6 @@ _PURPOSE = {
 			"value_display": "Identity verification",
 			"parent_value_id": None,
 			"sort_order": 1,
-			"requires_ear_tag": True,
 		},
 	],
 	"total": 2,
@@ -139,11 +137,8 @@ class TestAttributeValues(unittest.TestCase):
 				"field_name": "DOCUMENT_PURPOSE",
 				"parent": None,
 				"sort_order": 1,
-				# What Master Data holds besides the mapped columns comes through unchanged.
-				"attributes": {"requires_ear_tag": True},
 			},
 		)
-		self.assertEqual(rows[1]["attributes"], {})
 		self.assertEqual(page, {"current_page": 1, "page_size": 100, "total_items": 2, "total_pages": 1})
 		call = post.call_args
 		self.assertEqual(call.args[0], "https://md.test/attributes/get_attribute_values")
