@@ -1,8 +1,7 @@
 {
  "actions": [],
- "allow_rename": 0,
  "autoname": "format:FA-{YYYY}-{#######}",
- "creation": "2026-12-03 15:00:00.000000",
+ "creation": "2026-12-03 15:00:00",
  "description": "A farmer assigned to a Development Agent posted to the farmer's Kebele (Assign Farmer form).",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -34,18 +33,18 @@
   {
    "fieldname": "region",
    "fieldtype": "Link",
+   "in_standard_filter": 1,
    "label": "Region",
    "options": "DA Region",
-   "reqd": 1,
-   "in_standard_filter": 1
+   "reqd": 1
   },
   {
    "fieldname": "zone",
    "fieldtype": "Link",
+   "in_standard_filter": 1,
    "label": "Zone",
    "options": "DA Zone",
-   "reqd": 1,
-   "in_standard_filter": 1
+   "reqd": 1
   },
   {
    "fieldname": "col_location",
@@ -54,19 +53,19 @@
   {
    "fieldname": "woreda",
    "fieldtype": "Link",
+   "in_standard_filter": 1,
    "label": "Woreda",
    "options": "DA Woreda",
-   "reqd": 1,
-   "in_standard_filter": 1
+   "reqd": 1
   },
   {
    "fieldname": "kebele",
    "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
    "label": "Kebele",
    "options": "DA Kebele",
-   "reqd": 1,
-   "in_list_view": 1,
-   "in_standard_filter": 1
+   "reqd": 1
   },
   {
    "fieldname": "sec_assignment",
@@ -74,50 +73,50 @@
    "label": "Assignment"
   },
   {
+   "description": "The Development Agent posted to the Kebele (DA Kebele Assignment).",
    "fieldname": "agent",
    "fieldtype": "Link",
    "label": "Agent",
    "options": "User",
-   "reqd": 1,
-   "description": "The Development Agent posted to the Kebele (DA Kebele Assignment)."
+   "reqd": 1
   },
   {
    "fetch_from": "agent.username",
    "fieldname": "da_id",
    "fieldtype": "Data",
-   "label": "DA-ID",
-   "read_only": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
+   "label": "DA-ID",
+   "read_only": 1,
    "search_index": 1
   },
   {
    "fetch_from": "agent.full_name",
    "fieldname": "agent_name",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Agent Name",
-   "read_only": 1,
-   "in_list_view": 1
+   "read_only": 1
   },
   {
    "fieldname": "col_assignment",
    "fieldtype": "Column Break"
   },
   {
+   "description": "The farmer's internal_record_id in the Farmer Registry (GET /farmers).",
    "fieldname": "farmer_id",
    "fieldtype": "Data",
-   "label": "Farmer ID",
-   "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "search_index": 1,
-   "description": "The farmer's internal_record_id in the Farmer Registry (GET /farmers)."
+   "label": "Farmer ID",
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "fieldname": "farmer_name",
    "fieldtype": "Data",
-   "label": "Farmer Name",
-   "in_list_view": 1
+   "in_list_view": 1,
+   "label": "Farmer Name"
   },
   {
    "fieldname": "sec_audit",
@@ -127,6 +126,7 @@
   {
    "fieldname": "assigned_by",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "label": "Assigned By",
    "options": "User",
    "read_only": 1
@@ -142,59 +142,46 @@
    "read_only": 1
   }
  ],
- "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-03 15:00:00.000000",
+ "modified": "2026-12-08 11:34:15.068972",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "Farmer Assignment",
- "naming_rule": "Expression",
+ "naming_rule": "Expression (old style)",
  "owner": "Administrator",
  "permissions": [
   {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
    "role": "OAN Administrator",
-   "create": 1,
-   "read": 1,
-   "write": 1,
-   "delete": 1,
-   "report": 1,
-   "export": 1
+   "write": 1
   },
   {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
    "role": "System Manager",
+   "write": 1
+  },
+  {
    "create": 1,
    "read": 1,
-   "write": 1,
-   "delete": 1,
    "report": 1,
-   "export": 1
+   "role": "Supervisor"
   },
   {
-   "role": "Supervisor",
-   "create": 1,
    "read": 1,
-   "write": 0,
-   "delete": 0,
    "report": 1,
-   "export": 0
+   "role": "Executive"
   },
   {
-   "role": "Executive",
-   "create": 0,
    "read": 1,
-   "write": 0,
-   "delete": 0,
-   "report": 1,
-   "export": 0
-  },
-  {
-   "role": "Development Agent",
-   "create": 0,
-   "read": 1,
-   "write": 0,
-   "delete": 0,
-   "report": 0,
-   "export": 0
+   "role": "Development Agent"
   }
  ],
  "row_format": "Dynamic",
