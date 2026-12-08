@@ -515,6 +515,33 @@ class TestAssignments(IntegrationTestCase):
 		later.save(ignore_permissions=True)
 		self.assertEqual(frappe.db.get_value("DA Hierarchy", node, "kebele"), "ET04-W01-K01")
 
+	def test_a_row_saved_as_effective_supersedes_and_notifies_like_a_new_one(self):
+		frappe.set_user("Administrator")
+		current = self._effective(DA1, "ET04-W01-K03")
+		proposed = self._effective(DA1, "ET04-W01-K01", state="Proposed", reason="Moved")
+		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", current, "state"), "Effective")
+		self.assertEqual(frappe.db.count("DA Notification", {"reference_name": proposed}), 0)
+
+		doc = frappe.get_doc("DA Kebele Assignment", proposed)
+		doc.state = "Effective"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(
+			frappe.db.get_value("DA Kebele Assignment", current, ["state", "superseded_by"]),
+			("Superseded", proposed),
+		)
+		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", proposed, "supersedes"), current)
+		self.assertEqual(
+			frappe.db.count("DA Notification", {"reference_name": proposed, "event": "assignment_created"}), 1
+		)
+
+		# A save without a change of state: no second notification, the newer pending row stays
+		newer = self._effective(DA1, "ET04-W09-K01", state="Proposed")
+		doc.reload()
+		doc.reason = "Edited"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", newer, "state"), "Proposed")
+		self.assertEqual(frappe.db.count("DA Notification", {"reference_name": proposed}), 1)
+
 	def _effective(self, user, kebele, **values):
 		"""An Effective row saved directly, as Desk or the DA Registry sync does."""
 		return (
