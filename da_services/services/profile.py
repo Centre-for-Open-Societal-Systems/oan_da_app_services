@@ -134,10 +134,12 @@ def _change_items(names) -> dict[str, list]:
 	return out
 
 
-def _cell(value) -> str | None:
-	"""Store a change-item cell: plain string, else JSON (including null as empty)."""
-	if value is None:
-		return None
+def _cell(value) -> str:
+	"""Store a change-item cell: plain string, else JSON.
+
+	``None`` is stored as JSON ``null`` so required ``new_value`` stays set on
+	delete actions (FE sends ``new: null``).
+	"""
 	if isinstance(value, str):
 		return value
 	return frappe.as_json(value)
