@@ -45,11 +45,16 @@ GEO_FILTER_DOCTYPES = {
 
 
 class StaffAPIError(Exception):
-	"""``kind`` is one of config, unauthorized, unavailable, rejected."""
+	"""``kind`` is one of config, unauthorized, unavailable, rejected.
 
-	def __init__(self, message: str, *, kind: str = "rejected"):
+	``registry_message`` is the staff envelope's own ``response_error_message`` when the
+	registry refused the request with one (its validation reason); None otherwise.
+	"""
+
+	def __init__(self, message: str, *, kind: str = "rejected", registry_message: str | None = None):
 		super().__init__(message)
 		self.kind = kind
+		self.registry_message = registry_message
 
 
 def base_url_from_domain(domain: str | None, label: str) -> str:
@@ -99,17 +104,29 @@ def post_staff_api(
 	url: str,
 	request_payload: dict,
 	*,
-	tokens: SSOLoginResult,
+	tokens: SSOLoginResult | None = None,
+	headers: dict | None = None,
 	action: str,
 	page_size: int = 5,
 	timeout: int = 20,
 ):
 	"""One staff-envelope POST to ``url``; returns ``response_body.response_payload``.
 
-	Raises StaffAPIError: ``unauthorized`` for HTTP 401/403, ``unavailable`` when the
-	server cannot be reached or answers 5xx, ``rejected`` for anything else that is not a
-	JSON envelope with ``response_status`` SUCCESS.
+	The session is ``tokens`` (the sync account's), or ``headers``: the caller's own
+	``Authorization`` and ``X-CSRF-Token``, forwarded as they came. Either way the CSRF
+	token goes as header and cookie.
+
+	Raises StaffAPIError: ``unauthorized`` when the session is missing or for HTTP 401/403,
+	``unavailable`` when the server cannot be reached or answers 5xx, ``rejected`` for
+	anything else that is not a JSON envelope with ``response_status`` SUCCESS.
 	"""
+	if headers is not None:
+		auth, csrf = headers.get("Authorization"), headers.get("X-CSRF-Token")
+	else:
+		auth = f"Bearer {tokens.access_token}" if tokens else None
+		csrf = tokens.csrf_token if tokens else None
+	if not auth or not csrf:
+		raise StaffAPIError(f"Missing Authorization or X-CSRF-Token ({action})", kind="unauthorized")
 	envelope = {
 		"request_header": {
 			"request_id": str(uuid.uuid4()),
@@ -132,11 +149,11 @@ def post_staff_api(
 		response = requests.post(
 			url,
 			headers={
-				"Authorization": f"Bearer {tokens.access_token}",
-				"X-CSRF-Token": tokens.csrf_token,
+				"Authorization": auth,
+				"X-CSRF-Token": csrf,
 				"Content-Type": "application/json",
 			},
-			cookies={"X-CSRF-Token": tokens.csrf_token},
+			cookies={"X-CSRF-Token": csrf},
 			json=envelope,
 			timeout=timeout,
 		)
@@ -156,7 +173,10 @@ def post_staff_api(
 	header = data.get("response_header") or {}
 	if response.status_code >= 400 or header.get("response_status") != "SUCCESS":
 		message = header.get("response_error_message") or header.get("response_error_code") or ""
-		raise StaffAPIError(f"Refused to {action}: {message or response.status_code}")
+		raise StaffAPIError(
+			f"Refused to {action}: {message or response.status_code}",
+			registry_message=header.get("response_error_message") or None,
+		)
 	return (data.get("response_body") or {}).get("response_payload")
 
 

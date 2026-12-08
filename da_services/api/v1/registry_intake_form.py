@@ -30,35 +30,51 @@ from da_services.services.utils import StaffAPIError
 # StaffAPIError kind -> (HTTP status, error code)
 _ERRORS = {
 	"config": (500, "REGISTRY_NOT_CONFIGURED"),
-	"unauthorized": (401, "UNAUTHORIZED"),
+	# The registry refused the caller's token: no access to it, not a signed-out session.
+	"unauthorized": (403, "REGISTRY_ACCESS_DENIED"),
 	"unavailable": (503, "SERVICE_UNAVAILABLE"),
 	"rejected": (502, "BAD_GATEWAY"),
+}
+_MESSAGES = {
+	"config": "Registry is not configured.",
+	"unauthorized": "Registry access is not there. Contact Admin.",
+	"unavailable": "Registry is unavailable. Try again shortly.",
+	"rejected": "Registry could not complete the request.",
 }
 
 
 def _registry_error(exc: StaffAPIError):
-	status, code = _ERRORS.get(exc.kind, _ERRORS["rejected"])
-	if status >= 500:
-		frappe.log_error(title="Registry intake form failed", message=f"{exc.kind}: {exc}")
+	"""The error answer for a failed registry call: a stable message and status per kind.
+
+	A refusal the registry explained (its validation of the rows sent) also carries that
+	explanation as ``details.registry_message``, for the user to correct the form.
+	"""
+	kind = exc.kind if exc.kind in _ERRORS else "rejected"
+	status, code = _ERRORS[kind]
+	# The message can name internal hosts and Settings fields; log it, return a stable one.
+	frappe.log_error(title="Registry intake form failed", message=f"{exc.kind}: {exc}")
 	frappe.response["http_status_code"] = status
-	message = _("Registry is unavailable. Try again shortly.") if status == 503 else str(exc)
-	return error_response(str(message), code)
+	details = (
+		{"registry_message": exc.registry_message} if kind == "rejected" and exc.registry_message else None
+	)
+	return error_response(str(_(_MESSAGES[kind])), code, details=details)
 
 
 @route("/registry_intake_form", methods=("GET",), summary="Registry intake form by form_name")
 @frappe.whitelist()
 @handle_api_errors
-def get_registry_intake_form():
+def get_registry_intake_form(**kwargs):
 	"""Query ``form_name`` (``livestock``) selects the registry form configured in Settings."""
+	query = request_fields(kwargs, "form_name")
 	try:
-		data = render_intake_form(frappe.form_dict.get("form_name"))
+		data = render_intake_form(query.get("form_name"))
 	except StaffAPIError as exc:
 		return _registry_error(exc)
 	return success_response(data=data)
 
 
 @route("/registry_intake_form", methods=("POST",), summary="Save one section of a registry intake form")
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def save_registry_intake_section(**kwargs):
 	"""Save one section into a draft. The first save sends no ``submission_id``; later ones send it.
@@ -93,7 +109,7 @@ def save_registry_intake_section(**kwargs):
 	methods=("POST",),
 	summary="Finalize a registry intake form submission",
 )
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def finalize_registry_intake(**kwargs):
 	"""Send the draft for approval: ``{form_name, submission_id}``."""
