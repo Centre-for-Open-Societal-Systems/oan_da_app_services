@@ -68,6 +68,7 @@ INVALID = "Invalid or expired OTP"
 RESET = "Reset"
 CHANGE = "Change"
 _USER_FIELDS = ["name", "username", "mobile_no"]
+HIERARCHY = "DA Hierarchy"
 OTP_SMS_TEXT = "Your OpenAgriNet password code is {otp}. It expires in {minutes} minutes. Do not share it."
 
 
@@ -182,7 +183,8 @@ def _require_otp_channel(cfg: Config) -> None:
 
 
 def _find_user(username: str) -> frappe._dict | None:
-	"""Keycloak user by username, or by login email (users sign in with either)."""
+	"""Keycloak user by username, or by login email (users sign in with either), with the mobile
+	number of ``_with_hierarchy_mobile``."""
 	username = (username or "").strip()
 	if not username:
 		return None
@@ -194,11 +196,21 @@ def _find_user(username: str) -> frappe._dict | None:
 		user = frappe.db.get_value(
 			"User", {**base, "oan_login_email": username.lower()}, _USER_FIELDS, as_dict=True
 		)
-	return user
+	return _with_hierarchy_mobile(user) if user else None
+
+
+def _with_hierarchy_mobile(row: frappe._dict) -> frappe._dict:
+	"""``mobile_no`` becomes the user's DA Hierarchy ``mobile_number`` (from the DA Registry record)
+	when set; otherwise the User's own ``mobile_no`` stays."""
+	hierarchy_mobile = (frappe.db.get_value(HIERARCHY, {"user": row.name}, "mobile_number") or "").strip()
+	if hierarchy_mobile:
+		row.mobile_no = hierarchy_mobile
+	return row
 
 
 def _signed_in_user(user: str) -> frappe._dict:
-	"""The signed-in Keycloak user; local accounts (Administrator, demo users) are refused."""
+	"""The signed-in Keycloak user, with the mobile number of ``_with_hierarchy_mobile``; local
+	accounts (Administrator, demo users) are refused."""
 	row = None
 	if user and user.endswith(f"@{DELEGATED_DOMAIN}"):
 		row = frappe.db.get_value("User", {"name": user, "enabled": 1}, _USER_FIELDS, as_dict=True)
@@ -207,7 +219,7 @@ def _signed_in_user(user: str) -> frappe._dict:
 			"Password change is only available for accounts that sign in through Keycloak",
 			kind="not_allowed",
 		)
-	return row
+	return _with_hierarchy_mobile(row)
 
 
 def _mask(phone: str) -> str:

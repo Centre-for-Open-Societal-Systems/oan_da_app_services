@@ -66,8 +66,10 @@ OTPs are sent by SMS through **OAN Messaging**, using the `oan_messaging_service
 
 - With **Use Fixed OTP** off (the default), each OTP is a random 6-digit code. `_new_otp` enqueues
   `send_otp_sms` on the `short` queue **after the OTP row commits**. The job calls OAN Messaging's
-  `sms_hook.send_sms` directly with the user's `mobile_no`; OTPs never go through the outbox, since it
-  stores the text. **OTP Valid Minutes** is at most 30. The SMS text is one part:
+  `sms_hook.send_sms` directly with the user's mobile number; OTPs never go through the outbox, since it
+  stores the text.
+- The number, for both `/password/forgot` and `/password/change`: the user's DA Hierarchy `mobile_number`
+  (from the DA Registry record) when set, else `User.mobile_no`. **OTP Valid Minutes** is at most 30. The SMS text is one part:
   "Your OpenAgriNet password code is 123456. It expires in 5 minutes. Do not share it."
 - The code is never stored: it exists only in the job's arguments. A failed send is written to the Error
   Log with the delivery id, never the number or the code; the user asks for a new code.
