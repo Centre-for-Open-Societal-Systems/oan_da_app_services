@@ -136,6 +136,22 @@ class DAKebeleAssignment(Document):
 		node.update(area)
 		node.save(ignore_permissions=True)
 
+	def _update_hierarchy(self):
+		"""An Effective assignment moves its user's DA Hierarchy node to its area: Region, Zone,
+		Woreda and Kebele. Saved (with the node's own hooks) only when something differs; a
+		user with no node is left alone."""
+		if self.state != "Effective" or not self.user:
+			return
+		name = frappe.db.get_value(HIERARCHY, {"user": self.user}, "name")
+		if not name:
+			return
+		node = frappe.get_doc(HIERARCHY, name)
+		area = {field: self.get(field) for field in AREA_FIELDS}
+		if all(node.get(field) == value for field, value in area.items()):
+			return
+		node.update(area)
+		node.save(ignore_permissions=True)
+
 	def _supersede_prior(self) -> list[str]:
 		"""Mark the rows this decision replaces Superseded; returns their names."""
 		if self.state not in LIVE_STATES:
