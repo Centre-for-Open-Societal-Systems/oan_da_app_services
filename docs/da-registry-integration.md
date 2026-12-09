@@ -172,7 +172,7 @@ An OAN Administrator uploads a CSV or XLSX in the registry's DA import template 
 
 Region / Zone / Woreda / Kebele are Master Data P-codes (`ET04`, `ET0403`, `ET040301`, `ET04030101`); their names come with the record.
 
-Coded fields are returned as **codes**, on every DA read (`GET /me`, `GET /profile/my_profile`, `GET /profile/agents/{da_id}`, `GET /agents`, `GET /agents/my-team`, `GET /experts`, `GET /assignments`). DA Services reads no label for them.
+Coded fields are returned as **codes**, on every DA read (`GET /me`, `GET /profile/my_profile`, `GET /profile/agents/{da_id}`, `GET /agents`, `GET /agents/my-team`, `POST /da-agents`, `GET /experts`, `GET /assignments`). DA Services reads no label for them.
 
 | Field in the answer | Master Data list | Example |
 | --- | --- | --- |
