@@ -14,25 +14,25 @@ CONFIRMED = "Confirmed"
 IN_PROGRESS = "In progress"
 COMPLETE = "Physical Visit Complete"
 MISSED = "Missed"
-RESCHEDULED = "Rescheduled"
 CANCELLED = "Cancelled"
 SUPERSEDED = "Superseded"
 
 # HLD 9.4 / FSD 3.6: what a visit may move to from each state. Terminal states have no exits.
 # Planned/Confirmed may go straight to Complete when outcome is submitted without start_visit.
+# Missed may only move to Superseded when the visit is rescheduled.
 TRANSITIONS = {
-	PLANNED: {CONFIRMED, IN_PROGRESS, COMPLETE, MISSED, RESCHEDULED, CANCELLED, SUPERSEDED},
-	CONFIRMED: {IN_PROGRESS, COMPLETE, MISSED, RESCHEDULED, CANCELLED, SUPERSEDED},
+	PLANNED: {CONFIRMED, IN_PROGRESS, COMPLETE, MISSED, CANCELLED, SUPERSEDED},
+	CONFIRMED: {IN_PROGRESS, COMPLETE, CANCELLED, SUPERSEDED},
 	IN_PROGRESS: {COMPLETE, CANCELLED},
 	COMPLETE: set(),
-	MISSED: set(),
-	RESCHEDULED: set(),
+	MISSED: {SUPERSEDED},
 	CANCELLED: set(),
 	SUPERSEDED: set(),
 }
 OPEN_STATES = (PLANNED, CONFIRMED, IN_PROGRESS)
 # What counts as "planned" on the dashboard tile: everything that was meant to happen.
 PLANNED_STATES = (PLANNED, CONFIRMED, IN_PROGRESS, COMPLETE, MISSED)
+RESCHEDULE_FROM_STATES = (PLANNED, CONFIRMED, MISSED)
 
 FOLLOW_UP_RULE = "visit.follow_up"
 
@@ -47,12 +47,13 @@ class DAVisit(Document):
 	"""
 
 	def before_insert(self):
-		self.created_by_user = self.created_by_user or frappe.session.user
 		self.physical_status = self.physical_status or PLANNED
 
 	def validate(self):
 		self._validate_transition()
+		self._mark_past_due_planned_missed()
 		self._validate_plan()
+		self._validate_reschedule_link()
 		self._validate_client_op_id()
 
 	def on_trash(self):
@@ -64,6 +65,13 @@ class DAVisit(Document):
 			storage.delete_object(file_url=pointer)
 
 	# -- rules -------------------------------------------------------------------
+
+	def _mark_past_due_planned_missed(self):
+		"""Past-due Planned becomes Missed unless this save already left Planned."""
+		if self.physical_status != PLANNED or not self.scheduled_at:
+			return
+		if get_datetime(self.scheduled_at) < now_datetime():
+			self.physical_status = MISSED
 
 	def _validate_transition(self):
 		if self.physical_status not in TRANSITIONS:
@@ -90,6 +98,15 @@ class DAVisit(Document):
 			frappe.throw(_("A follow-up visit needs a date."))
 		if self.visit_type != "Advisory" and self.advisory_qa:
 			frappe.throw(_("Advisory Q&A belongs to Advisory visits only."))
+
+	def _validate_reschedule_link(self):
+		if not self.is_reschedule:
+			return
+		prev = (self.rescheduled_from or "").strip()
+		if not prev:
+			frappe.throw(_("A rescheduled visit needs the previous visit ID."))
+		if not frappe.db.exists("DA Visit", prev):
+			frappe.throw(_("Previous visit {0} does not exist.").format(prev))
 
 	def _validate_client_op_id(self):
 		if not self.client_op_id:
@@ -121,15 +138,9 @@ class DAVisit(Document):
 
 	@property
 	def planner_status(self) -> str:
-		"""Planner legend: scheduled | completed | overdue."""
+		"""Planner legend: scheduled | completed. Past-due Planned becomes Missed via the hourly job."""
 		if self.physical_status == COMPLETE:
 			return "completed"
-		if (
-			self.physical_status in OPEN_STATES
-			and self.scheduled_at
-			and get_datetime(self.scheduled_at) < now_datetime()
-		):
-			return "overdue"
 		return "scheduled"
 
 	# -- actions -----------------------------------------------------------------
@@ -263,26 +274,31 @@ class DAVisit(Document):
 			self.db_set("follow_up_visit", visit.name, update_modified=False)
 
 	def reschedule(self, scheduled_at, reason: str | None = None):
-		"""Supersede this visit with a new Planned one; the farmer is told the new time."""
-		if self.physical_status not in (PLANNED, CONFIRMED):
-			frappe.throw(_("Only a Planned or Confirmed visit can be rescheduled."))
+		"""Supersede this visit with a new Planned one linked as a reschedule."""
+		if self.physical_status not in RESCHEDULE_FROM_STATES:
+			frappe.throw(_("Only a Planned, Confirmed or Missed visit can be rescheduled."))
+		was_missed = self.physical_status == MISSED
 		new = frappe.copy_doc(self)
 		new.physical_status = PLANNED
 		new.scheduled_at = get_datetime(scheduled_at)
+		new.is_reschedule = 1
 		new.rescheduled_from = self.name
 		new.reschedule_reason = None
+		new.is_missed = 0
 		new.farmer_confirmation = "Unknown"
 		new.confirmation_note = None
 		new.client_op_id = None
 		new.insert(ignore_permissions=True)
-		self.physical_status = RESCHEDULED
+		self.physical_status = SUPERSEDED
+		if was_missed:
+			self.is_missed = 1
 		self.reschedule_reason = reason or "Other"
 		self.save()
 		return new
 
 	def mark_missed(self, note: str | None = None):
-		if self.physical_status not in (PLANNED, CONFIRMED):
-			frappe.throw(_("Only a Planned or Confirmed visit can be marked missed."))
+		if self.physical_status != PLANNED:
+			frappe.throw(_("Only a Planned visit can be marked missed."))
 		self.physical_status = MISSED
 		if note:
 			self.outcome = note

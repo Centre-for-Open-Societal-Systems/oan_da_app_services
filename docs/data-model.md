@@ -273,10 +273,12 @@ tasks/visits/ODK/credit status at read time, not stored (FSD 3.4).
 | `priority` | Select: Low / Medium / High | *(UI)* was Normal / High / Urgent |
 | `priority_reason` | Data | *(UI)* "overdue by 4 days", "due this week", preset from the priority list |
 | `plot_ref` | Data | *(UI)* farmer parcel reference, e.g. BT-0472 |
-| `assigned_by` | Link User | *(UI)* Supervisor who planned the visit for the DA; empty when self-planned |
+| `owner` | (Frappe system) | Creator of the visit; list API maps to `assigned_by` as `"you"` or `User.full_name` |
 | `location_lat`, `location_lng` | Float | from farmer parcel |
 | `source` | Select: Planned / Unplanned / ODK-reported | HLD 6.5 |
-| `physical_status` | Select: Planned / Confirmed / In progress / Physical Visit Complete / Missed / Rescheduled / Cancelled / Superseded | HLD 9.4; FSD 3.6 |
+| `physical_status` | Select: Planned / Confirmed / In progress / Physical Visit Complete / Missed / Cancelled / Superseded | HLD 9.4; FSD 3.6; reschedule uses Check `is_reschedule` + Link `rescheduled_from`, old row → Superseded |
+| `is_reschedule` | Check | Replacement visit created via reschedule |
+| `is_missed` | Check | Set on the old visit when a **Missed** visit is rescheduled to Superseded; missed KPI = status Missed OR this check |
 | `farmer_confirmation` | Select: Unknown / Confirmed / Tentative / Declined | *(UI)* Today's visits chips |
 | `confirmation_note` | Data | *(UI)* "prefers morning", "reconfirm by SMS" |
 | `arrived_at`, `farmer_present` | Datetime / Check | *(UI)* Start visit check-in |
@@ -298,8 +300,9 @@ tasks/visits/ODK/credit status at read time, not stored (FSD 3.4).
 | `client_op_id`, `device_id`, `sync_state` | | |
 
 UI status mapping *(UI)*: list `Planned | Confirmed | Completed | Missed` and planner
-`scheduled | completed | overdue` are derived from `physical_status` + `scheduled_at` +
-`farmer_confirmation`; they are not stored.
+`scheduled | completed` are derived from `physical_status` + `farmer_confirmation`; they
+are not stored. Past Planned visits become Missed on validate (unless the save leaves Planned)
+and via the hourly job (no derived overdue).
 
 Performance counting (HLD 9.4): a visit counts only when `physical_status = Physical
 Visit Complete` **and** any required survey link is `Complete`.
@@ -878,4 +881,4 @@ document.
 19. **Weekly crop report** *(UI)*: the ODK crop survey or a separate DA report form?
 20. **DA broadcast** *(UI)*: may a DA dispatch snippets to own linked farmers (prototype allows it; FSD gives broadcast to Communications Officer)?
 21. **Who edits beneficiary segment rules and KPI tier thresholds** *(UI)*: prototype says Supervisor/Admin for segments, Admin for tiers.
-22. **Supervisor-assigned visits** (`assigned_by`) *(UI)*: in scope for phase 1?
+22. **Supervisor-planned visits**: list `assigned_by` is derived from Frappe `owner` (`"you"` or `User.full_name`); no DocType `assigned_by` field.

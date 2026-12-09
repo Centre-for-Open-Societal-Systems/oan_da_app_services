@@ -14,22 +14,28 @@ from io import BytesIO
 
 import frappe
 from frappe import _
-from frappe.utils import get_datetime, getdate, now_datetime
+from frappe.utils import cint, get_datetime, getdate, now_datetime
 from PIL import Image
 from pypdf import PdfReader
 
 from da_services.da_services.doctype.da_visit.da_visit import (
+	CANCELLED,
 	COMPLETE,
 	IN_PROGRESS,
 	MISSED,
 	OPEN_STATES,
+	PLANNED,
 	PLANNED_STATES,
-	RESCHEDULED,
+	SUPERSEDED,
 )
 from da_services.services import constants as C
 from da_services.services import storage
 from da_services.services import visit_specializations as spec_svc
+from da_services.services.notifications import notify_da
 from da_services.services.utils import STORAGE_SETTINGS_DOCTYPE
+
+# Hourly Planned → Missed sweep: bound work per scheduler tick.
+_MISSED_JOB_BATCH = 100
 
 # Keep in sync with da_services.api.router.PREFIX (avoid importing the API layer here).
 _API_PREFIX = "/api/v1/da-services"
@@ -53,13 +59,14 @@ FIELDS = [
 	"priority",
 	"priority_reason",
 	"source",
-	"assigned_by",
 	"farmer_confirmation",
 	"confirmation_note",
 	"plot_ref",
 	"location_lat",
 	"location_lng",
+	"is_reschedule",
 	"rescheduled_from",
+	"is_missed",
 	"arrived_at",
 	"started_at",
 	"completed_at",
@@ -77,16 +84,20 @@ FIELDS = [
 _DT = ("scheduled_at", "arrived_at", "started_at", "completed_at", "modified")
 
 
+def is_missed_row(status, is_missed=0) -> bool:
+	"""Missed KPI: current Missed status or a superseded visit stamped ``is_missed``."""
+	return status == MISSED or bool(cint(is_missed))
+
+
 def _derived(row: dict) -> dict:
 	status = row.get("physical_status")
-	sched = row.get("scheduled_at")
 	if status == COMPLETE:
 		ui, planner = "Completed", "completed"
 	elif status == MISSED:
 		ui, planner = MISSED, "scheduled"
 	elif status in OPEN_STATES:
 		ui = "Confirmed" if row.get("farmer_confirmation") == "Confirmed" else "Planned"
-		planner = "overdue" if sched and get_datetime(sched) < now_datetime() else "scheduled"
+		planner = "scheduled"
 	else:
 		ui, planner = status, "scheduled"
 	return {"ui_status": ui, "planner_status": planner}
@@ -111,7 +122,6 @@ def serialize(doc) -> dict:
 		out["creation"] = (
 			creation.isoformat() if creation is not None and hasattr(creation, "isoformat") else creation
 		)
-		out["created_by_user"] = doc.get("created_by_user")
 		out["modified_by"] = doc.get("modified_by")
 		out["advisory_qa"] = [
 			{"question": r.question, "answer": r.answer} for r in (doc.get("advisory_qa") or [])
@@ -119,6 +129,17 @@ def serialize(doc) -> dict:
 		out["attachments"] = [_attachment_dict(r, visit_id=doc.name) for r in (doc.get("attachments") or [])]
 		out["specializations"] = [r.specialization for r in (doc.get("specializations") or [])]
 	return out
+
+
+def assigned_by_from_owner(owner: str | None, *, full_names: dict[str, str] | None = None) -> str | None:
+	"""List/timeline ``assigned_by``: ``you`` for the session user, else User.full_name."""
+	if not owner:
+		return None
+	if owner == frappe.session.user:
+		return "you"
+	if full_names is not None:
+		return full_names.get(owner) or owner
+	return frappe.db.get_value("User", owner, "full_name") or owner
 
 
 def _check_specialization_conflict(farmer_id: str, new_specializations: list[str]) -> dict | None:
@@ -231,7 +252,6 @@ def plan_visit(
 		)
 
 	location = location or {}
-	session = frappe.session.user
 	doc = frappe.get_doc(
 		{
 			"doctype": "DA Visit",
@@ -251,7 +271,6 @@ def plan_visit(
 			"location_lng": location.get("lng"),
 			"notify_farmer_sms": 1 if notify_farmer_sms else 0,
 			"source": "Planned",
-			"assigned_by": session if session and session not in (user, "Guest") else None,
 			"client_op_id": client_op_id,
 		}
 	)
@@ -753,7 +772,7 @@ def cancel_visit(name: str, *, reason: str | None = None) -> dict:
 	return serialize(doc)
 
 
-def list_visits(
+def _visit_list_filters(
 	*,
 	from_date=None,
 	to_date=None,
@@ -765,10 +784,8 @@ def list_visits(
 	zone: str | None = None,
 	woreda: str | None = None,
 	kebele: str | None = None,
-	limit: int = 50,
-	start: int = 0,
-) -> tuple[list[dict], int]:
-	"""Visits visible via Role DocPerm + User Permissions. Optional query args narrow that set."""
+) -> dict:
+	"""Shared filters for list and summary. Query args only narrow the permission-visible set."""
 	filters: dict = {}
 	if date:
 		d = getdate(date)
@@ -797,18 +814,159 @@ def list_visits(
 		filters["physical_status"] = ("in", list(OPEN_STATES))
 	elif status:
 		filters["physical_status"] = status
+	return filters
 
+
+def list_visits(
+	*,
+	from_date=None,
+	to_date=None,
+	date=None,
+	status: str | None = None,
+	farmer_id: str | None = None,
+	da_id: str | None = None,
+	region: str | None = None,
+	zone: str | None = None,
+	woreda: str | None = None,
+	kebele: str | None = None,
+	limit: int = 50,
+	start: int = 0,
+) -> tuple[list[dict], int]:
+	"""Visits visible via Role DocPerm + User Permissions. Optional query args narrow that set."""
+	filters = _visit_list_filters(
+		from_date=from_date,
+		to_date=to_date,
+		date=date,
+		status=status,
+		farmer_id=farmer_id,
+		da_id=da_id,
+		region=region,
+		zone=zone,
+		woreda=woreda,
+		kebele=kebele,
+	)
 	limit = max(1, min(int(limit), 500))
 	start = max(0, int(start))
 	rows = frappe.get_list(
 		"DA Visit",
 		filters=filters,
-		fields=[*FIELDS, "farmer_confirmation"],
+		fields=[*FIELDS, "owner"],
 		order_by="scheduled_at asc",
 		limit_page_length=limit,
 		limit_start=start,
 	)
+	owners = {row["owner"] for row in rows if row.get("owner")}
+	full_names = {
+		user.name: user.full_name or user.name
+		for user in (
+			frappe.get_all("User", filters={"name": ("in", list(owners))}, fields=["name", "full_name"])
+			if owners
+			else ()
+		)
+	}
+	for row in rows:
+		row["assigned_by"] = assigned_by_from_owner(row.pop("owner", None), full_names=full_names)
 	return rows, len(rows)
+
+
+def summarize_visits(
+	*,
+	from_date=None,
+	to_date=None,
+	date=None,
+	status: str | None = None,
+	farmer_id: str | None = None,
+	da_id: str | None = None,
+	region: str | None = None,
+	zone: str | None = None,
+	woreda: str | None = None,
+	kebele: str | None = None,
+) -> dict[str, int]:
+	"""Permission-aware status counts for the same filter set as ``list_visits``."""
+	filters = _visit_list_filters(
+		from_date=from_date,
+		to_date=to_date,
+		date=date,
+		status=status,
+		farmer_id=farmer_id,
+		da_id=da_id,
+		region=region,
+		zone=zone,
+		woreda=woreda,
+		kebele=kebele,
+	)
+	status_rows = frappe.get_list(
+		"DA Visit",
+		filters=filters,
+		fields=["physical_status", {"COUNT": "*", "as": "count"}],
+		group_by="physical_status",
+		order_by="",  # required for COUNT on PostgreSQL
+	)
+	by_status = {r.physical_status: int(r.count or 0) for r in status_rows}
+	planned = sum(by_status.get(s, 0) for s in OPEN_STATES)
+	missed_rows = frappe.get_list(
+		"DA Visit",
+		filters=filters,
+		or_filters=[["physical_status", "=", MISSED], ["is_missed", "=", 1]],
+		fields=[{"COUNT": "*", "as": "count"}],
+		order_by="",
+	)
+	out = {
+		"total": sum(by_status.values()),
+		"planned": planned,
+		"completed": by_status.get(COMPLETE, 0),
+		"missed": int(missed_rows[0].count or 0) if missed_rows else 0,
+		"cancelled": by_status.get(CANCELLED, 0),
+		"in_progress": by_status.get(IN_PROGRESS, 0),
+		"superseded": by_status.get(SUPERSEDED, 0),
+		"rescheduled": 0,
+	}
+	reschedule_filters = {**filters, "is_reschedule": 1}
+	reschedule_rows = frappe.get_list(
+		"DA Visit",
+		filters=reschedule_filters,
+		fields=[{"COUNT": "*", "as": "count"}],
+		order_by="",
+	)
+	if reschedule_rows:
+		out["rescheduled"] = int(reschedule_rows[0].count or 0)
+	return out
+
+
+def mark_past_planned_visits_missed() -> None:
+	"""Hourly: Planned visits whose ``scheduled_at`` has passed become Missed + notify DA."""
+	now = now_datetime()
+	names = frappe.get_all(
+		"DA Visit",
+		filters={"physical_status": PLANNED, "scheduled_at": ("<", now)},
+		pluck="name",
+		order_by="scheduled_at asc",
+		limit_page_length=_MISSED_JOB_BATCH,
+	)
+	for name in names:
+		doc = frappe.get_doc("DA Visit", name)  # Handle race condition
+		if doc.physical_status != PLANNED:
+			continue
+		doc.mark_missed()
+		try:
+			notify_da(
+				doc.da_id,
+				kind="Visit",
+				title=_("Visit missed: {0}").format(doc.farmer_name or doc.farmer_id or doc.name)[:140],
+				body=_("Scheduled for {0}.").format(doc.scheduled_at) if doc.scheduled_at else None,
+				href=f"/visits/{doc.name}",
+				event="visit.missed",
+				reference_doctype="DA Visit",
+				reference_name=doc.name,
+			)
+		except Exception:
+			frappe.log_error(title=f"Visit missed notify failed: {doc.name}")
+	if len(names) >= _MISSED_JOB_BATCH:
+		frappe.enqueue(
+			"da_services.services.visits.mark_past_planned_visits_missed",
+			queue="short",
+			enqueue_after_commit=True,
+		)
 
 
 def list_farmer_advisory(farmer_id: str, *, limit: int = 50, start: int = 0) -> list[dict]:
@@ -843,7 +1001,7 @@ def dashboard_counts(da_id: str, from_date, to_date) -> dict:
 	rows = frappe.get_all(
 		"DA Visit",
 		filters={"da_id": da_id, "scheduled_at": rng},
-		fields=["physical_status"],
+		fields=["physical_status", "is_reschedule", "is_missed"],
 		limit_page_length=0,
 	)
 	out = {"planned": 0, "completed": 0, "missed": 0, "rescheduled": 0, "in_progress": 0}
@@ -853,12 +1011,12 @@ def dashboard_counts(da_id: str, from_date, to_date) -> dict:
 			out["planned"] += 1
 		if status == COMPLETE:
 			out["completed"] += 1
-		elif status == MISSED:
-			out["missed"] += 1
-		elif status == RESCHEDULED:
-			out["rescheduled"] += 1
 		elif status == IN_PROGRESS:
 			out["in_progress"] += 1
+		if is_missed_row(status, r.is_missed):
+			out["missed"] += 1
+		if r.is_reschedule:
+			out["rescheduled"] += 1
 	return out
 
 
@@ -899,9 +1057,7 @@ def today_items(date=None) -> list[dict]:
 				"time": get_datetime(r.scheduled_at).strftime("%H:%M") if r.scheduled_at else None,
 				"title": f"Farm visit: {label}" + (f", {r.kebele}" if r.kebele else ""),
 				"subtitle": r.purpose or r.visit_type,
-				"status": "Done"
-				if d_["ui_status"] == "Completed"
-				else ("Overdue" if d_["planner_status"] == "overdue" else "Upcoming"),
+				"status": "Done" if d_["ui_status"] == "Completed" else "Upcoming",
 				"href": f"/visits/{r.name}",
 			}
 		)

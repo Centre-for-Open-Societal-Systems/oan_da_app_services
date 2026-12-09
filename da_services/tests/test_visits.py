@@ -1,8 +1,10 @@
 """DA Visit doctype, lifecycle, follow-ups, scope and service layer (DA-195)."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, add_to_date, now_datetime, today
+from frappe.utils import add_days, add_to_date, get_datetime, now_datetime, today
 
 from da_services.services import constants as C
 from da_services.services import visits
@@ -88,11 +90,13 @@ class TestDAVisit(IntegrationTestCase):
 		_grant(COMMS, C.ROLE_COMMS)
 		ensure_kebele_assignment("DA-000001", self.geo["kebele"])
 		self.tomorrow = f"{add_days(today(), 1)} 09:00:00"
+		# Future on today so validate does not auto-Miss, but today_items still finds the row.
+		self.today_slot = add_to_date(now_datetime(), minutes=30)
 		frappe.set_user(DA1)
 		self.v1 = visits.plan_visit(
 			farmer_id="FR-88466",
 			farmer_name="Test Farmer",
-			scheduled_at=f"{today()} 08:30:00",
+			scheduled_at=self.today_slot,
 			purpose="Crop inspection",
 			user=DA1,
 		)
@@ -133,7 +137,8 @@ class TestDAVisit(IntegrationTestCase):
 		self.assertEqual(doc.source, "Planned")
 		self.assertEqual(doc.farmer_name, "Test Farmer")
 		self.assertEqual(self.v1["farmer_name"], "Test Farmer")
-		self.assertIsNone(doc.assigned_by)  # self-planned
+		self.assertEqual(doc.owner, DA1)  # self-planned
+		self.assertNotIn("assigned_by", self.v1)  # derived only on list
 		self.assertEqual(self.v1["ui_status"], "Planned")
 
 	def test_plan_requires_farmer_name(self):
@@ -165,7 +170,8 @@ class TestDAVisit(IntegrationTestCase):
 			user=da2_user,
 			da_id="DA-000002",
 		)
-		self.assertEqual(out["assigned_by"], SUP)
+		self.assertEqual(frappe.db.get_value("DA Visit", out["name"], "owner"), SUP)
+		self.assertNotIn("assigned_by", out)
 		# Row da_id comes from User.da_registry_id (fetch_from); visibility from DocType hooks.
 		out = visits.plan_visit(
 			farmer_id="FR-3",
@@ -175,7 +181,7 @@ class TestDAVisit(IntegrationTestCase):
 			da_id="DA-000003",
 		)
 		self.assertEqual(out["da_id"], "DA-000003")
-		self.assertEqual(out["assigned_by"], SUP)
+		self.assertEqual(frappe.db.get_value("DA Visit", out["name"], "owner"), SUP)
 
 	def test_plan_requires_schedule_and_is_idempotent(self):
 		with self.assertRaises(frappe.ValidationError):
@@ -273,24 +279,147 @@ class TestDAVisit(IntegrationTestCase):
 			self.v1["name"], scheduled_at=self.tomorrow, reason="Farmer unavailable"
 		)
 		old = frappe.get_doc("DA Visit", self.v1["name"])
-		self.assertEqual((old.physical_status, old.reschedule_reason), ("Rescheduled", "Farmer unavailable"))
-		self.assertEqual((new["physical_status"], new["rescheduled_from"]), ("Planned", self.v1["name"]))
+		self.assertEqual((old.physical_status, old.reschedule_reason), ("Superseded", "Farmer unavailable"))
+		self.assertEqual(new["physical_status"], "Planned")
+		self.assertEqual(new["rescheduled_from"], self.v1["name"])
+		self.assertTrue(new["is_reschedule"])
 		with self.assertRaises(frappe.ValidationError):
 			visits.start_visit(self.v1["name"])
 
+	def test_reschedule_from_missed(self):
+		doc = frappe.get_doc("DA Visit", self.v1["name"])
+		doc.mark_missed()
+		new = visits.reschedule_visit(self.v1["name"], scheduled_at=self.tomorrow, reason="Other")
+		old = frappe.get_doc("DA Visit", self.v1["name"])
+		self.assertEqual(old.physical_status, "Superseded")
+		self.assertEqual(old.is_missed, 1)
+		self.assertEqual(new.get("is_missed") or 0, 0)
+		self.assertTrue(new["is_reschedule"])
+		self.assertEqual(new["rescheduled_from"], self.v1["name"])
+
 	def test_derived_statuses(self):
-		past = visits.plan_visit(
+		# Future schedule so validate does not auto-Miss; Confirmed chip is farmer_confirmation.
+		planned = visits.plan_visit(
 			farmer_id="FR-9",
 			farmer_name="Test Farmer",
-			scheduled_at=add_to_date(now_datetime(), hours=-3),
+			scheduled_at=add_to_date(now_datetime(), hours=3),
+			user=DA1,
+		)
+		stamp_visit_geo(planned["name"], self.geo)
+		self.assertEqual(planned["planner_status"], "scheduled")
+		doc = frappe.get_doc("DA Visit", planned["name"])
+		doc.farmer_confirmation = "Confirmed"
+		doc.save()
+		self.assertEqual(visits.get_visit(planned["name"])["ui_status"], "Confirmed")
+
+	def test_validate_marks_past_due_planned_missed(self):
+		doc = visits.plan_visit(
+			farmer_id="FR-PAST-1",
+			farmer_name="Past Due Farmer",
+			scheduled_at=add_to_date(now_datetime(), hours=2),
+			user=DA1,
+		)
+		stamp_visit_geo(doc["name"], self.geo)
+		frappe.db.set_value(
+			"DA Visit",
+			doc["name"],
+			"scheduled_at",
+			add_to_date(now_datetime(), hours=-2),
+			update_modified=False,
+		)
+		saved = frappe.get_doc("DA Visit", doc["name"])
+		saved.confirmation_note = "ping"
+		saved.save()
+		self.assertEqual(saved.physical_status, "Missed")
+
+	def test_start_past_due_planned_still_allowed(self):
+		doc = visits.plan_visit(
+			farmer_id="FR-PAST-START",
+			farmer_name="Late Start Farmer",
+			scheduled_at=add_to_date(now_datetime(), hours=2),
+			user=DA1,
+		)
+		stamp_visit_geo(doc["name"], self.geo)
+		frappe.db.set_value(
+			"DA Visit",
+			doc["name"],
+			"scheduled_at",
+			add_to_date(now_datetime(), hours=-1),
+			update_modified=False,
+		)
+		out = visits.start_visit(doc["name"])
+		self.assertEqual(out["physical_status"], "In progress")
+
+	def test_mark_past_planned_visits_missed(self):
+		# Insert as future Planned, then backdate so validate has not run yet (hourly job path).
+		past = visits.plan_visit(
+			farmer_id="FR-MISS-1",
+			farmer_name="Missed Farmer",
+			scheduled_at=add_to_date(now_datetime(), hours=2),
 			user=DA1,
 		)
 		stamp_visit_geo(past["name"], self.geo)
-		self.assertEqual(past["planner_status"], "overdue")
-		doc = frappe.get_doc("DA Visit", past["name"])
-		doc.farmer_confirmation = "Confirmed"
-		doc.save()
-		self.assertEqual(visits.get_visit(past["name"])["ui_status"], "Confirmed")
+		frappe.db.set_value(
+			"DA Visit",
+			past["name"],
+			"scheduled_at",
+			add_to_date(now_datetime(), hours=-2),
+			update_modified=False,
+		)
+		confirmed = visits.plan_visit(
+			farmer_id="FR-MISS-2",
+			farmer_name="Confirmed Farmer",
+			scheduled_at=add_to_date(now_datetime(), hours=2),
+			user=DA1,
+		)
+		stamp_visit_geo(confirmed["name"], self.geo)
+		frappe.db.set_value(
+			"DA Visit",
+			confirmed["name"],
+			{
+				"scheduled_at": add_to_date(now_datetime(), hours=-2),
+				"physical_status": "Confirmed",
+			},
+			update_modified=False,
+		)
+		future = visits.plan_visit(
+			farmer_id="FR-MISS-3",
+			farmer_name="Future Farmer",
+			scheduled_at=add_to_date(now_datetime(), hours=2),
+			user=DA1,
+		)
+		stamp_visit_geo(future["name"], self.geo)
+		with patch("da_services.services.visits.notify_da") as notify:
+			visits.mark_past_planned_visits_missed()
+			notify.assert_called()
+		self.assertEqual(frappe.db.get_value("DA Visit", past["name"], "physical_status"), "Missed")
+		self.assertEqual(frappe.db.get_value("DA Visit", confirmed["name"], "physical_status"), "Confirmed")
+		self.assertEqual(frappe.db.get_value("DA Visit", future["name"], "physical_status"), "Planned")
+
+	def test_summarize_visits_counts(self):
+		frappe.set_user(DA1)
+		visits.submit_outcome(self.v1["name"], observed="ok")
+		missed = visits.plan_visit(
+			farmer_id="FR-SUM-1",
+			farmer_name="Summary Farmer",
+			scheduled_at=f"{today()} 18:00:00",
+			user=DA1,
+		)
+		stamp_visit_geo(missed["name"], self.geo)
+		missed_doc = frappe.get_doc("DA Visit", missed["name"])
+		if missed_doc.physical_status == "Planned":
+			missed_doc.mark_missed()
+		else:
+			self.assertEqual(missed_doc.physical_status, "Missed")
+		replacement = visits.reschedule_visit(missed["name"], scheduled_at=self.tomorrow, reason="Other")
+		stamp_visit_geo(replacement["name"], self.geo)
+		counts = visits.summarize_visits(date=today())
+		self.assertEqual(counts["completed"], 1)
+		self.assertEqual(counts["missed"], 1)  # superseded + is_missed
+		self.assertEqual(counts["superseded"], 1)
+		self.assertGreaterEqual(counts["total"], 2)
+		all_counts = visits.summarize_visits(from_date=today(), to_date=self.tomorrow)
+		self.assertEqual(all_counts["rescheduled"], 1)
 
 	# -- scope --------------------------------------------------------------------
 
@@ -319,6 +448,7 @@ class TestDAVisit(IntegrationTestCase):
 	def test_dashboard_counts_and_today_items(self):
 		frappe.set_user(ADMIN)
 		for i in range(3):
+			# Past schedule → validate marks Missed on insert.
 			visits.plan_visit(
 				farmer_id=f"FR-{i}",
 				farmer_name="Test Farmer",
@@ -329,13 +459,13 @@ class TestDAVisit(IntegrationTestCase):
 		visits.submit_outcome(self.v1["name"], observed="ok")
 		counts = visits.dashboard_counts("DA-000001", add_days(today(), -30), today())
 		self.assertEqual(
-			counts, {"planned": 4, "completed": 1, "missed": 0, "rescheduled": 0, "in_progress": 0}
+			counts, {"planned": 4, "completed": 1, "missed": 3, "rescheduled": 0, "in_progress": 0}
 		)
 
 		items = visits.today_items()
 		self.assertEqual(len(items), 1)
 		self.assertEqual(items[0]["kind"], "visit")
-		self.assertEqual(items[0]["time"], "08:30")
+		self.assertEqual(items[0]["time"], get_datetime(self.today_slot).strftime("%H:%M"))
 		self.assertEqual(items[0]["status"], "Done")
 		self.assertIn("Test Farmer", items[0]["title"])
 
@@ -344,8 +474,28 @@ class TestDAVisit(IntegrationTestCase):
 		rows, total = visits.list_visits(date=today())
 		self.assertEqual(total, 1)
 		self.assertEqual(rows[0]["name"], self.v1["name"])
+		self.assertEqual(rows[0]["assigned_by"], "you")
+		self.assertNotIn("owner", rows[0])
 		rows, total = visits.list_visits(status="Completed")
 		self.assertEqual(total, 0)
+
+	def test_list_assigned_by_from_owner(self):
+		frappe.set_user(SUP)
+		planned = visits.plan_visit(
+			farmer_id="FR-list-owner",
+			farmer_name="Test Farmer",
+			scheduled_at=self.tomorrow,
+			user=DA1,
+			da_id="DA-000001",
+		)
+		rows, _ = visits.list_visits(farmer_id="FR-list-owner")
+		self.assertEqual(rows[0]["name"], planned["name"])
+		self.assertEqual(rows[0]["assigned_by"], "you")
+
+		frappe.set_user(DA1)
+		rows, _ = visits.list_visits(farmer_id="FR-list-owner")
+		sup_name = frappe.db.get_value("User", SUP, "full_name") or SUP
+		self.assertEqual(rows[0]["assigned_by"], sup_name)
 
 	def test_farmer_advisory_lists_all_questions_newest_first(self):
 		frappe.set_user(DA1)

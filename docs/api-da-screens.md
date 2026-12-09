@@ -240,18 +240,21 @@ each item sequentially in that request and returns partial success so the DA can
 
 Frontend `VisitRecord`: `id, date, time, agent, farmerId, farmerName, farmerEmail, farmerAvatar?, kebele,
 purpose, status (Confirmed | Planned | Completed | Missed), plotRef, durationMin, assignedBy?`.
-`VISIT_STATS`: `plannedThisWeek, completed, missed, onTimeRate`. Filters: agent, kebele, status.
+List `assignedBy` comes from document `owner`: `"you"` when the caller owns the visit, else
+`User.full_name` of the owner. `VISIT_STATS`: `plannedThisWeek, completed, missed, onTimeRate`.
+Filters: agent, kebele, status.
 Purposes seen: Crop inspection, Input advisory, Pest follow-up, Registration, Harvest survey, Soil sampling,
-Follow-up. Details modal shows `VisitTimelineEntry {label, by, when, done}`. Reschedule modal:
+Follow-up. Details modal shows `VisitTimelineEntry {label, by, when, done}` (Planned `by` uses the same
+owner display rule). Reschedule modal:
 `new_date, new_time, reason` (Farmer unavailable / Weather / road access / Agent schedule conflict / Inputs not
 yet delivered / Other), farmer notified by SMS.
 
 | Element | API | Source |
 |---|---|---|
-| Table + stats + facets | `GET /visits?region&zone&woreda&kebele&status&from&to&da_id&farmer_id&limit&start` → visit rows (+ derived `ui_status` / `planner_status`). Row set from Role DocPerm + User Permissions; query args only narrow. Out-of-grant geography yields an empty page, not a service-layer 403 | ours: DA Visit |
+| Table + stats + facets | `GET /visits?region&zone&woreda&kebele&status&from&to&da_id&farmer_id&limit&start` → visit rows including derived `assigned_by`. Counts: `GET /visits/summary?region&zone&woreda&kebele&status&from_date&to_date&da_id&farmer_id` → `{total, planned, completed, missed, cancelled, rescheduled, in_progress, superseded}`. Row set from Role DocPerm + User Permissions; query args only narrow. Out-of-grant geography yields an empty page, not a service-layer 403 | ours: DA Visit |
 | View details | `GET /visits/{id}` → record + `timeline[]` (from DA Visit status history) | ours |
-| Reschedule | `POST /visits/{id}/reschedule {scheduled_at, reason}` → new DA Visit with `rescheduled_from`, old one `Rescheduled`; SMS job | ours + SMS |
-| Supervisor assigns a visit to a DA (`assignedBy`) | `POST /visits` with `da_id` by a Supervisor (scope: own Woreda) | ours |
+| Reschedule | `POST /visits/{id}/reschedule {scheduled_at, reason}` → new DA Visit with `is_reschedule`, `rescheduled_from`; old one **Superseded** (from Planned / Confirmed / Missed); if old was Missed, old also gets `is_missed` | ours |
+| Supervisor plans a visit for a DA | `POST /visits` with `user` / `da_id` by a Supervisor; list shows that supervisor as `assigned_by` (full name) to other callers | ours |
 
 ### 2.8 Visit planner (`/visits/{id}`)
 
@@ -263,7 +266,7 @@ location, farmerPresent}` → opens outcome form with `?started=&farmer=&gps=1`.
 
 | Element | API | Source |
 |---|---|---|
-| Calendar | `GET /visits?from&to&da_id=me` → items with `scheduled_at`, `farmer_name`, `kebele`, `planner_status` (derived: scheduled / completed / overdue) | ours |
+| Calendar | `GET /visits?from&to&da_id=me` → items with `scheduled_at`, `farmer_name`, `kebele`, `planner_status` (derived: scheduled / completed). Past Planned becomes Missed via hourly job | ours |
 | Priority list | `GET /farmers/priority?limit=10` → `{farmer_id, name, issue, level, visit_type, source}` | **derived** from open DA Tasks, pest/weather signals, grievances; **open:** alert source |
 | Schedule from priority row | `POST /visits` with preset | ours |
 | Today's visits with confirmation | `GET /visits?date=today` → `farmer_confirmation (Unknown/Confirmed/Tentative/Declined)`, `confirmation_note`, `parcel`, `lat`, `lng` | ours: DA Visit (**fields to add**) |
@@ -630,7 +633,8 @@ permission or an out-of-scope Link → 403.
 - **DA Visit**: add `farmer_response`, `observed`, `inputs_actions`, `next_action_type` (None / Follow-up visit /
   Task), `next_action_note`, `next_action_date`, `farmer_confirmation` (Unknown / Confirmed / Tentative /
   Declined), `confirmation_note`, `arrived_at`, `farmer_present`, `priority_reason`, `plot_ref`,
-  `assigned_by`, `reschedule_reason`; `priority` becomes Low / Medium / High (frontend) instead of
+  `reschedule_reason`; list API derives `assigned_by` from Frappe `owner` (`"you"` / full name);
+  `priority` becomes Low / Medium / High (frontend) instead of
   Normal / High / Urgent; `visit_type` already matches (Crop Survey, Livestock Survey, Services, Advisory,
   Follow-up). Add child **DA Visit Advisory QA** `{question, answer}`.
 - **DA Farmer Reference**: add `email`, `avatar`, `region`, `land_ha`, `plots_count` (exists), `visits_count`,
@@ -722,4 +726,4 @@ existing RBAC admin API.
 6. Weekly crop report task: ODK crop survey or a DA report form?
 7. Which roles may edit beneficiary segment rules and KPI tier thresholds (prototype: Supervisor/Admin for
    segments, Admin for tiers)?
-8. Supervisor-assigned visits (`assignedBy`): in scope for phase 1?
+8. Supervisor-planned visits: list `assignedBy` derived from Frappe `owner` (`"you"` / full name).

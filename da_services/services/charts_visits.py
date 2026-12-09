@@ -18,10 +18,9 @@ from da_services.da_services.doctype.da_visit.da_visit import (
 	CANCELLED,
 	COMPLETE,
 	IN_PROGRESS,
-	MISSED,
 	PLANNED_STATES,
-	RESCHEDULED,
 )
+from da_services.services.visits import is_missed_row
 
 GROUP_BY = frozenset({"visit_type", "woreda", "da_id", "month"})
 
@@ -103,14 +102,14 @@ def _bucket_row(row: dict[str, Any], out: dict[str, Any]) -> None:
 		out["planned"] += 1
 	if status == COMPLETE:
 		out["completed"] += 1
-	elif status == MISSED:
-		out["missed"] += 1
-	elif status == RESCHEDULED:
-		out["rescheduled"] += 1
 	elif status == IN_PROGRESS:
 		out["in_progress"] += 1
 	elif status == CANCELLED:
 		out["cancelled"] += 1
+	if is_missed_row(status, row.get("is_missed")):
+		out["missed"] += 1
+	if row.get("is_reschedule"):
+		out["rescheduled"] += 1
 	farmer = (row.get("farmer_id") or "").strip()
 	if farmer:
 		farmers = out.setdefault("_farmers", set())
@@ -168,7 +167,16 @@ def aggregate_visits(
 		visit_type=visit_type,
 		status=status,
 	)
-	fields = ["physical_status", "farmer_id", "scheduled_at", "visit_type", "woreda", "da_id"]
+	fields = [
+		"physical_status",
+		"is_reschedule",
+		"is_missed",
+		"farmer_id",
+		"scheduled_at",
+		"visit_type",
+		"woreda",
+		"da_id",
+	]
 	rows = frappe.get_all(
 		"DA Visit",
 		filters=filters,
