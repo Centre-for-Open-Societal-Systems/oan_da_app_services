@@ -18,7 +18,6 @@ from da_services.da_services.doctype.da_visit.da_visit import (
 	IN_PROGRESS,
 	MISSED,
 	PLANNED,
-	RESCHEDULED,
 )
 from da_services.services import charts_auth, charts_visits
 from da_services.services import constants as C
@@ -114,6 +113,7 @@ class TestChartsVisits(IntegrationTestCase):
 		visit_type: str = "Advisory",
 		geo: dict | None = None,
 		user: str | None = None,
+		is_reschedule: int = 0,
 	) -> str:
 		geo = geo or self.geo
 		doc = frappe.get_doc(
@@ -127,6 +127,7 @@ class TestChartsVisits(IntegrationTestCase):
 				"physical_status": PLANNED,
 				"scheduled_at": scheduled_at,
 				"source": "Planned",
+				"is_reschedule": 0,
 				"region": geo["region"],
 				"zone": geo["zone"],
 				"woreda": geo["woreda"],
@@ -134,8 +135,13 @@ class TestChartsVisits(IntegrationTestCase):
 			}
 		)
 		doc.insert(ignore_permissions=True, ignore_links=True)
+		updates = {}
 		if status != PLANNED:
-			frappe.db.set_value("DA Visit", doc.name, "physical_status", status, update_modified=False)
+			updates["physical_status"] = status
+		if is_reschedule:
+			updates["is_reschedule"] = 1
+		if updates:
+			frappe.db.set_value("DA Visit", doc.name, updates, update_modified=False)
 		stamp_visit_geo(doc.name, geo)
 		return doc.name
 
@@ -147,7 +153,13 @@ class TestChartsVisits(IntegrationTestCase):
 		self._insert(scheduled_at=mid, status=PLANNED, farmer_id=FARMER_A, visit_type="Crop Survey")
 		self._insert(scheduled_at=mid, status=MISSED, farmer_id=FARMER_B, visit_type="Advisory")
 		self._insert(scheduled_at=mid, status=IN_PROGRESS, farmer_id=FARMER_B, visit_type="Livestock Survey")
-		self._insert(scheduled_at=mid, status=RESCHEDULED, farmer_id=FARMER_A, visit_type="Follow-up")
+		self._insert(
+			scheduled_at=mid,
+			status=PLANNED,
+			farmer_id=FARMER_A,
+			visit_type="Follow-up",
+			is_reschedule=1,
+		)
 		self._insert(scheduled_at=mid, status=CANCELLED, farmer_id=FARMER_B, visit_type="Services")
 		foreign = {
 			"region": self.geo["foreign_region"],
@@ -183,8 +195,8 @@ class TestChartsVisits(IntegrationTestCase):
 		self.assertEqual(row["rescheduled"], 1)
 		self.assertEqual(row["in_progress"], 1)
 		self.assertEqual(row["cancelled"], 1)
-		# planned = PLANNED_STATES (Planned, Confirmed, In progress, Complete, Missed) — not Rescheduled/Cancelled
-		self.assertEqual(row["planned"], 4)
+		# planned = PLANNED_STATES (Planned, Confirmed, In progress, Complete, Missed) — not Cancelled/Superseded
+		self.assertEqual(row["planned"], 5)
 		self.assertEqual(row["farmers_reached"], 2)
 
 	def test_empty_filters_include_all_regions(self):

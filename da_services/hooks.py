@@ -173,6 +173,8 @@ scheduler_events = {
 	"hourly": [
 		# Password OTPs (forgot and change): mark lapsed ones Expired, delete rows older than a day.
 		"da_services.da_services.doctype.da_password_reset_otp.da_password_reset_otp.cleanup_expired",
+		# Planned visits whose scheduled_at has passed → Missed + in-app notify.
+		"da_services.services.visits.mark_past_planned_visits_missed",
 	],
 	"daily": [
 		# Grant DA RBAC Assignment scopes as User Permissions on effective_from; revoke after effective_to.

@@ -219,7 +219,8 @@ class TestVisitAPI(IntegrationTestCase):
 		self.assertEqual(v["physical_status"], "Planned")
 		self.assertEqual(v["farmer_name"], "Test Farmer")
 		self.assertEqual(frappe.db.get_value("DA Visit", v["name"], "notify_farmer_sms"), 1)
-		self.assertIsNone(v["assigned_by"])
+		self.assertNotIn("assigned_by", v)
+		self.assertEqual(frappe.db.get_value("DA Visit", v["name"], "owner"), DA1)
 
 	def test_plan_validates_required_fields(self):
 		frappe.set_user(DA1)
@@ -408,7 +409,8 @@ class TestVisitAPI(IntegrationTestCase):
 		frappe.set_user(SUP)
 		out = self._plan(da_id="DA-000001")
 		self.assertEqual(out["status"], "success", out)
-		self.assertEqual(out["data"]["assigned_by"], SUP)
+		self.assertNotIn("assigned_by", out["data"])
+		self.assertEqual(frappe.db.get_value("DA Visit", out["data"]["name"], "owner"), SUP)
 		# Service no longer re-validates Woreda via registry; named da_id is accepted.
 		out = self._plan(da_id="DA-000003", farmer_id="FRM-000199")
 		self.assertEqual(out["status"], "success", out)
@@ -428,18 +430,27 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_list_filters_and_pagination(self):
 		frappe.set_user(DA1)
-		self._plan(date=today(), time="08:00")
-		self._plan(date=today(), time="14:00", farmer_id="FRM-000102")
+		self._plan(date=today(), time="22:00")
+		self._plan(date=today(), time="23:00", farmer_id="FRM-000102")
 		self._plan(date=add_days(today(), 2), farmer_id="FRM-000103")
 		out = api.list_visits(date=today())
 		self.assertEqual(out["meta"]["total"], 2)
 		self.assertEqual([r["farmer_id"] for r in out["data"]], ["FRM-000101", "FRM-000102"])
+		self.assertTrue(all(r["assigned_by"] == "you" for r in out["data"]))
 		out = api.list_visits(date=today(), limit=1, start=1)
 		self.assertEqual((len(out["data"]), out["meta"]["total"]), (1, 1))
 		out = api.list_visits(**{"from": today(), "to": add_days(today(), 2), "status": "Planned"})
 		self.assertEqual(out["meta"]["total"], 3)
 		out = api.list_visits(farmer_id="FRM-000102")
 		self.assertEqual(out["meta"]["total"], 1)
+
+		frappe.set_user(SUP)
+		sup_plan = self._plan(da_id="DA-000001", farmer_id="FRM-000104")["data"]
+		frappe.set_user(DA1)
+		out = api.list_visits(farmer_id="FRM-000104")
+		self.assertEqual(out["meta"]["total"], 1)
+		self.assertEqual(out["data"][0]["name"], sup_plan["name"])
+		self.assertEqual(out["data"][0]["assigned_by"], frappe.db.get_value("User", SUP, "full_name") or SUP)
 
 	def test_farmer_advisory_returns_all_questions_of_the_farmer(self):
 		frappe.set_user(DA1)
@@ -491,12 +502,18 @@ class TestVisitAPI(IntegrationTestCase):
 		self.assertEqual(out["status"], "success", out)
 		tl = out["data"]["timeline"]
 		self.assertEqual([e["label"] for e in tl], ["Planned"])
-		self.assertEqual(tl[0]["by"], DA1)
+		self.assertEqual(tl[0]["by"], "you")
 		self.assertTrue(tl[0]["when"])
-		# a Supervisor-planned visit names the Supervisor as the planner
+		self.assertNotIn("owner", out["data"])
+		# a Supervisor-planned visit: planner sees "you"; the DA sees the supervisor's full name
 		frappe.set_user(SUP)
 		v2 = self._plan(da_id="DA-000001", farmer_id="FRM-000102")["data"]
-		self.assertEqual(api.get_visit(v2["name"])["data"]["timeline"][0]["by"], SUP)
+		self.assertEqual(api.get_visit(v2["name"])["data"]["timeline"][0]["by"], "you")
+		frappe.set_user(DA1)
+		self.assertEqual(
+			api.get_visit(v2["name"])["data"]["timeline"][0]["by"],
+			frappe.db.get_value("User", SUP, "full_name") or SUP,
+		)
 
 	# -- reschedule / cancel ---------------------------------------------------------
 
@@ -507,15 +524,28 @@ class TestVisitAPI(IntegrationTestCase):
 		self.assertEqual(out["status"], "success", out)
 		new = out["data"]
 		self.assertEqual(new["rescheduled_from"], v["name"])
+		self.assertTrue(new["is_reschedule"])
 		self.assertEqual(new["scheduled_at"], f"{add_days(today(), 3)}T11:00:00")
 		old = api.get_visit(v["name"])["data"]
-		self.assertEqual(old["physical_status"], "Rescheduled")
-		self.assertIn("Rescheduled", [e["label"] for e in old["timeline"]])
+		self.assertEqual(old["physical_status"], "Superseded")
+		self.assertIn("Superseded", [e["label"] for e in old["timeline"]])
 		# a superseded visit cannot be moved again
 		out = api.reschedule(v["name"], date=add_days(today(), 4))
 		self.assertEqual(out["status"], "error")
 		out = api.reschedule(new["name"])  # no time given
 		self.assertEqual(out["status"], "error")
+
+	def test_visit_summary_counts(self):
+		frappe.set_user(DA1)
+		planned = self._plan(date=today(), time="22:30")["data"]
+		api.submit(planned["name"], observed="done", purpose="ok")
+		out = api.visit_summary(date=today(), da_id="DA-000001")
+		self.assertEqual(out["status"], "success", out)
+		data = out["data"]
+		self.assertGreaterEqual(data["completed"], 1)
+		self.assertIn("rescheduled", data)
+		self.assertIn("total", data)
+		self.assertIn("missed", data)
 
 	def test_cancel_and_scope(self):
 		frappe.set_user(DA1)
@@ -534,7 +564,7 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_start_then_submit_creates_follow_ups_and_timeline(self):
 		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="08:00")["data"]
+		v = self._plan(date=today(), time="22:00")["data"]
 		out = api.start(v["name"], gps={"lat": 9.1236, "lng": 37.5671, "accuracy_m": 8}, client_op_id="st-1")
 		self.assertEqual(out["status"], "success", out)
 		self.assertEqual(out["data"]["physical_status"], "In progress")
@@ -564,7 +594,7 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_submit_is_idempotent_on_client_op_id(self):
 		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="08:00")["data"]
+		v = self._plan(date=today(), time="22:00")["data"]
 		first = api.submit(
 			v["name"], observed="ok", next_action={"type": "Task", "note": "Bring seed"}, client_op_id="sub-9"
 		)
@@ -591,7 +621,7 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_attachment_dedup_and_hash_check(self):
 		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="08:00")["data"]
+		v = self._plan(date=today(), time="22:00")["data"]
 		content = _png("red")
 		digest = hashlib.sha256(content).hexdigest()
 		fake = _FakeS3()
@@ -619,10 +649,10 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_attachment_garage_storage_list_and_view(self):
 		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="08:00", client_op_id="vapi-att-list-v")["data"]
+		v = self._plan(date=today(), time="22:00", client_op_id="vapi-att-list-v")["data"]
 		other = self._plan(
 			date=today(),
-			time="09:00",
+			time="22:30",
 			farmer_id="FRM-VAPI-OTHER-ATT",
 			client_op_id="vapi-att-list-other",
 		)["data"]
@@ -672,7 +702,7 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_attachment_upload_over_multipart(self):
 		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="08:00")["data"]
+		v = self._plan(date=today(), time="22:00")["data"]
 		fake = _FakeS3()
 		builder = EnvironBuilder(
 			method="POST",
@@ -705,7 +735,7 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_farmer_attachments_list_all_and_view_regardless_of_scope(self):
 		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="08:00", client_op_id="vapi-farm-att-mine")["data"]
+		v = self._plan(date=today(), time="22:00", client_op_id="vapi-farm-att-mine")["data"]
 		mine_content = _png("magenta")
 		fake = _FakeS3()
 		with (
@@ -759,7 +789,7 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_evidence_is_validated_before_storage(self):
 		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="08:00")["data"]
+		v = self._plan(date=today(), time="22:00")["data"]
 		fake = _FakeS3()
 		with self.assertRaises(frappe.ValidationError):  # renamed binary is not an image
 			svc.add_attachment(v["name"], content=b"MZ\x90\x00not-an-image", filename="photo.png")
@@ -840,9 +870,9 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_activity_report_counts_the_week(self):
 		frappe.set_user(DA1)
-		a = self._plan(date=today(), time="08:00", visit_type="Advisory")["data"]
-		b = self._plan(date=today(), time="09:00", farmer_id="FRM-000102")["data"]
-		self._plan(date=today(), time="16:00", farmer_id="FRM-000103")  # planned, not done
+		a = self._plan(date=today(), time="22:00", visit_type="Advisory")["data"]
+		b = self._plan(date=today(), time="22:30", farmer_id="FRM-000102")["data"]
+		self._plan(date=today(), time="23:30", farmer_id="FRM-000103")  # planned, not done
 		api.submit(a["name"], observed="advice given", advice_given="Split urea")
 		api.submit(
 			b["name"],

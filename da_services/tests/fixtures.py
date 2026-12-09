@@ -330,7 +330,7 @@ def cleanup_test_rows(
 		frappe.db.delete("DA Farmer Reference", {"farmer_id": ["in", farmer_ids]})
 	if users:
 		frappe.db.delete("DA Visit", {"user": ["in", users]})
-		frappe.db.delete("DA Visit", {"assigned_by": ["in", users]})
+		frappe.db.delete("DA Visit", {"owner": ["in", users]})
 		frappe.db.delete("DA Gathering", {"user": ["in", users]})
 		frappe.db.delete("DA Gathering", {"assigned_by": ["in", users]})
 		frappe.db.delete("DA Notification", {"user": ["in", users]})

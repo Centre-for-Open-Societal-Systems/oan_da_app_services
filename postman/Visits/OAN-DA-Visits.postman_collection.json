@@ -290,7 +290,7 @@
                 }
               ]
             },
-            "description": "Questions and answers of the farmer's Advisory visits (farmer profile, Advisory tab). One row per question, newest first: { question, answer, creation, modified }. Every Advisory Q&A of the farmer is returned, with no permission or scope filter; an Advisory visit with no questions gives no row. Meta: { total, limit, start } (total is len of returned page).\n\nQuestions are saved with POST /visits (advisory_qa[]) and answered with POST /visits/{id}/submit (advisory_qa[])."
+            "description": "Questions and answers of the farmer's Advisory visits (farmer profile, Advisory tab). One row per question, newest first: { question, answer, creation, modified }. Every Advisory Q&A of the farmer is returned, with no permission or scope filter; an Advisory visit with no questions gives no row. Meta: { total, limit, start } (total is len of returned page). Each row includes assigned_by: \"you\" when owner is the session user, otherwise User.full_name of owner.\n\nQuestions are saved with POST /visits (advisory_qa[]) and answered with POST /visits/{id}/submit (advisory_qa[])."
           },
           "response": []
         }
@@ -485,7 +485,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Visit planned\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_at\": \"2026-11-19T09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"assigned_by\": null,\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Visit planned\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_at\": \"2026-11-19T09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -734,7 +734,7 @@
                 }
               ]
             },
-            "description": "GET /visits — visits the caller may see via Role DocPerm + User Permissions. Query args only narrow that set. Meta: { total, limit, start } (total is len of returned page).\n\nRead allowed by DA Visit DocType Role permissions + User Permissions."
+            "description": "GET /visits — visits the caller may see via Role DocPerm + User Permissions. Query args only narrow that set. Meta: { total, limit, start } (total is len of returned page). Each row includes assigned_by: \"you\" when owner is the session user, otherwise User.full_name of owner.\n\nRead allowed by DA Visit DocType Role permissions + User Permissions."
           },
           "response": [
             {
@@ -763,6 +763,131 @@
                 }
               ],
               "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": [\n    {\n      \"name\": \"DA-VIS-2026-0000001\",\n      \"da_id\": \"DA-000001\",\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"farmer_name\": \"{{farmer_name}}\",\n      \"visit_type\": \"Crop Survey\",\n      \"physical_status\": \"Planned\",\n      \"purpose\": \"Field check — crop stand and input uptake\",\n      \"scheduled_at\": \"2026-11-19 09:00:00\",\n      \"duration_min\": 45,\n      \"priority\": \"Medium\",\n      \"farmer_confirmation\": \"Unknown\",\n      \"plot_ref\": \"BT-0472\",\n      \"location_lat\": 9.032,\n      \"location_lng\": 38.7469,\n      \"kebele\": null\n    }\n  ],\n  \"meta\": {\n    \"total\": 1,\n    \"limit\": 50,\n    \"start\": 0,\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Visit summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"Envelope success\", function () { pm.expect(body.status).to.eql(\"success\"); });",
+                  "const data = body.data || {};",
+                  "pm.test(\"Count keys present\", function () {",
+                  "  [\"total\", \"planned\", \"completed\", \"missed\", \"cancelled\", \"rescheduled\", \"in_progress\", \"superseded\"].forEach(function (k) {",
+                  "    pm.expect(data).to.have.property(k);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/visits/summary?from_date={{visit_date}}&to_date={{visit_date}}&farmer_id={{farmer_id}}&da_id={{da_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "visits",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "",
+                  "description": "Single calendar day (alternative to from_date/to_date)",
+                  "disabled": true
+                },
+                {
+                  "key": "from_date",
+                  "value": "{{visit_date}}",
+                  "description": "Range start date (summary uses from_date/to_date, not from/to)"
+                },
+                {
+                  "key": "to_date",
+                  "value": "{{visit_date}}",
+                  "description": "Range end date"
+                },
+                {
+                  "key": "status",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "farmer_id",
+                  "value": "{{farmer_id}}"
+                },
+                {
+                  "key": "da_id",
+                  "value": "{{da_id}}"
+                },
+                {
+                  "key": "region",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "zone",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "woreda",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "kebele",
+                  "value": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "GET /visits/summary — permission-aware status counts with the same filters as list (date range params are from_date/to_date). Returns total, planned, completed, missed (status Missed OR is_missed=1), cancelled, rescheduled (is_reschedule=1), in_progress, superseded."
+          },
+          "response": [
+            {
+              "name": "Summary success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{access_token}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/da-services/visits/summary?from_date={{visit_date}}&to_date={{visit_date}}&da_id={{da_id}}"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"total\": 4,\n    \"planned\": 2,\n    \"completed\": 1,\n    \"missed\": 0,\n    \"cancelled\": 0,\n    \"rescheduled\": 1,\n    \"in_progress\": 0,\n    \"superseded\": 1\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -817,7 +942,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_at\": \"2026-11-19T09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"assigned_by\": null,\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ],\n    \"timeline\": [\n      {\n        \"label\": \"Planned\",\n        \"by\": \"{{user}}\",\n        \"when\": \"2026-11-19T09:00:00\",\n        \"done\": true\n      }\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_at\": \"2026-11-19T09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ],\n    \"timeline\": [\n      {\n        \"label\": \"Planned\",\n        \"by\": \"{{user}}\",\n        \"when\": \"2026-11-19T09:00:00\",\n        \"done\": true\n      }\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -845,7 +970,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/reschedule",
-            "description": "Body: scheduled_at **or** date+time, plus reason.\n\nReason options (doctype): Farmer unavailable / Weather or road access / Agent schedule conflict / Inputs not yet delivered / Other.\n\nCreates a new Planned visit linked via rescheduled_from; old visit becomes Rescheduled.\n\nDependency: visit_id from Plan."
+            "description": "Body: scheduled_at **or** date+time, plus reason.\n\nReason options (doctype): Farmer unavailable / Weather or road access / Agent schedule conflict / Inputs not yet delivered / Other.\n\nFrom Planned / Confirmed / Missed: creates a new Planned visit with is_reschedule=1 and rescheduled_from (previous visit ID); old visit becomes Superseded; if old was Missed, old also gets is_missed=1.\n\nDependency: visit_id from Plan."
           },
           "event": [
             {
@@ -854,6 +979,13 @@
                 "type": "text/javascript",
                 "exec": [
                   "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Reschedule flags\", function () {",
+                  "  if (pm.response.code === 200) {",
+                  "    pm.expect(data.is_reschedule).to.be.ok;",
+                  "    pm.expect(data.rescheduled_from).to.be.ok;",
+                  "    pm.expect(data.physical_status).to.eql(\"Planned\");",
+                  "  }",
+                  "});",
                   "const visitId = data.name || data.id;",
                   "if (visitId) {",
                   "  pm.collectionVariables.set(\"visit_id\", visitId);",

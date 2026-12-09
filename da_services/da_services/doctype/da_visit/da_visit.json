@@ -23,7 +23,6 @@
   "specializations",
   "sec_plan",
   "source",
-  "assigned_by",
   "notify_farmer_sms",
   "farmer_confirmation",
   "confirmation_note",
@@ -31,8 +30,10 @@
   "plot_ref",
   "location_lat",
   "location_lng",
+  "is_reschedule",
   "rescheduled_from",
   "reschedule_reason",
+  "is_missed",
   "sec_checkin",
   "arrived_at",
   "farmer_present",
@@ -65,7 +66,6 @@
   "woreda",
   "kebele",
   "col_scope",
-  "created_by_user",
   "sec_device",
   "client_op_id",
   "outcome_client_op_id",
@@ -117,8 +117,9 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Planned\nConfirmed\nIn progress\nPhysical Visit Complete\nMissed\nRescheduled\nCancelled\nSuperseded",
-   "reqd": 1
+   "options": "Planned\nConfirmed\nIn progress\nPhysical Visit Complete\nMissed\nCancelled\nSuperseded",
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "fieldname": "col_head",
@@ -183,14 +184,6 @@
    "options": "Planned\nUnplanned\nODK-reported"
   },
   {
-   "description": "Supervisor who planned this visit for the DA; empty when the DA planned it.",
-   "fieldname": "assigned_by",
-   "fieldtype": "Link",
-   "label": "Assigned By",
-   "options": "User",
-   "read_only": 1
-  },
-  {
    "default": "0",
    "fieldname": "notify_farmer_sms",
    "fieldtype": "Check",
@@ -232,9 +225,20 @@
    "precision": "6"
   },
   {
+   "default": "0",
+   "description": "Set when this visit replaces a previous Planned, Confirmed, or Missed visit.",
+   "fieldname": "is_reschedule",
+   "fieldtype": "Check",
+   "label": "Reschedule",
+   "search_index": 1
+  },
+  {
+   "depends_on": "eval:doc.is_reschedule",
+   "description": "Previous visit this row replaces (previous visit ID).",
    "fieldname": "rescheduled_from",
    "fieldtype": "Link",
-   "label": "Rescheduled From",
+   "label": "Previous Visit ID",
+   "mandatory_depends_on": "eval:doc.is_reschedule",
    "options": "DA Visit",
    "read_only": 1
   },
@@ -244,6 +248,14 @@
    "fieldtype": "Select",
    "label": "Reschedule Reason",
    "options": "\nFarmer unavailable\nWeather or road access\nAgent schedule conflict\nInputs not yet delivered\nOther"
+  },
+  {
+   "default": "0",
+   "description": "Set when a Missed visit is superseded by a reschedule; preserves the miss for counts.",
+   "fieldname": "is_missed",
+   "fieldtype": "Check",
+   "label": "Missed",
+   "search_index": 1
   },
   {
    "fieldname": "sec_checkin",
@@ -436,13 +448,6 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "created_by_user",
-   "fieldtype": "Link",
-   "label": "Created By",
-   "options": "User",
-   "read_only": 1
-  },
-  {
    "fieldname": "sec_device",
    "fieldtype": "Section Break",
    "label": "Device"
@@ -488,7 +493,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-09 20:45:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Visit",
