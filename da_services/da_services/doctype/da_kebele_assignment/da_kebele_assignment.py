@@ -101,11 +101,40 @@ class DAKebeleAssignment(Document):
 	def on_update(self):
 		self._update_hierarchy()  # on insert too: Frappe runs on_update after after_insert
 		if self.flags.in_insert:
-			return  # after_insert has synced, after superseding
-		sync_user_permissions(self.user)
+			return  # after_insert has superseded, synced and notified
 		before = self.get_doc_before_save()
+		# A row moved to another state (e.g. Proposed -> Effective) supersedes and notifies as a
+		# new row in that state would. Only on a change of state: any other save (an edit, a
+		# workflow action) must not notify the DA again or supersede their newer pending rows.
+		state_changed = bool(before) and before.state != self.state
+		prior = self._supersede_prior() if state_changed else []
+		users = {self.user}
+		if prior:
+			users |= set(
+				frappe.get_all("DA Kebele Assignment", filters={"name": ("in", prior)}, pluck="user")
+			)
 		if before and before.user and before.user != self.user:
-			sync_user_permissions(before.user)
+			users.add(before.user)
+		for user in users:
+			sync_user_permissions(user)
+		if state_changed:
+			self._notify_da()
+
+	def _update_hierarchy(self):
+		"""An Effective assignment moves its user's DA Hierarchy node to its area: Region, Zone,
+		Woreda and Kebele. Saved (with the node's own hooks) only when something differs; a
+		user with no node is left alone."""
+		if self.state != "Effective" or not self.user:
+			return
+		name = frappe.db.get_value(HIERARCHY, {"user": self.user}, "name")
+		if not name:
+			return
+		node = frappe.get_doc(HIERARCHY, name)
+		area = {field: self.get(field) for field in AREA_FIELDS}
+		if all(node.get(field) == value for field, value in area.items()):
+			return
+		node.update(area)
+		node.save(ignore_permissions=True)
 
 	def _update_hierarchy(self):
 		"""An Effective assignment moves its user's DA Hierarchy node to its area: Region, Zone,
@@ -130,7 +159,7 @@ class DAKebeleAssignment(Document):
 		replace = LIVE_STATES if self.state == "Effective" else PENDING_STATES
 		prior = frappe.get_all(
 			"DA Kebele Assignment",
-			filters={"da_id": self.da_id, "state": ("in", replace), "name": ("!=", self.name)},
+			filters={"user": self.user, "state": ("in", replace), "name": ("!=", self.name)},
 			order_by="creation asc",
 			pluck="name",
 		)

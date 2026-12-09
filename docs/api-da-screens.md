@@ -617,7 +617,10 @@ flagged", body = `geofence_reason`) instead. Other states send nothing.
 
 An **Effective** row also moves its user's DA Hierarchy node to the row's `region`, `zone`, `woreda` and `kebele`
 (`on_update` of DA Kebele Assignment: on insert, and when a row is later saved as Effective). A user with no
-node is left alone; the node is saved only when its area differs. If the notification fails, the error is logged and the assignment still succeeds. POST does no geofence check and makes no registry push.
+node is left alone; the node is saved only when its area differs.
+
+A row later saved into another state (e.g. Proposed → Effective) supersedes and notifies like a new row in that
+state (`on_update`). A save that does not change `state` (an edit, a workflow action) does neither. If the notification fails, the error is logged and the assignment still succeeds. POST does no geofence check and makes no registry push.
 
 Errors: missing `user` / `kebele`, an unknown Link or an inactive Kebele → 400 `VALIDATION_ERROR`; no create
 permission or an out-of-scope Link → 403.
