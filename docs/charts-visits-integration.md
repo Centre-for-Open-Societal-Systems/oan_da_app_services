@@ -69,7 +69,9 @@ Grouped with no matches → `[]`. Grouped rows also include the group key field 
 Counting rules (same ideas as portal `dashboard_counts`):
 
 - `planned` — statuses in Planned / Confirmed / In progress / Physical Visit Complete / Missed
-- `completed` / `missed` / `rescheduled` / `in_progress` / `cancelled` — exclusive buckets
+- `completed` / `in_progress` / `cancelled` — exclusive status buckets
+- `missed` — `physical_status == Missed` **OR** Check `is_missed` (superseded former Missed)
+- `rescheduled` — visits with Check `is_reschedule` (not a `physical_status` value)
 - `total` — all matching visits
 - `farmers_reached` — distinct `farmer_id` values
 

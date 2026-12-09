@@ -2,6 +2,7 @@
 
 POST /api/v1/da-services/visits                      plan a visit (201)
 GET  /api/v1/da-services/visits?date|from&to&status&farmer_id&da_id&limit&start
+GET  /api/v1/da-services/visits/summary?date|from_date&to_date&status&farmer_id&da_id&…
 GET  /api/v1/da-services/visits/<visit_id>           one visit + status timeline
 POST /api/v1/da-services/visits/<visit_id>/reschedule {scheduled_at | date+time, reason}
 POST /api/v1/da-services/visits/<visit_id>/cancel     {reason}
@@ -113,7 +114,7 @@ def _truthy(v) -> bool:
 	return str(v).lower() in ("1", "true", "yes", "on")
 
 
-_TERMINAL = ("Rescheduled", "Cancelled", "Missed", "Superseded")
+_TERMINAL = ("Cancelled", "Missed", "Superseded")
 
 
 def _timeline(visit: dict, meta: dict) -> list[dict]:
@@ -122,10 +123,8 @@ def _timeline(visit: dict, meta: dict) -> list[dict]:
 	Built from the record rather than Frappe's Version log so it is the same on every
 	site (Version rows are skipped in tests and can be pruned).
 	"""
-	by = meta.get("created_by_user")
+	by = svc.assigned_by_from_owner(meta.get("owner"))
 	entries = [{"label": "Planned", "by": by, "when": meta.get("creation"), "done": True}]
-	if visit.get("assigned_by"):
-		entries[0]["by"] = visit["assigned_by"]
 	if visit.get("farmer_confirmation") == "Confirmed":
 		entries.append({"label": "Confirmed", "by": None, "when": None, "done": True})
 	if visit.get("started_at"):
@@ -226,6 +225,38 @@ def list_visits(**kwargs):
 	return success_response(data=rows, meta={"total": total, "limit": limit, "start": start})
 
 
+@route("/visits/summary", methods=("GET",), summary="Visit status counts for the caller's scope")
+@frappe.whitelist()
+@handle_api_errors
+def visit_summary(**kwargs):
+	q = _body(
+		kwargs,
+		"date",
+		"from_date",
+		"to_date",
+		"status",
+		"farmer_id",
+		"da_id",
+		"region",
+		"zone",
+		"woreda",
+		"kebele",
+	)
+	out = svc.summarize_visits(
+		date=q.get("date"),
+		from_date=q.get("from_date"),
+		to_date=q.get("to_date"),
+		status=q.get("status"),
+		farmer_id=q.get("farmer_id"),
+		da_id=q.get("da_id"),
+		region=q.get("region"),
+		zone=q.get("zone"),
+		woreda=q.get("woreda"),
+		kebele=q.get("kebele"),
+	)
+	return success_response(data=out)
+
+
 @route("/visits/<visit_id>", methods=("GET",), summary="One visit with its status timeline")
 @frappe.whitelist()
 @handle_api_errors
@@ -235,10 +266,9 @@ def get_visit(visit_id: str):
 		out,
 		{
 			"creation": out.get("creation"),
-			"created_by_user": out.get("created_by_user"),
+			"owner": frappe.db.get_value("DA Visit", visit_id, "owner"),
 			"modified": out.get("modified"),
 			"modified_by": out.get("modified_by"),
-			"farmer_confirmation": out.get("farmer_confirmation"),
 		},
 	)
 	return success_response(data=out)

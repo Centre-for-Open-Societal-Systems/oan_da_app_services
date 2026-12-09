@@ -1,7 +1,11 @@
 # Visits integration (DA Services)
 
-Backend contract for plan / list / detail / reschedule / cancel / start / submit / attachments
-and the weekly activity report. Screen map: [api-da-screens.md](api-da-screens.md) §2.6–2.8.
+Backend contract for plan / list / summary / detail / reschedule / cancel / start / submit /
+attachments and the weekly activity report. Screen map: [api-da-screens.md](api-da-screens.md)
+§2.6–2.8. Past-due **Planned** visits become **Missed** when an existing visit is saved
+still as Planned (validate does not override start/complete/cancel/supersede) and via an
+hourly scheduler job for rows that are not re-saved; new inserts keep Planned so a
+just-planned past slot can still be started. There is no derived “overdue” planner status.
 
 ## Auth and scope
 
@@ -34,7 +38,8 @@ Required from the frontend:
 Optional: `visit_type`, `purpose`, `duration_min`, `priority`, `priority_reason`,
 `location {lat,lng}`, `notify_farmer_sms`, `advisory_qa[]`, `client_op_id`, `da_id`
 (legacy/envelope only — row `da_id` always comes from `user.username`).
-When the session user differs from plan `user`, `assigned_by` is the session user.
+Frappe sets document `owner` to the session user who creates the visit (no separate
+`assigned_by` / `created_by_user` DocType fields).
 
 Response: one serialized visit (`physical_status: Planned`). Idempotent on
 `client_op_id`.
@@ -81,12 +86,50 @@ Query: `date` or `from`+`to`, `status`, `farmer_id`, `da_id`, `region`, `zone`,
 `woreda`, `kebele`, `limit`, `start`. Meta: `{ total, limit, start }` (`total` is the
 returned page length unless a cross-page total is added later).
 
+Each list row includes derived `assigned_by` from document `owner`:
+`"you"` when `owner` is the logged-in user, otherwise that user's `User.full_name`.
+Raw `owner` is not returned. Plan / get detail responses do not include `assigned_by`;
+detail `timeline[0].by` (Planned) uses the same `"you"` / full-name rule.
+
+Derived on detail serialize: `ui_status`, `planner_status` (`scheduled` | `completed` only —
+past Planned becomes Missed on validate / hourly job). List rows include Check `is_missed`
+(same pattern as `is_reschedule`).
+
+## `GET /visits/summary`
+
+Same filter semantics as list, but date range query params are **`from_date`** / **`to_date`**
+(not `from`/`to`). Optional: `date`, `status`, `farmer_id`, `da_id`, `region`, `zone`,
+`woreda`, `kebele`. No pagination.
+
+Permission-aware `get_list` aggregates (`COUNT` + `group_by physical_status`, plus
+`is_reschedule = 1`, plus missed OR). Response `data`:
+
+```json
+{
+  "total": 40,
+  "planned": 12,
+  "completed": 18,
+  "missed": 5,
+  "cancelled": 2,
+  "rescheduled": 3,
+  "in_progress": 1,
+  "superseded": 3
+}
+```
+
+- `planned` — open statuses Planned + Confirmed + In progress
+- `completed` — Physical Visit Complete
+- `missed` — `physical_status == Missed` **OR** Check `is_missed` (stamped when a Missed
+  visit is rescheduled to Superseded; sets are disjoint by design)
+- `rescheduled` — rows with Check `is_reschedule` (replacement visits), not a status
+- `superseded` — old visits closed by a reschedule
+
 ## Other routes
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/visits/<id>` | Detail + `timeline[]` from visit timestamps |
-| POST | `/visits/<id>/reschedule` | `{ scheduled_at \| date+time, reason }` |
+| POST | `/visits/<id>/reschedule` | `{ scheduled_at \| date+time, reason }` — from Planned / Confirmed / Missed; new visit `is_reschedule=1` + `rescheduled_from`; old → **Superseded**; if old was Missed, old also gets `is_missed=1` |
 | POST | `/visits/<id>/cancel` | `{ reason }` |
 | POST | `/visits/<id>/start` | Check-in |
 | POST | `/visits/<id>/submit` | Outcome |
