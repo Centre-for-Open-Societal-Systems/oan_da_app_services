@@ -301,8 +301,8 @@ tasks/visits/ODK/credit status at read time, not stored (FSD 3.4).
 
 UI status mapping *(UI)*: list `Planned | Confirmed | Completed | Missed` and planner
 `scheduled | completed` are derived from `physical_status` + `farmer_confirmation`; they
-are not stored. Past Planned visits become Missed on validate (unless the save leaves Planned)
-and via the hourly job (no derived overdue).
+are not stored. Past Planned visits become Missed when an existing Planned row is saved
+(unless the save leaves Planned) and via the hourly job (no derived overdue).
 
 Performance counting (HLD 9.4): a visit counts only when `physical_status = Physical
 Visit Complete` **and** any required survey link is `Complete`.

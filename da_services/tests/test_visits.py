@@ -448,13 +448,14 @@ class TestDAVisit(IntegrationTestCase):
 	def test_dashboard_counts_and_today_items(self):
 		frappe.set_user(ADMIN)
 		for i in range(3):
-			# Past schedule → validate marks Missed on insert.
-			visits.plan_visit(
+			# Insert keeps Planned; re-save of existing past-due Planned → Missed.
+			planned = visits.plan_visit(
 				farmer_id=f"FR-{i}",
 				farmer_name="Test Farmer",
 				scheduled_at=f"{add_days(today(), -i - 1)} 10:00:00",
 				user=DA1,
 			)
+			frappe.get_doc("DA Visit", planned["name"]).save()
 		frappe.set_user(DA1)
 		visits.submit_outcome(self.v1["name"], observed="ok")
 		counts = visits.dashboard_counts("DA-000001", add_days(today(), -30), today())

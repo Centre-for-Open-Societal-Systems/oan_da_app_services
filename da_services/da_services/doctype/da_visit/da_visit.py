@@ -67,8 +67,12 @@ class DAVisit(Document):
 	# -- rules -------------------------------------------------------------------
 
 	def _mark_past_due_planned_missed(self):
-		"""Past-due Planned becomes Missed unless this save already left Planned."""
-		if self.physical_status != PLANNED or not self.scheduled_at:
+		"""Past-due Planned becomes Missed on save of an existing row.
+
+		New inserts keep Planned so start/submit of a just-planned past slot still
+		works; the hourly job marks unsaved past Planned rows Missed.
+		"""
+		if self.is_new() or self.physical_status != PLANNED or not self.scheduled_at:
 			return
 		if get_datetime(self.scheduled_at) < now_datetime():
 			self.physical_status = MISSED
@@ -267,7 +271,6 @@ class DAVisit(Document):
 					"zone": self.zone,
 					"woreda": self.woreda,
 					"kebele": self.kebele,
-					"created_by_user": self.created_by_user,
 				}
 			)
 			visit.insert(ignore_permissions=True)

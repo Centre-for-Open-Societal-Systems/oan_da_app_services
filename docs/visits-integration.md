@@ -2,9 +2,10 @@
 
 Backend contract for plan / list / summary / detail / reschedule / cancel / start / submit /
 attachments and the weekly activity report. Screen map: [api-da-screens.md](api-da-screens.md)
-§2.6–2.8. Past-due **Planned** visits become **Missed** on document validate (when the save
-does not intentionally leave Planned) and via an hourly scheduler job for rows that are not
-saved; there is no derived “overdue” planner status.
+§2.6–2.8. Past-due **Planned** visits become **Missed** when an existing visit is saved
+still as Planned (validate does not override start/complete/cancel/supersede) and via an
+hourly scheduler job for rows that are not re-saved; new inserts keep Planned so a
+just-planned past slot can still be started. There is no derived “overdue” planner status.
 
 ## Auth and scope
 
