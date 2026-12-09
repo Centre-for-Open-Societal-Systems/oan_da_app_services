@@ -305,8 +305,16 @@ def diff_from_doc(doc) -> dict:
 		if parent_action == "delete" and request_section(doc) in FILE_SECTIONS:
 			mapped = "remove"
 		entry = {"from": old, "to": raw_new, "action": mapped}
-		if prop and prop.startswith("family:") and prop != "family:new":
-			entry["member_id"] = prop.split(":", 1)[1]
+		if prop == "family":
+			member_id = None
+			if isinstance(raw_new, dict):
+				member_id = (raw_new.get("record_id") or "").strip() or None
+			if not member_id and isinstance(old, dict):
+				member_id = (old.get("record_id") or "").strip() or None
+			if member_id:
+				entry["member_id"] = member_id
+		elif prop and prop.startswith("family:") and prop != "family:new":
+			entry["member_id"] = prop.split(":", 1)[1]  # legacy property family:<id>
 		elif prop and prop.startswith("record:") and prop != "record:new":
 			entry["record_id"] = prop.split(":", 1)[1]
 		elif prop and prop.startswith("certificates:"):

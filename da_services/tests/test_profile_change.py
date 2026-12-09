@@ -67,7 +67,7 @@ def _contact(**kwargs):
 			_chg("email", None, "abebe@moa.gov.et"),
 		],
 		"reason": "New SIM",
-		"da_id": "DA-000001",
+		"user_id": DA1,
 	}
 	body.update(kwargs)
 	return body
@@ -354,7 +354,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			{"section": "Photo", "action": "add", "changes": [_chg("photo", None, {"document_id": "x"})]},
 		]
 		for body in cases:
-			out = api.submit(da_id="DA-000001", **body)
+			out = api.submit(user_id=DA1, **body)
 			self._error(out, 400)
 		self.assertEqual(frappe.db.count(PCR, {"da_id": ("in", TEST_DAS)}), 0)
 
@@ -374,7 +374,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 						{"education_level": "DEGREE", "passout_year": 2015},
 					)
 				],
-				da_id="DA-000001",
+				user_id=DA1,
 			),
 			403,
 		)
@@ -386,7 +386,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 				section="Contact",
 				action="update",
 				changes=[_chg("mobile", None, "+251911999777")],
-				da_id="DA-000004",
+				user_id=DA4,
 			),
 			403,
 		)
@@ -395,11 +395,11 @@ class TestProfileChangeRequest(IntegrationTestCase):
 				section="Family members",
 				action="add",
 				changes=[_chg("family:new", None, {"name": "Out of scope", "relationship": "REL_SON"})],
-				da_id="DA-000004",
+				user_id=DA4,
 			),
 			403,
 		)
-		# Omit da_id → own-profile path; a Supervisor has no DA Registry record → 404
+		# Omit user_id → own-profile path; a Supervisor has no DA Registry record → 404
 		self._error(
 			api.submit(
 				section="Contact",
@@ -418,7 +418,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			action="update",
 			changes=[_chg("position", "DEVELOPMENT_AGENT", "SENIOR_DA")],
 			reason="Promoted",
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		self.assertEqual(out["status"], "success", out)
 		r = out["data"]
@@ -440,7 +440,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			section="Contact",
 			action="update",
 			changes=[_chg("mobile", "+251911000001", "+251911222333")],
-			da_id="DA-000001",
+			user_id=DA1,
 		)["data"]["name"]
 		d = self._set_status(SUP, name, CANCELLED)
 		self.assertEqual(d["status"], CANCELLED)
@@ -452,7 +452,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			action="update",
 			changes=[_chg("telegram", None, "+251911222333")],
 			reason="New line",
-			da_id="DA-000001",
+			user_id=DA1,
 		)["data"]["name"]
 		d = self._set_status(ADMIN, name, REJECTED)
 		self.assertEqual(d["status"], REJECTED)
@@ -463,14 +463,14 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			section="Contact",
 			action="update",
 			changes=[_chg("mobile", "+251911000001", "+251911222333")],
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		out = self._submit_as(
 			SUP,
 			section="Contact",
 			action="update",
 			changes=[_chg("mobile", "+251911000001", "+251911222444")],
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		self._error(out, 400)
 		self.assertEqual(out["code"], "OPEN_REQUEST_EXISTS")
@@ -484,7 +484,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			action="add",
 			changes=[_chg("record:new", None, {"education_level": "DEGREE", "passout_year": 2015})],
 			reason="Added degree",
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		self.assertEqual(out["status"], "success", out)
 		r = out["data"]
@@ -498,7 +498,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			action="add",
 			changes=[_chg("family:new", None, {"name": "Yonas Abebe", "relationship": "REL_SON"})],
 			reason="New dependent",
-			da_id="DA-000001",
+			user_id=DA1,
 			client_op_id="fam-add-1",
 		)
 		self.assertEqual(fam["status"], "success", fam)
@@ -510,10 +510,125 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			section="Family members",
 			action="add",
 			changes=[_chg("family:new", None, {"name": "Yonas Abebe", "relationship": "REL_SON"})],
-			da_id="DA-000001",
+			user_id=DA1,
 			client_op_id="fam-add-1",
 		)
 		self.assertEqual(again["data"]["name"], fam["data"]["name"])
+
+	def test_family_update_uses_record_id_in_old_new(self):
+		member_id = "mem-000001"
+		out = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[
+				_chg(
+					"family",
+					{
+						"record_id": member_id,
+						"name": "Yonas Abebe",
+						"relationship": "REL_SON",
+						"date_of_birth": "2010-05-01",
+					},
+					{
+						"record_id": member_id,
+						"name": "Yonas Abebe",
+						"relationship": "REL_DAUGHTER",
+						"date_of_birth": "2010-05-01",
+					},
+				)
+			],
+			reason="Corrected relationship",
+			user_id=DA1,
+		)
+		self.assertEqual(out["status"], "success", out)
+		change = out["data"]["changes"][0]
+		self.assertEqual(change["property"], "family")
+		self.assertEqual(change["new"]["record_id"], member_id)
+
+		legacy = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[_chg(f"family:{member_id}", None, {"name": "X", "relationship": "REL_SON"})],
+			user_id=DA1,
+		)
+		self._error(legacy, 400)
+
+		missing = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[_chg("family", {"name": "X"}, {"name": "Y", "relationship": "REL_SON"})],
+			user_id=DA1,
+		)
+		self._error(missing, 400)
+
+	def test_family_open_lock_is_per_record_id(self):
+		self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[
+				_chg(
+					"family",
+					{"record_id": "mem-a", "name": "A", "relationship": "REL_SON"},
+					{"record_id": "mem-a", "name": "A2", "relationship": "REL_SON"},
+				)
+			],
+			user_id=DA1,
+		)
+		other = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[
+				_chg(
+					"family",
+					{"record_id": "mem-b", "name": "B", "relationship": "REL_DAUGHTER"},
+					{"record_id": "mem-b", "name": "B2", "relationship": "REL_DAUGHTER"},
+				)
+			],
+			user_id=DA1,
+		)
+		self.assertEqual(other["status"], "success", other)
+		again = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[
+				_chg(
+					"family",
+					{"record_id": "mem-a", "name": "A", "relationship": "REL_SON"},
+					{"record_id": "mem-a", "name": "A3", "relationship": "REL_SON"},
+				)
+			],
+			user_id=DA1,
+		)
+		self._error(again, 400)
+		self.assertEqual(again["code"], "OPEN_REQUEST_EXISTS")
+
+	def test_family_delete_uses_record_id_in_old(self):
+		member_id = "mem-del-001"
+		out = self._submit_as(
+			SUP,
+			section="Family members",
+			action="delete",
+			changes=[
+				_chg(
+					"family",
+					{"record_id": member_id, "name": "Yonas Abebe", "relationship": "REL_SON"},
+					None,
+				)
+			],
+			reason="Moved out",
+			user_id=DA1,
+		)
+		self.assertEqual(out["status"], "success", out)
+		change = out["data"]["changes"][0]
+		self.assertEqual(change["property"], "family")
+		self.assertEqual(change["old"]["record_id"], member_id)
+		self.assertIsNone(change["new"])
 
 	def test_list_section_open_lock(self):
 		self._submit_as(
@@ -527,7 +642,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 					{"education_level": "DIPLOMA", "passout_year": 2012},
 				)
 			],
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		out = self._submit_as(
 			SUP,
@@ -540,7 +655,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 					{"education_level": "DIPLOMA", "passout_year": 2013},
 				)
 			],
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		self._error(out, 400)
 		self.assertEqual(out["code"], "OPEN_REQUEST_EXISTS")
@@ -573,7 +688,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 				)
 			],
 			reason="Training certificate",
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		self.assertEqual(cert["status"], "success", cert)
 		self.assertEqual(cert["data"]["section"], "Certificates")
@@ -604,7 +719,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 					},
 				)
 			],
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		self.assertEqual(photo["status"], "success", photo)
 		self.assertEqual(photo["data"]["section"], "Photo")
@@ -622,7 +737,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 					None,
 				)
 			],
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		self.assertEqual(rm_cert["status"], "success", rm_cert)
 		self._set_status(SUP, photo["data"]["name"], CANCELLED)
@@ -631,7 +746,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			section="Photo",
 			action="delete",
 			changes=[_chg("photo", {"document_id": "doc-photo-old"}, None)],
-			da_id="DA-000001",
+			user_id=DA1,
 		)
 		self.assertEqual(rm_photo["status"], "success", rm_photo)
 		self.assertEqual(rm_photo["data"]["changes"][0]["property"], "photo")
@@ -644,17 +759,17 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			section="Contact",
 			action="update",
 			changes=[_chg("mobile", "+251911000001", "+251911222333")],
-			da_id="DA-000001",
+			user_id=DA1,
 		)["data"]["name"]
 		with as_user(SUP):
-			rows, _total = svc.list_change_requests(da_id="DA-000001")
+			rows, _total = svc.list_change_requests(user_id=DA1)
 			self.assertEqual([r["name"] for r in rows], [name])
-			mine, _total = svc.list_change_requests(da_id="DA-000001", mine=True)
+			mine, _total = svc.list_change_requests(user_id=DA1, mine=True)
 			self.assertEqual([r["name"] for r in mine], [name])  # the submitter's own
 		with as_user(ADMIN):
-			rows, _total = svc.list_change_requests(da_id="DA-000001")
+			rows, _total = svc.list_change_requests(user_id=DA1)
 			self.assertIn(name, [r["name"] for r in rows])  # the Administrator sees it
-			mine, _total = svc.list_change_requests(da_id="DA-000001", mine=True)
+			mine, _total = svc.list_change_requests(user_id=DA1, mine=True)
 			self.assertEqual(mine, [])  # but it is not theirs
 
 	def test_ethiopian_year(self):

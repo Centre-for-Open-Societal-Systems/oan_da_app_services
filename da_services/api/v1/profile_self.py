@@ -7,14 +7,15 @@ POST /api/v1/da-services/profile/uploads                        multipart file â
 GET  /api/v1/da-services/profile/certificates                   ?da_id=
 GET  /api/v1/da-services/profile/change-requests/<id>/file      legacy staged file (pre-upload API)
 POST /api/v1/da-services/profile/change-requests                section + action + changes[{property,old,new}]
-GET  /api/v1/da-services/profile/change-requests                ?status=a,b&da_id=&mine=1&limit=&start=
+GET  /api/v1/da-services/profile/change-requests                ?status=a,b&user_id=&mine=1&limit=&start=
 
-Omit ``da_id`` for the signed-in DA's own record; with ``da_id``, a Supervisor of that
-DA's Woreda asks on their behalf. One request = one section with parent ``action`` and
-FE-owned ``changes`` (``old`` / ``new``). Certificate/photo files go through
-``POST /profile/uploads`` first; submit carries ``document_id`` in ``new``. Desk statuses:
-Pending, Approved, Rejected, Cancelled. Approvals / site Workflow move status; registry
-sync after Approved is owned separately.
+Omit ``user_id`` for the signed-in DA's own record; with ``user_id`` (Frappe User.name), a
+Supervisor of that DA's Woreda asks on their behalf (DA-ID from ``User.username``). One
+request = one section with parent ``action`` and FE-owned ``changes`` (``old`` / ``new``).
+Family update/delete use ``property: family`` with ``record_id`` in old/new. Certificate/photo
+files go through ``POST /profile/uploads`` first; submit carries ``document_id`` in ``new``.
+Desk statuses: Pending, Approved, Rejected, Cancelled. Approvals / site Workflow move status;
+registry sync after Approved is owned separately.
 
 Refusals a screen treats differently have their own ``code``: ``OPEN_REQUEST_EXISTS`` and
 ``VALIDATION_ERROR`` with ``details {field: message}`` when one field's value is not
@@ -103,7 +104,7 @@ def _read_upload(field: str = "file") -> tuple[str | None, bytes | None, str | N
 
 def _submit_body(**kwargs) -> dict:
 	"""JSON body or test kwargs for FE-owned change-request submit."""
-	b = request_fields(kwargs, "section", "action", "changes", "reason", "client_op_id", "da_id")
+	b = request_fields(kwargs, "section", "action", "changes", "reason", "client_op_id", "user_id")
 	raw = b.get("changes")
 	if isinstance(raw, str):
 		if len(raw) > MAX_JSON_FIELD_CHARS:
@@ -206,7 +207,7 @@ def submit(**kwargs):
 		changes=b.get("changes"),
 		reason=b.get("reason"),
 		client_op_id=b.get("client_op_id"),
-		da_id=b.get("da_id"),
+		user_id=b.get("user_id"),
 	)
 	return success_response(data=out, message="Change request submitted")
 
@@ -215,12 +216,12 @@ def submit(**kwargs):
 @frappe.whitelist()
 @handle_api_errors
 def list_requests(**kwargs):
-	q = request_fields(kwargs, "status", "da_id", "mine", "limit", "start")
+	q = request_fields(kwargs, "status", "user_id", "mine", "limit", "start")
 	limit = int(q.get("limit") or 50)
 	start = int(q.get("start") or 0)
 	rows, total = svc.list_change_requests(
 		status=q.get("status"),
-		da_id=q.get("da_id"),
+		user_id=q.get("user_id"),
 		mine=truthy(q.get("mine")),
 		limit=limit,
 		start=start,

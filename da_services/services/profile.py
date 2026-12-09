@@ -527,12 +527,12 @@ def submit_change_request(
 	changes: list | None = None,
 	reason: str | None = None,
 	client_op_id: str | None = None,
-	da_id: str | None = None,
+	user_id: str | None = None,
 ) -> dict:
 	"""Create one Pending PCR from FE-owned ``section`` + ``action`` + ``changes[{property,old,new}]``.
 
-	Does not call the registry to derive current values. With ``da_id``: Supervisor of that
-	DA's Woreda. Without: the signed-in DA's own record.
+	Does not call the registry to derive current values. With ``user_id``: Supervisor of that
+	User's Woreda (``da_id`` from ``User.username``). Without: the signed-in DA's own record.
 	"""
 	client_op_id, done = _reuse_client_op(client_op_id)
 	if done:
@@ -553,7 +553,14 @@ def submit_change_request(
 	if not isinstance(changes, list) or not changes:
 		frappe.throw(_("changes must be a non-empty array."), frappe.ValidationError)
 
-	named = bool((da_id or "").strip())
+	target_user = (user_id or "").strip()
+	da_id = None
+	if target_user:
+		da_id = (frappe.db.get_value("User", target_user, "username") or "").strip()
+		if not da_id:
+			raise frappe.DoesNotExistError(
+				_("User {0} is not linked to a DA Registry record.").format(target_user)
+			)
 	ref = _target(da_id)
 	normalized = _validate_fe_changes(
 		section=section,
@@ -561,7 +568,7 @@ def submit_change_request(
 		changes=changes,
 		reason=reason,
 		ref=ref,
-		as_supervisor=named,
+		as_supervisor=bool(target_user),
 	)
 	return _submit(ref, section, action, normalized, reason, client_op_id)
 
@@ -712,6 +719,16 @@ def _validate_record_change(action: str, prop: str, old, new) -> None:
 		frappe.throw(_("Education update needs a non-empty new object."), frappe.ValidationError)
 
 
+def _family_record_id(old, new) -> str | None:
+	"""Member registry id from FE ``old`` / ``new.record_id``."""
+	for side in (new, old):
+		if isinstance(side, dict):
+			text = profile_fields._text(side.get("record_id"))
+			if text:
+				return text
+	return None
+
+
 def _validate_family_change(action: str, prop: str, old, new) -> None:
 	if action == "add":
 		if prop != "family:new":
@@ -723,14 +740,28 @@ def _validate_family_change(action: str, prop: str, old, new) -> None:
 		if not profile_fields._text(new.get("relationship")):
 			frappe.throw(_("relationship is required."), frappe.ValidationError)
 		return
-	if not prop.startswith("family:") or prop == "family:new":
-		frappe.throw(_("Family update/delete needs property family:<id>."), frappe.ValidationError)
+	if prop != "family":
+		frappe.throw(
+			_("Family update/delete must use property family with record_id in old/new."),
+			frappe.ValidationError,
+		)
 	if action == "delete":
 		if new is not None:
 			frappe.throw(_("Family delete must send new as null."), frappe.ValidationError)
+		if not isinstance(old, dict) or not profile_fields._text(old.get("record_id")):
+			frappe.throw(_("Family delete needs old.record_id."), frappe.ValidationError)
 		return
 	if not isinstance(new, dict) or not new:
 		frappe.throw(_("Family update needs a non-empty new object."), frappe.ValidationError)
+	new_id = profile_fields._text(new.get("record_id"))
+	if not new_id:
+		frappe.throw(_("Family update needs new.record_id."), frappe.ValidationError)
+	if isinstance(old, dict):
+		old_id = profile_fields._text(old.get("record_id"))
+		if not old_id:
+			frappe.throw(_("Family update needs old.record_id."), frappe.ValidationError)
+		if old_id != new_id:
+			frappe.throw(_("old.record_id and new.record_id must match."), frappe.ValidationError)
 
 
 def _validate_certificate_change(action: str, prop: str, old, new) -> None:
@@ -902,6 +933,48 @@ def _content_type(file_name: str) -> str:
 	)
 
 
+def _family_lock_key(old, new, *, property_name: str | None = None) -> str | None:
+	"""Open-lock key for one family change: ``family:new`` or ``family:<record_id>``."""
+	if property_name == "family:new":
+		return "family:new"
+	record_id = _family_record_id(old, new)
+	if record_id:
+		return f"family:{record_id}"
+	if property_name and property_name.startswith("family:") and property_name != "family:new":
+		return property_name  # legacy stored rows
+	return None
+
+
+def _lock_keys(section: str, changes: list[dict]) -> set[str]:
+	"""Keys that block a second open PCR for the same field / family member."""
+	if section != profile_lists.SECTION_FAMILY:
+		return {c["property"] for c in changes}
+	keys: set[str] = set()
+	for change in changes:
+		key = _family_lock_key(change.get("old"), change.get("new"), property_name=change.get("property"))
+		if key:
+			keys.add(key)
+	return keys
+
+
+def _lock_keys_from_doc(doc) -> set[str]:
+	"""Same lock keys as ``_lock_keys``, rebuilt from a stored PCR."""
+	section = request_section(doc)
+	diff = diff_from_doc(doc)
+	if section != profile_lists.SECTION_FAMILY:
+		return set(diff)
+	keys: set[str] = set()
+	for prop, entry in diff.items():
+		member_id = entry.get("member_id")
+		if member_id:
+			keys.add(f"family:{member_id}")
+			continue
+		key = _family_lock_key(entry.get("from"), entry.get("to"), property_name=prop)
+		if key:
+			keys.add(key)
+	return keys
+
+
 def _create_request(
 	ref: DAReference,
 	section: str,
@@ -910,10 +983,11 @@ def _create_request(
 	reason: str | None,
 	client_op_id: str | None,
 ) -> dict:
-	# One open request per property: a new request may change other properties, never one
-	# that is already in an open request (Pending, or Approved until the registry applies
-	# it). The four location levels travel together, so Location is one property set.
-	props = {c["property"] for c in changes}
+	# One open request per property (or family member): a new request may change other
+	# properties, never one that is already in an open request (Pending, or Approved until
+	# the registry applies it). The four location levels travel together, so Location is one
+	# property set.
+	props = _lock_keys(section, changes)
 	for name in frappe.get_all(
 		DOCTYPE,
 		filters={"da_id": ref.da_id, "status": ("in", list(OPEN_STATES))},
@@ -921,7 +995,7 @@ def _create_request(
 		order_by="creation asc",
 	):
 		open_request = frappe.get_doc(DOCTYPE, name)
-		taken = sorted(props & set(diff_from_doc(open_request)))
+		taken = sorted(props & _lock_keys_from_doc(open_request))
 		if taken:
 			label = STATUS_LABELS.get(open_request.status, open_request.status)
 			raise OpenRequestExists(
@@ -999,7 +1073,7 @@ def _many(value) -> list[str]:
 def list_change_requests(
 	*,
 	status: str | list | None = None,
-	da_id: str | None = None,
+	user_id: str | None = None,
 	mine: bool = False,
 	limit: int = 50,
 	start: int = 0,
@@ -1007,7 +1081,7 @@ def list_change_requests(
 	"""DA: own. Supervisor / Executive / Administrator: their scope (from their User Permissions).
 
 	``status`` takes one value or several (comma-separated); the scope rule still applies on
-	top. ``mine`` keeps the requests the caller sent.
+	top. ``mine`` keeps the requests the caller sent. ``user_id`` filters by the DA's User.
 	"""
 	filters: dict = {}
 	statuses = _many(status)
@@ -1019,8 +1093,9 @@ def list_change_requests(
 		)
 	if statuses:
 		filters["status"] = ("in", statuses)
-	if da_id:
-		filters["da_id"] = da_id
+	named_user = (user_id or "").strip()
+	if named_user:
+		filters["user"] = named_user
 	if mine:
 		filters["owner"] = frappe.session.user
 	limit = max(1, min(int(limit), 500))

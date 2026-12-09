@@ -86,6 +86,10 @@
       "value": "DA-7485687914"
     },
     {
+      "key": "user_id",
+      "value": ""
+    },
+    {
       "key": "region",
       "value": "ET01"
     },
@@ -816,9 +820,9 @@
                   "description": "Offset"
                 },
                 {
-                  "key": "da_id",
-                  "value": "{{da_id}}",
-                  "description": "Officers only: one DA's requests",
+                  "key": "user_id",
+                  "value": "{{user_id}}",
+                  "description": "Officers only: Frappe User.name of the DA",
                   "disabled": true
                 },
                 {
@@ -829,7 +833,7 @@
                 }
               ]
             },
-            "description": "Change requests in the caller's DocPerm / User Permission scope. Filters: status, da_id, mine, limit, start. A DA sees only their own."
+            "description": "Change requests in the caller's DocPerm / User Permission scope. Filters: status, user_id, mine, limit, start. A DA sees only their own."
           },
           "event": [
             {
@@ -954,7 +958,8 @@
                   "}",
                   "const agents = (((pm.response.json() || {}).data || {}).agents) || [];",
                   "pm.test('DAs returned from the registry', function () { pm.expect(agents.length).to.be.above(0); });",
-                  "if (agents.length && !pm.variables.get('da_id')) save('da_id', agents[0].da_id);"
+                  "if (agents.length && !pm.variables.get('da_id')) save('da_id', agents[0].da_id);",
+                  "if (agents.length && !pm.variables.get('user_id') && agents[0].user) save('user_id', agents[0].user);"
                 ]
               }
             }
@@ -1403,9 +1408,9 @@
                   "description": "One or more, comma-separated: Pending, Approved, Rejected, Cancelled"
                 },
                 {
-                  "key": "da_id",
-                  "value": "{{da_id}}",
-                  "description": "One DA only",
+                  "key": "user_id",
+                  "value": "{{user_id}}",
+                  "description": "Officers only: Frappe User.name of the DA",
                   "disabled": true
                 },
                 {
@@ -1426,7 +1431,7 @@
                 }
               ]
             },
-            "description": "Pending change requests in the caller's DocPerm / User Permission scope (queue_status = Pending). Filters: status, da_id, mine, limit, start — not woreda/section/no_supervisor_found. Saves the first one as change_request_id for 2.6."
+            "description": "Pending change requests in the caller's DocPerm / User Permission scope (queue_status = Pending). Filters: status, user_id, mine, limit, start — not woreda/section/no_supervisor_found. Saves the first one as change_request_id for 2.6."
           },
           "event": [
             {
@@ -1607,10 +1612,10 @@
                 "change-requests"
               ]
             },
-            "description": "A Supervisor names the DA (da_id). Creates a Pending change request with change_items; decide via Approvals / Workflow. The DA is told.",
+            "description": "A Supervisor names the DA (user_id = Frappe User.name). Creates a Pending change request with change_items; decide via Approvals / Workflow. The DA is told.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2058,7 +2063,7 @@
             "description": "POST /profile/change-requests FE-owned: section Education records, action update, property record:<id>.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:{{record_id}}\",\n      \"old\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{old_passout_year}} },\n      \"new\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{new_passout_year}} }\n    }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:{{record_id}}\",\n      \"old\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{old_passout_year}} },\n      \"new\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{new_passout_year}} }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2137,7 +2142,7 @@
             "description": "section Education records, action add, property record:new.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:new\",\n      \"old\": null,\n      \"new\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{new_passout_year}} }\n    }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:new\",\n      \"old\": null,\n      \"new\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{new_passout_year}} }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2330,7 +2335,7 @@
             "description": "Certificates add with document_id from 4.6a. No multipart on this route.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Certificates\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"certificates:{{record_id}}\",\n      \"old\": null,\n      \"new\": {\n        \"record_id\": \"{{record_id}}\",\n        \"title\": \"Certificate of training\",\n        \"issuer\": \"MoA\",\n        \"document_id\": \"{{upload_document_id}}\",\n        \"url\": \"{{upload_document_url}}\",\n        \"file_name\": \"{{upload_file_name}}\"\n      }\n    }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Certificates\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"certificates:{{record_id}}\",\n      \"old\": null,\n      \"new\": {\n        \"record_id\": \"{{record_id}}\",\n        \"title\": \"Certificate of training\",\n        \"issuer\": \"MoA\",\n        \"document_id\": \"{{upload_document_id}}\",\n        \"url\": \"{{upload_document_url}}\",\n        \"file_name\": \"{{upload_file_name}}\"\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2401,7 +2406,7 @@
             "description": "section Certificates, action delete. FE supplies old.document_id; new null.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Certificates\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"certificates:{{record_id}}\",\n      \"old\": { \"document_id\": \"{{document_id}}\" },\n      \"new\": null\n    }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Certificates\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"certificates:{{record_id}}\",\n      \"old\": { \"document_id\": \"{{document_id}}\" },\n      \"new\": null\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2480,7 +2485,7 @@
             "description": "section Family members, action add, property family:new.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Family members\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"family:new\",\n      \"old\": null,\n      \"new\": { \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\", \"date_of_birth\": null }\n    }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Family members\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"family:new\",\n      \"old\": null,\n      \"new\": { \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\", \"date_of_birth\": null }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2517,6 +2522,148 @@
                   "save('education_level', q0.education_level);",
                   "if (q0.passout_year != null) save('old_passout_year', q0.passout_year);",
                   "save('photo_document_id', p.photo_document_id || (p.photo || {}).document_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.11a Family member: update (record_id in old/new)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; DA Services forwards it to the registry"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/profile/change-requests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "profile",
+                "change-requests"
+              ]
+            },
+            "description": "section Family members, action update, property family; both old and new carry the same record_id (member id from 4.1).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Family members\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"family\",\n      \"old\": { \"record_id\": \"{{member_id}}\", \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\", \"date_of_birth\": null },\n      \"new\": { \"record_id\": \"{{member_id}}\", \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\", \"date_of_birth\": null }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('client_op_id', 'postman-fam-upd-' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Created or validation refused', function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200, 400]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.11b Family member: delete (record_id in old)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; DA Services forwards it to the registry"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/profile/change-requests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "profile",
+                "change-requests"
+              ]
+            },
+            "description": "section Family members, action delete, property family; old carries record_id; new is null.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Family members\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"family\",\n      \"old\": { \"record_id\": \"{{member_id}}\", \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\" },\n      \"new\": null\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('client_op_id', 'postman-fam-del-' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Created or validation refused', function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200, 400]);",
+                  "});"
                 ]
               }
             }
@@ -2621,7 +2768,7 @@
             "description": "Photo action set with document_id from upload. No multipart on change-requests.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Photo\",\n  \"action\": \"set\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"photo\",\n      \"old\": null,\n      \"new\": {\n        \"document_id\": \"{{upload_document_id}}\",\n        \"url\": \"{{upload_document_url}}\",\n        \"file_name\": \"{{upload_file_name}}\"\n      }\n    }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Photo\",\n  \"action\": \"set\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"photo\",\n      \"old\": null,\n      \"new\": {\n        \"document_id\": \"{{upload_document_id}}\",\n        \"url\": \"{{upload_document_url}}\",\n        \"file_name\": \"{{upload_file_name}}\"\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2692,7 +2839,7 @@
             "description": "section Photo, action delete. FE old has current document_id; new null.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Photo\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"photo\", \"old\": { \"document_id\": \"{{photo_document_id}}\" }, \"new\": null }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Photo\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"photo\", \"old\": { \"document_id\": \"{{photo_document_id}}\" }, \"new\": null }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2774,7 +2921,7 @@
             "description": "Qualifications update reports_to (Supervisor only). FE-owned old/new.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"section\": \"Qualifications\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"reports_to\", \"old\": \"{{reports_to}}\", \"new\": \"{{new_reports_to}}\" }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Qualifications\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"reports_to\", \"old\": \"{{reports_to}}\", \"new\": \"{{new_reports_to}}\" }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
