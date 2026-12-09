@@ -336,6 +336,21 @@ class TestPasswordReset(IntegrationTestCase):
 		)
 		self.clear_sessions.assert_called_once_with(self.user.name, force=True)
 
+	def test_forgot_and_change_send_the_otp_to_the_da_hierarchy_mobile_first(self):
+		hierarchy_mobile = f"09{random.randint(10**7, 10**8 - 1)}"
+		masked = f"{hierarchy_mobile[:-6]}****{hierarchy_mobile[-2:]}"
+		frappe.get_doc(
+			{"doctype": "DA Hierarchy", "user": self.user.name, "mobile_number": hierarchy_mobile}
+		).insert(ignore_permissions=True)
+		try:
+			self.assertEqual(self._forgot()["data"]["destination"], masked)
+			out, _status = self._change()
+			self.assertEqual(out["status"], "success", out)
+			self.assertEqual(out["data"]["destination"], masked)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.delete("DA Hierarchy", {"user": self.user.name})
+
 	def test_change_verify_takes_no_new_password(self):
 		self._change()
 		self._call(api.change_verify, otp=OTP, new_password=OLD)  # ignored
