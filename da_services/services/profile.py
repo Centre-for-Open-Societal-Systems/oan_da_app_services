@@ -5,15 +5,13 @@ is a `DA Profile Change Request`. The parent row names the DA (``user``, with ``
 fetched from ``user.username``); its child ``change_items`` carry the edit, one row per
 property (``section``, ``property``, ``original_value``, ``new_value``).
 
-A request starts ``Pending`` and moves to ``Approved``, ``Rejected`` or ``Cancelled``.
-The status machine is the controller's (TRANSITIONS); a decision only moves the status
-through ``doc.save``. Nobody decides a request they sent.
+A request starts ``Pending`` and moves to ``Approved``, ``Rejected`` or ``Cancelled``
+via the site Workflow / Approvals. Nobody decides a request they sent.
 
-Syncing an ``Approved`` change to the DA Registry is owned by a separate layer and is not
-done here: this module makes no registry write on a decision. The registry's answer to a
-change another layer has already sent (``registry_sync_state = Accepted``) is read back
-when the request is opened and, at most once a minute per request, when the profile is
-viewed.
+Syncing an ``Approved`` change to the DA Registry is deferred and is not done here: this
+module makes no registry write on a decision. When a separate layer has already sent a
+change (``registry_sync_state = Accepted``), the registry's answer is read back at most
+once a minute per request when an officer views the DA's profile.
 
 Who may do what:
 - Supervisor / Development Agent: send a request (a Supervisor, for a DA of their Woreda).
@@ -902,32 +900,6 @@ def _content_type(file_name: str) -> str:
 	return {**profile_lists.CERTIFICATE_TYPES, **profile_lists.PHOTO_TYPES}.get(
 		extension, "application/octet-stream"
 	)
-
-
-def _push_list_change(doc, client):
-	"""Push an approved list/file PCR: reuse FE ``document_id`` from ``new`` (or legacy staging)."""
-	ref = client.get_da(doc.da_id)
-	section = request_section(doc)
-	entry = next(iter(diff_from_doc(doc).values()))
-	document_id = doc.get("uploaded_document_id")
-	to = entry.get("to") if isinstance(entry.get("to"), dict) else {}
-	if not document_id and to.get("document_id"):
-		document_id = to["document_id"]
-		doc.db_set("uploaded_document_id", document_id, update_modified=False)
-	if (
-		section in profile_lists.FILE_SECTIONS
-		and entry.get("action") in ("add", "replace", "set")
-		and not document_id
-	):
-		# Legacy Garage-staged rows only.
-		staged = profile_lists.request_file_bytes(doc)
-		if not staged:
-			raise profile_fields.InvalidProfileChange(_("The file of this request is missing."))
-		file_name, content = staged
-		document_id = client.upload_document(file_name, content, _content_type(file_name))
-		doc.db_set("uploaded_document_id", document_id, update_modified=False)
-	change = profile_lists.registry_change(doc, ref, document_id=document_id, approver=frappe.session.user)
-	return client.push_section_change(change)
 
 
 def _create_request(

@@ -106,8 +106,8 @@ What the portal gets with these answers, so it repeats none of the rules:
   `registry_error*`, `push_attempts`, `last_push_at`, `applied_at`) for when sync has already
   written them. Date-times are ISO 8601 in the site's time zone, without an offset.
 - **`GET /profile/change-requests?mine=1`**: the requests the caller sent (`owner` = session user).
-- **Error codes** (all HTTP 400): `OPEN_REQUEST_EXISTS`, `NOTHING_TO_CHANGE`, and
-  `VALIDATION_ERROR`, with `details {field: message}` when one field's value is not acceptable.
+- **Error codes** (all HTTP 400): `OPEN_REQUEST_EXISTS` and `VALIDATION_ERROR`, with
+  `details {field: message}` when one field's value is not acceptable.
 | `GET /agents`, `GET /agents/{da_id}`, `GET /experts`, `GET /assignments` | Search filtered by `woreda_code` / `region_code`, then one `get_tab_records` per DA (8 workers, records cached 5 minutes; a single DA is always read live). No Master Data call: `education_tier`, `specialisation` and `position` are codes, the `education_tier` and `specialisation` filters and facets take and give codes, and `by_specialisation` of `GET /experts` is keyed by code |
 | `GET /agent-imports/template`, `POST /agent-imports/validate` | DA Services only |
 | `POST /agent-imports` | `upload_documents`, then `enqueue_import_file` with the intake form id and the data model id of DA Services Settings |

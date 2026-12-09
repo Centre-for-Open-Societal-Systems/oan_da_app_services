@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "format:DA-PCR-{YYYY}-{#######}",
  "creation": "2026-12-07 16:54:37.514441",
- "description": "A request to change a DA's profile. Approvals follow the site Workflow; after Approved, a background job syncs changes to the DA Registry.",
+ "description": "A request to change a DA's profile. Approvals follow the site Workflow; registry sync after Approved is deferred.",
  "doctype": "DocType",
  "editable_grid": 1,
  "engine": "InnoDB",

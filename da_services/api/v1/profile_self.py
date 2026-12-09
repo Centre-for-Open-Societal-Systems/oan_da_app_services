@@ -16,9 +16,9 @@ FE-owned ``changes`` (``old`` / ``new``). Certificate/photo files go through
 Pending, Approved, Rejected, Cancelled. Approvals / site Workflow move status; registry
 sync after Approved is owned separately.
 
-Refusals a screen treats differently have their own ``code``: ``OPEN_REQUEST_EXISTS``,
-``NOTHING_TO_CHANGE``, and ``VALIDATION_ERROR`` with ``details {field: message}`` when one
-field's value is not acceptable.
+Refusals a screen treats differently have their own ``code``: ``OPEN_REQUEST_EXISTS`` and
+``VALIDATION_ERROR`` with ``details {field: message}`` when one field's value is not
+acceptable.
 """
 
 from __future__ import annotations
