@@ -6,6 +6,7 @@ Each test makes its own users, DA Positions and DA Hierarchy nodes and removes o
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, today
 
 from da_services.api.v1 import agents as api
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
@@ -26,6 +27,7 @@ def _cleanup():
 			frappe.delete_doc("DA Hierarchy", user, ignore_permissions=True, force=True)
 		if frappe.db.exists("User", user):
 			frappe.delete_doc("User", user, ignore_permissions=True, force=True)
+	frappe.db.delete("DA Attendance Punch", {"user": ("in", (*USERS, BOSS))})
 	frappe.db.delete("DA Position", {"name": ("in", (DA_POS, BOSS_POS))})
 
 
@@ -108,6 +110,31 @@ class TestDAAgents(IntegrationTestCase):
 			page.meta,
 			{"api_version": "v1", "count": 1, "limit": 2, "start": 2, "total": 3},
 		)
+
+	def test_include_attendance_adds_todays_first_check_in_and_last_check_out(self):
+		for action, time, day in (
+			("Punch In", "07:00:00", add_days(today(), -1)),  # yesterday's: not today's
+			("Punch In", "08:05:00", today()),
+			("Punch In", "09:00:00", today()),
+			("Punch Out", "12:00:00", today()),
+			("Punch Out", "17:30:00", today()),
+		):
+			frappe.get_doc(
+				{
+					"doctype": "DA Attendance Punch",
+					"user": USERS[0],
+					"action": action,
+					"punched_date": day,
+					"punched_time": time,
+				}
+			).insert(ignore_permissions=True)
+		rows = self._list(specialisation=[SPEC_A], include_attendance=True).agents
+		self.assertEqual(
+			[(a["user"], a["check_in"], a["check_out"]) for a in rows],
+			[(USERS[0], "08:05:00", "17:30:00"), (USERS[1], None, None)],
+		)
+		# Without the flag the rows carry no attendance keys.
+		self.assertNotIn("check_in", self._list(specialisation=[SPEC_A]).agents[0])
 
 	def test_a_filter_must_be_a_list_of_strings(self):
 		out = self._call(region={"in": ["ET04"]})

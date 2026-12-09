@@ -356,27 +356,8 @@ def list_my_team(
 	)
 
 	# Today's check-in / check-out for this page only, joined on the agent's User (``user``).
-	# Asc order: the first Punch In wins; every Punch Out overwrites, so the last one wins.
+	add_today_punches(result["agents"])
 	by_user = {a["user"]: a for a in result["agents"] if a.get("user")}
-	for agent in result["agents"]:
-		agent["check_in"] = None
-		agent["check_out"] = None
-	if by_user:
-		punches = frappe.get_list(
-			"DA Attendance Punch",
-			filters={"user": ("in", list(by_user)), "punched_date": getdate()},
-			fields=["user", "action", "punched_time"],
-			order_by="punched_time asc, creation asc",
-			limit_page_length=0,
-		)
-		for punch in punches:
-			agent = by_user.get(punch.user)
-			if agent is None or punch.punched_time in (None, ""):
-				continue
-			if punch.action == "Punch In" and agent["check_in"] is None:
-				agent["check_in"] = get_time(punch.punched_time).strftime("%H:%M:%S")
-			elif punch.action == "Punch Out":
-				agent["check_out"] = get_time(punch.punched_time).strftime("%H:%M:%S")
 
 	# farmer_count of each agent's DA Hierarchy node (named after its user) for this page;
 	# null when the agent has no bound User or no node.
@@ -432,6 +413,34 @@ class _NodeDA(DAReference):
 	"""A DA Hierarchy node as a DAReference, with the node's user."""
 
 	user: str | None = None
+
+
+def add_today_punches(agents: list[dict]) -> None:
+	"""Set ``check_in`` / ``check_out`` on each agent dict for the site day: the first Punch In and
+	the last Punch Out of today on DA Attendance Punch, joined on the agent's ``user``
+	(``HH:MM:SS``, or None). Read with ``frappe.get_list``, so the caller's permissions apply."""
+	by_user = {a["user"]: a for a in agents if a.get("user")}
+	for agent in agents:
+		agent["check_in"] = None
+		agent["check_out"] = None
+	if not by_user:
+		return
+	# Asc order: the first Punch In wins; every Punch Out overwrites, so the last one wins.
+	punches = frappe.get_list(
+		"DA Attendance Punch",
+		filters={"user": ("in", list(by_user)), "punched_date": getdate()},
+		fields=["user", "action", "punched_time"],
+		order_by="punched_time asc, creation asc",
+		limit=0,
+	)
+	for punch in punches:
+		agent = by_user.get(punch.user)
+		if agent is None or punch.punched_time in (None, ""):
+			continue
+		if punch.action == "Punch In" and agent["check_in"] is None:
+			agent["check_in"] = get_time(punch.punched_time).strftime("%H:%M:%S")
+		elif punch.action == "Punch Out":
+			agent["check_out"] = get_time(punch.punched_time).strftime("%H:%M:%S")
 
 
 def development_agent_positions() -> list[str]:

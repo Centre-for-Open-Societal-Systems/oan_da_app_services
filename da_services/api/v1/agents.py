@@ -19,7 +19,7 @@ from frappe.utils import cint
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
-from da_services.api.v1.common import request_fields
+from da_services.api.v1.common import request_fields, truthy
 from da_services.services import constants as C
 from da_services.services import da_service
 
@@ -389,8 +389,8 @@ def _filter_values(field: str, value) -> list[str]:
 def list_da_agents(**kwargs):
 	"""The DA Hierarchy nodes the caller may read (``frappe.get_list``: DocPerm and User
 	Permissions), without the root "All DA Hierarchy", ordered by full name. Only Development
-	Agents: nodes whose ``designation`` is a DA Position with Is Development Agent ticked (none
-	ticked: an empty list).
+	Agents: nodes whose ``designation`` is an active DA Position with Is Development Agent ticked
+	(none: an empty list).
 
 	JSON body (every key optional)::
 
@@ -405,19 +405,23 @@ def list_da_agents(**kwargs):
 	        "search": "abebe",
 	        "limit": 20,
 	        "start": 0,
+	        "include_attendance": true,
 	    }
 
 	- region, zone, woreda, kebele, specialisation, user, da_id: a list of values (a single
 	  string is one value), matched exactly
 	- search: part of the DA-ID or full name
 	- limit: page size (default 50, at most 500); start: offset (default 0)
+	- include_attendance: true adds ``check_in`` / ``check_out`` to each row: the first Punch In
+	  and last Punch Out of today on DA Attendance Punch, joined on the row's ``user``
+	  (``HH:MM:SS`` or null), as GET /agents/my-team
 
 	Returns the nodes as ``data``, with ``meta``: ``count`` (rows on this page), ``limit``, ``start``
 	and ``total`` (rows matching the filters).
 	"""
 	from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
 
-	body = request_fields(kwargs, *DA_AGENT_FILTERS, "search", "limit", "start")
+	body = request_fields(kwargs, *DA_AGENT_FILTERS, "search", "limit", "start", "include_attendance")
 	positions = da_service.development_agent_positions()
 	filters: dict = {"name": ("!=", ROOT), "designation": ("in", positions)}
 	for field in DA_AGENT_FILTERS:
@@ -442,6 +446,8 @@ def list_da_agents(**kwargs):
 		offset=start,
 		limit=limit,
 	)
+	if truthy(body.get("include_attendance")):
+		da_service.add_today_punches(agents)
 	# The same permission-aware query, counted. order_by="" drops the default ORDER BY, which
 	# PostgreSQL refuses next to COUNT(*).
 	total = frappe.get_list(
