@@ -19,6 +19,7 @@ from frappe.utils import cint
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
+from da_services.api.v1.common import request_fields
 from da_services.services import constants as C
 from da_services.services import da_service
 
@@ -346,3 +347,110 @@ def my_team_tree():
 	- 401: Not signed in
 	"""
 	return success_response(data=da_service.my_team_tree())
+
+
+# ---------------------------------------------------------------- DA Hierarchy list
+
+HIERARCHY = "DA Hierarchy"
+# Filters that take one value or several (comma-separated or a list), matched exactly.
+DA_AGENT_FILTERS = ("region", "zone", "woreda", "kebele", "specialisation", "user", "da_id")
+DA_AGENT_FIELDS = (
+	"name",
+	"user",
+	"full_name",
+	"da_id",
+	"designation",
+	"region",
+	"zone",
+	"woreda",
+	"kebele",
+	"specialisation",
+	"mobile_number",
+	"farmer_count",
+	"parent_da_hierarchy",
+	"is_group",
+)
+
+
+def _filter_values(field: str, value) -> list[str]:
+	"""A /da-agents filter: a list of strings, or one string; None or empty is no filter."""
+	if value in (None, "", []):
+		return []
+	if isinstance(value, str):
+		value = [value]
+	if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+		frappe.throw(_("{0} must be a list of strings.").format(field), frappe.ValidationError)
+	return [v.strip() for v in value if v.strip()]
+
+
+@route("/da-agents", methods=("POST",), summary="DA Hierarchy nodes with filters, search and pages")
+@frappe.whitelist(methods=["POST"])
+@handle_api_errors
+def list_da_agents(**kwargs):
+	"""The DA Hierarchy nodes the caller may read (``frappe.get_list``: DocPerm and User
+	Permissions), without the root "All DA Hierarchy", ordered by full name. Only Development
+	Agents: nodes whose ``designation`` is a DA Position with Is Development Agent ticked (none
+	ticked: an empty list).
+
+	JSON body (every key optional)::
+
+	    {
+	        "region": ["ET04", "ET05"],
+	        "zone": [...],
+	        "woreda": [...],
+	        "kebele": [...],
+	        "specialisation": [...],
+	        "user": [...],
+	        "da_id": [...],
+	        "search": "abebe",
+	        "limit": 20,
+	        "start": 0,
+	    }
+
+	- region, zone, woreda, kebele, specialisation, user, da_id: a list of values (a single
+	  string is one value), matched exactly
+	- search: part of the DA-ID or full name
+	- limit: page size (default 50, at most 500); start: offset (default 0)
+
+	Returns the nodes as ``data``, with ``meta``: ``count`` (rows on this page), ``limit``, ``start``
+	and ``total`` (rows matching the filters).
+	"""
+	from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
+
+	body = request_fields(kwargs, *DA_AGENT_FILTERS, "search", "limit", "start")
+	positions = da_service.development_agent_positions()
+	filters: dict = {"name": ("!=", ROOT), "designation": ("in", positions)}
+	for field in DA_AGENT_FILTERS:
+		values = _filter_values(field, body.get(field))
+		if values:
+			filters[field] = ("in", values)
+	search = body.get("search")
+	if search is not None and not isinstance(search, str):
+		frappe.throw(_("search must be a string."), frappe.ValidationError)
+	search = (search or "").strip()
+	or_filters = {"da_id": ("like", f"%{search}%"), "full_name": ("like", f"%{search}%")} if search else None
+	limit, start = _parse_page(body.get("limit"), body.get("start"))
+	if not positions:  # "in" with no values: nobody is a Development Agent
+		return success_response(data=[], meta={"count": 0, "limit": limit, "start": start, "total": 0})
+
+	agents = frappe.get_list(
+		HIERARCHY,
+		filters=filters,
+		or_filters=or_filters,
+		fields=list(DA_AGENT_FIELDS),
+		order_by="full_name asc, name asc",
+		offset=start,
+		limit=limit,
+	)
+	# The same permission-aware query, counted. order_by="" drops the default ORDER BY, which
+	# PostgreSQL refuses next to COUNT(*).
+	total = frappe.get_list(
+		HIERARCHY,
+		filters=filters,
+		or_filters=or_filters,
+		fields=[{"COUNT": "*", "as": "total"}],
+		order_by="",
+	)[0].total
+	return success_response(
+		data=agents, meta={"count": len(agents), "limit": limit, "start": start, "total": total}
+	)

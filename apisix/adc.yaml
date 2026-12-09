@@ -499,7 +499,7 @@ services:
     - /v1/da-services/visits
     - /v1/da-services/visits/:visit_id
     - /v1/da-services/visits/:visit_id/attachments
-    - /v1/da-services/visits/:visit_id/attachments/:attachment_id/view
+    - /v1/da-services/visits/:visit_id/attachments/:attachment_name/view
     methods:
     - GET
     plugins:
@@ -563,6 +563,7 @@ services:
     - /v1/da-services/assignments
     - /v1/da-services/attendance-punches
     - /v1/da-services/beneficiary-segments
+    - /v1/da-services/da-agents
     - /v1/da-services/farmer-assignments
     - /v1/da-services/farmer-beneficiaries
     - /v1/da-services/farmer-links

@@ -434,9 +434,10 @@ class _NodeDA(DAReference):
 	user: str | None = None
 
 
-def _development_agent_positions() -> list[str]:
-	"""The DA Position codes with Is Development Agent ticked (set in Desk, never by the sync)."""
-	return frappe.get_all(POSITION, filters={"is_development_agent": 1}, pluck="name")
+def development_agent_positions() -> list[str]:
+	"""The active DA Position codes with Is Development Agent ticked (set in Desk, never by the
+	sync). An inactive position (switched off, or gone from Master Data) counts for nobody."""
+	return frappe.get_all(POSITION, filters={"is_development_agent": 1, "is_active": 1}, pluck="name")
 
 
 def _hierarchy_das(filters: dict) -> list[DAReference]:
@@ -452,7 +453,7 @@ def _hierarchy_das(filters: dict) -> list[DAReference]:
 	node's designation (a DA_POSITION code); region / zone / woreda / kebele names come from
 	the geo masters. farmer_count is added by list_my_team from the same nodes.
 	"""
-	positions = _development_agent_positions()
+	positions = development_agent_positions()
 	if not positions:
 		return []
 	nodes = frappe.get_all(

@@ -1108,6 +1108,68 @@
           ]
         },
         {
+          "name": "2.1c DA agents from the DA Hierarchy (filters, search, pages)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Access token saved by 0.4"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/da-agents",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "da-agents"
+              ]
+            },
+            "description": "DA Hierarchy nodes the caller may read (frappe.get_list: DocPerm and User Permissions), without the root \"All DA Hierarchy\", ordered by full name. Only Development Agents: nodes whose designation is an active DA Position with Is Development Agent ticked (set in Desk; none ticked gives an empty list). JSON body, every key optional: region, zone, woreda, kebele, specialisation, user and da_id are each a list of values (e.g. \"region\": [\"ET04\", \"ET05\"]; a single string is one value), matched exactly; search matches part of the DA-ID or full name; limit (default 50, at most 500) and start (default 0). A filter that is not a list of strings is 400 VALIDATION_ERROR. No registry call. Answer: data = [{name, user, full_name, da_id, designation, region, zone, woreda, kebele, specialisation, mobile_number, farmer_count, parent_da_hierarchy, is_group}], meta = {api_version, count (rows on this page), limit, start, total}.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"region\": [],\n  \"zone\": [],\n  \"woreda\": [],\n  \"kebele\": [],\n  \"specialisation\": [],\n  \"user\": [],\n  \"da_id\": [],\n  \"search\": \"\",\n  \"limit\": 20,\n  \"start\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200]);",
+                  "});",
+                  "const body = pm.response.json() || {};",
+                  "pm.test('data is a list; meta has count, limit, start, total; never the root', function () {",
+                  "    pm.expect(body.data).to.be.an('array');",
+                  "    pm.expect(body.meta).to.include.keys(['count', 'limit', 'start', 'total']);",
+                  "    body.data.forEach(function (a) { pm.expect(a.name).to.not.equal('All DA Hierarchy'); });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "2.2 One DA (scope-checked)",
           "request": {
             "method": "GET",
