@@ -132,6 +132,16 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		# A Woreda scope becomes the User Permission that _supervises reads, so the masters the
 		# scope links to must exist before the grants are created.
 		ensure_geo_masters()
+		# designation Link target for reports_to / hierarchy saves (keep for the whole class).
+		if not frappe.db.exists("DA Position", "SUPERVISOR"):
+			frappe.get_doc(
+				{
+					"doctype": "DA Position",
+					"position_code": "SUPERVISOR",
+					"position_name": "Supervisor",
+					"is_development_agent": 0,
+				}
+			).insert(ignore_permissions=True)
 		_user(DA1, [C.ROLE_DA])
 		_user(DA4, [C.ROLE_DA])
 		_user(SUP, [C.ROLE_SUPERVISOR])
@@ -271,7 +281,9 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		for name, key in keys.items():
 			self.assertIn(key, d["profile"], name)
 
-	def _ensure_hierarchy(self, user, *, full_name, region=None, zone=None, woreda=None, kebele=None):
+	def _ensure_hierarchy(
+		self, user, *, full_name, region=None, zone=None, woreda=None, kebele=None, designation=None
+	):
 		frappe.set_user("Administrator")
 		# Hierarchy full_name is fetch_from User; set the User display name first.
 		frappe.db.set_value("User", user, "full_name", full_name)
@@ -282,6 +294,9 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			doc.zone = zone
 			doc.woreda = woreda
 			doc.kebele = kebele
+			# Clear leftover designation from a prior test so save is not stuck on a deleted Position.
+			doc.designation = designation
+			doc.flags.ignore_links = True
 			doc.save(ignore_permissions=True)
 			frappe.db.set_value("DA Hierarchy", existing, "full_name", full_name)
 			return
@@ -293,6 +308,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 				"zone": zone,
 				"woreda": woreda,
 				"kebele": kebele,
+				"designation": designation,
 				"parent_da_hierarchy": ROOT,
 			}
 		)
@@ -307,17 +323,6 @@ class TestProfileChangeRequest(IntegrationTestCase):
 	def test_reports_to_comes_from_the_da_hierarchy_without_a_registry_call(self):
 		MockDARegistryClient.shared()._records["DA-000001"]["reports_to"] = "DA-000004"
 		frappe.set_user("Administrator")
-		# designation is a Link to DA Position; CI has no SUPERVISOR row unless we seed it.
-		if not frappe.db.exists("DA Position", "SUPERVISOR"):
-			frappe.get_doc(
-				{
-					"doctype": "DA Position",
-					"position_code": "SUPERVISOR",
-					"position_name": "Supervisor",
-					"is_development_agent": 0,
-				}
-			).insert(ignore_permissions=True)
-			self.addCleanup(lambda: frappe.db.delete("DA Position", {"name": "SUPERVISOR"}))
 		node = frappe.get_doc("DA Hierarchy", {"user": DA4})
 		node.designation = "SUPERVISOR"
 		node.save(ignore_permissions=True)
