@@ -66,7 +66,7 @@ Prefix: `/api/v1/da-services`
 | `GET /profile/my_profile` | The signed-in DA's own record, keyed by `User.username` (that field holds the DA-ID; IAM may send it lower-cased). That is the only registry call of this route: the record comes with its education records and family members, the photo's link is on the record, the person the DA reports to is their DA-ID only, and no document link is asked for (`GET /profile/documents/{document_id}` gives one when the DA opens a certificate). A `DA-…` username is searched by DA-ID; anything else is treated as a registry record id. 404 when the User has no username or the registry does not know it. The answer is `profile`, `pending_requests` and `validation`; what a DA may ask to change is not part of it |
 | `GET /profile/agents/{da_id}` (Supervisor, Administrator) | The DA's record (one `get_tab_records` once the DA-ID's record id is known), plus the read-back of the DA's `Approved` changes with `registry_sync_state = Accepted` and pending registry approval, each asked about at most once a minute (`last_checked_at`). No Master Data call and no second DA lookup: `reports_to_name` and `reports_to_position` come from the DA Hierarchy node of the user bound to that DA-ID |
 | `POST /profile/uploads` | multipart `file` → DA Registry `documents/upload_documents` (+ optional `get_documents` for URL). Returns `{document_id, file_name, url?}`. Does **not** attach the file to the DA record |
-| `POST /profile/change-requests` | One section per request. JSON `{section, action, changes[{property, old, new}], reason?, client_op_id?, user_id?}`. `user_id` is the Frappe **User.name** of the DA (DA-ID comes from `User.username`); omit for own-profile. FE supplies `old`/`new` (BE does not `get_da` to derive current values). Parent `action`: `update` (Contact / Qualifications / Identity / Location), `add`/`update`/`delete` (Education / Family / Certificates), `set`/`delete` (Photo). Certificate/photo `new` carries `document_id` from `/profile/uploads`. Inserts `DA Profile Change Request` with `user`, fetched `da_id`, parent `section`/`action`, child `change_items` (`original_value`←`old`, `new_value`←`new`). Status starts `Pending`. Success `data` echoes `{name, da_id, section, action, status, reason, client_op_id?, changes}` |
+| `POST /profile/change-requests` | One section per request. JSON `{section, action, changes[{property, old, new}], reason?, client_op_id?, user_id?}`. `user_id` is the Frappe **User.name** of the DA (DA-ID comes from `User.username`); omit for own-profile. FE supplies `old`/`new`; BE does **not** `get_da` (Supervisor scope from DA Hierarchy + User Permissions). Parent `action`: `update` (Contact / Qualifications / Identity — PCR scalars only), `add`/`update`/`delete` (Education / Family / Certificates), `set`/`delete` (Photo). Location / `reports_to` rejected. Certificate/photo `new` carries `document_id` from `/profile/uploads`. Inserts `DA Profile Change Request` with `user`, fetched `da_id`, parent `section`/`action`, child `change_items`. Status starts `Pending`. Success `data` echoes `{name, da_id, section, action, status, reason, client_op_id?, changes}` |
 | `GET /profile/change-requests?status=&user_id=&mine=&limit=&start=` | DA Services only (DocPerm + User Permissions on `user`). Filters: `status` (Pending / Approved / Rejected / Cancelled; one or comma-separated), `user_id` (Frappe User.name of the DA), `mine`, `limit`, `start`. Rows carry `user`, `da_id`, `section`, `action`, `changes` (FE shape), `registry_sync_state` |
 | Site Workflow / Approvals | Status moves on Desk (`Approve` → `Approved`; `Reject` → `Rejected`). Registry sync is **not** done on approve (deferred). HTTP decide / cancel / retry / close / bulk-decide / sync-local are removed |
 | `GET /profile/documents/{document_id}?da_id=` (a DA: own, without `da_id`) | Reads only: `documents/get_documents` for a short-lived link. Only a document on that DA's record (the photo, a certificate) opens |
@@ -87,14 +87,12 @@ What the portal gets with these answers, so it repeats none of the rules:
   List/file edits use the same `POST /profile/change-requests` with parent `section` +
   `action` and FE-owned `changes[{property,old,new}]` (upload files via `POST /profile/uploads`
   first); decide on Desk Workflow / Approvals. Registry sync after `Approved` is deferred.
-  `profile.home_address` (the registry's `address_line_1`, where the DA lives) is one
-  line of up to 100 characters and changes with the Contact section (`home_address`).
+  `profile.home_address` is read-only on the profile (not PCR-editable).
 
-- **`fields`** (both profile calls): per field `section`, `kind`, `note_required`, `profile_key` (the
-  key of the same value in `profile`), `current` (the DA's value as a change would send it: the code of
-  a coded field) and, for a location level and `reports_to`, `current_label` (the name). A coded field
-  names its list in `master_data_list` and carries no `options`: the screen reads the list from Master
-  Data (see Codes and labels). The value is checked against the list when the request is sent.
+- **`fields`** (`GET /profile/agents/{da_id}`): PCR-editable scalars only (`mobile`, `telegram`,
+  `email`, `specialisation`, `marital_status`) with `section`, `kind`, `note_required`, `profile_key`,
+  `current`. A coded field names its list in `master_data_list` and carries no `options`.
+  `editable_fields` / `locked_fields` list what may be submitted vs assignment-owned / locked.
 - **`list_options`** (`GET /profile/agents/{da_id}`): the fixed limits of the list and file forms only:
   `passout_year {min, max}`, `certificate {extensions, max_bytes, max_per_record}`, `photo {extensions,
   max_bytes}`. The `education_level` and `relationship` code lists are no longer in it.
@@ -132,16 +130,21 @@ Nobody edits the register from DA Services directly. A change to an existing DA 
 | `Approved` | Final approval in DA Services; registry sync deferred |
 | `Rejected`, `Cancelled` | Final |
 
-A field can be in one open request at a time (`Pending`, or `Approved` until `applied_at` / registry approval): a second request may change other fields of the same section, not the same field; the four location levels travel together. Every step is in the audit log (`profile_change_requested`, `profile_change_decided`, `profile_change_registry_result`, `profile_change_cancelled`), and the DA is told what really happened.
+A field can be in one open request at a time (`Pending`, or `Approved` until `applied_at` / registry approval): a second request may change other fields of the same section, not the same field. Every step is in the audit log (`profile_change_requested`, `profile_change_decided`, `profile_change_registry_result`, `profile_change_cancelled`), and the DA is told what really happened.
 
-### Fields (`services/profile_fields.py`)
+`POST /profile/change-requests` does **not** call registry `get_da`: FE supplies `old`/`new`; the target DA-ID comes from `User.username`, and a Supervisor’s Woreda scope is checked from the DA Hierarchy node plus User Permissions. Approve / Reject / Cancel are Desk Workflow / Approvals only.
+
+### Fields (`services/profile_fields.py`) — PCR-submittable scalars
+
+Only these scalars may be edited via profile change-requests. Geo and `reports_to` are assignment-owned (not PCR-editable); they still appear on profile **read**.
 
 | Section | Request fields | Registry fields | Checks in DA Services |
 | --- | --- | --- | --- |
-| Contact, `da_contact_section_04` | `mobile`, `telegram`, `alternate_mobile`, `email`, `home_address` | `mobile_number`, `telegram_number`, `alternate_number`, `email`, `address_line_1` | Ethiopian phone as the registry takes it, landlines too (`^(\+251\|0)?[1-9][0-9]{8}$`), email, address one line of 100 |
-| Qualifications, `da_service_section_02` ("Position and reporting" in the registry) | `position`, `specialisation`, `joined_date`, `reports_to` | `position`, `specialisation`, `joined_date`, `reports_to` | Master Data lists `DA_POSITION`, `DA_SPECIALISATION`; date `YYYY-MM-DD`, not in the future. `specialisation` for `DEVELOPMENT_AGENT` and `SENIOR_DA` only. `reports_to`: a DA-ID (`DA-…`) of an active person, not the DA, posted in the DA's Woreda or Zone; asked by the DA's Supervisor only, never in a DA's own request; not for `ADMIN`. The education level is not here: the registry refuses `education_level` on this section and copies it from the main education record |
-| Identity, `da_identity_section_01` | `prefix`, `first_name`, `father_name`, `grandfather_name`, `fayda_id`, `gender`, `marital_status`, `birth_month_ec`, `birth_year_ec` | `prefix`, `first_name`, `middle_name`, `last_name`, `foundational_id`, `gender`, `marital_status`, `birth_month_ec`, `birth_year_ec` | Lists `PREFIX`, `GENDER`, `MARITAL_STATUS`; Fayda ID 16 digits; names Latin or Ethiopic letters, spaces, apostrophes and hyphens, 100 at most (the registry's rule); month 1-13. A change of a name or the Fayda ID needs a reason of at least 10 characters |
-| Location, `da_location_section_03` | `region`, `zone`, `woreda`, `kebele` (Master Data codes, all four) | `geo_lowest_level_value_id`, `geo_code_hierarchy_json` | Each level a child of the one above in Master Data |
+| Contact, `da_contact_section_04` | `mobile`, `telegram`, `email` | `mobile_number`, `telegram_number`, `email` | Ethiopian phone as the registry takes it (`^(\+251\|0)?[1-9][0-9]{8}$`), email |
+| Qualifications, `da_service_section_02` | `specialisation` | `specialisation` | Master Data list `DA_SPECIALISATION` |
+| Identity, `da_identity_section_01` | `marital_status` | `marital_status` | Master Data list `MARITAL_STATUS` |
+
+Locked on profile edit (assignment / registry-owned; still returned on GET profile): `reports_to`, `region`, `zone`, `woreda`, `kebele`, plus other non-editable contact/identity/qual extras (`alternate_mobile`, `home_address`, `position`, `joined_date`, names, Fayda, gender, birth EC, …).
 
 ### List and file sections (`services/profile_lists.py`)
 
@@ -154,11 +157,11 @@ Same `POST /profile/change-requests` shape for every section (`section` + parent
 | Certificates | `add` / `update` / `delete` | `certificates:<record_id>`; `new.document_id` (+ title/…) from `/profile/uploads` | `document_id` + `title` on add; file size/type checked at upload |
 | Photo | `set` / `delete` | `photo`; `new.document_id` from upload, or `null` on delete | `document_id` on set; file size/type checked at upload |
 
-Contact / Qualifications / Identity / Location use parent `action: update` and one or more scalar properties in `changes` (Location must include all four geo levels). Format/code checks apply to `new` only. Master Data / registry refusals for list codes stay at sync (or when FE already validated).
+Contact / Qualifications / Identity use parent `action: update` and one or more of the PCR-submittable scalar properties in `changes`. Format/code checks apply to `new` only. Master Data / registry refusals for list codes stay at sync (or when FE already validated).
 
-### Location changes
+### Location and reports_to
 
-The chain is built from Master Data with the sender's token, never hard-coded: one entry per level from the country down (`level`, `level_id`, `level_mnemonic`, `level_value_id`, `level_value_mnemonic`) plus `lowest_level_value_id`; it is rebuilt when a registry push runs. The registry derives the names and flat codes itself. After the registry has applied a location change, the new Woreda's Supervisors are notified; DA Services ends the DA's DA RBAC Assignment (kept as history) and starts a new one with the new Region / Zone / Woreda codes. Kebele Assignments are not changed: the Administrator who approved is notified to review them. The move of the grant is all or nothing; if it fails the request stays `Approved` with `local_sync_state = Failed` and `local_sync_error`, and the Administrator is told. Until the registry re-derives the flat columns on Dev, the profile reads the location from `geo_code_hierarchy_json` first.
+`Location` and `reports_to` are **not** accepted on `POST /profile/change-requests`. Region / zone / woreda / kebele and reporting line are updated through the assignment / hierarchy flows. Deferred registry helpers for historically Approved Location PCRs may remain in code; new Location PCR submits are rejected.
 
 ## Bulk import
 

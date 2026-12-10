@@ -104,8 +104,8 @@ class LifecycleOutcome:
 
 @dataclass(frozen=True)
 class ProfileUpdate:
-	"""A change to a DA's profile, approved in DA Services by the Supervisor and then the
-	Administrator (FSD 3.7). ``changes`` keys are mapper.PROFILE_FIELDS keys."""
+	"""A change to a DA's profile, approved once via Desk Workflow / Approvals (FSD 3.7).
+	``changes`` keys are mapper.PROFILE_FIELDS keys."""
 
 	da_id: str
 	changes: dict  # registry field name -> new value

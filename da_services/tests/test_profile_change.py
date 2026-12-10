@@ -160,6 +160,22 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		for region in ("ET03", "ET04"):
 			_grant(ADMIN, C.ROLE_ADMIN, region_scope=region)
 		_grant(SUP_ADMIN, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
+		# Submit scope reads Woreda from DA Hierarchy (not registry get_da).
+		ensure_root()
+		self._ensure_hierarchy(
+			DA1,
+			full_name="Abebe Bekele",
+			region="ET04",
+			zone="ET04-Z01",
+			woreda="ET04-W01",
+			kebele="ET04-W01-K03",
+		)
+		self._ensure_hierarchy(
+			DA4,
+			full_name="Hana Girma",
+			region="ET03",
+			woreda="ET03-W02",
+		)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		frappe.local.request = None
 
@@ -226,6 +242,12 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		with patch.object(MockDARegistryClient, "attribute_values") as master_data:
 			d = api.agent_profile("DA-000001")["data"]
 		master_data.assert_not_called()
+		self.assertEqual(
+			sorted(d["editable_fields"]),
+			["email", "marital_status", "mobile", "specialisation", "telegram"],
+		)
+		self.assertIn("reports_to", d["locked_fields"])
+		self.assertIn("woreda", d["locked_fields"])
 		spec = d["fields"]["specialisation"]
 		# the list is named, its options are read by the screen from Master Data
 		self.assertEqual(spec["master_data_list"], "DA_SPECIALISATION")
@@ -236,23 +258,46 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			(d["profile"]["specialisation"], d["profile"]["position"]),
 			("CROP_PRODUCTION", "DEVELOPMENT_AGENT"),
 		)
-		# the education level is read only: it follows the main education record
+		# geo / reports_to stay on the read profile but are not PCR-editable catalog fields
+		self.assertNotIn("woreda", d["fields"])
+		self.assertEqual(d["profile"]["woreda"], "ET04-W01")
 		self.assertNotIn("education_tier", d["fields"])
 		self.assertEqual((d["profile"]["education_tier"], d["profile"]["passout_year"]), ("DIPLOMA", 2011))
-		# the forms' fixed limits stay; the code lists are not served here
 		self.assertEqual(set(d["list_options"]), {"passout_year", "certificate", "photo"})
 		self.assertEqual(d["fields"]["mobile"]["current"], "+251911000001")
-		self.assertEqual(
-			(d["fields"]["woreda"]["current"], d["fields"]["woreda"]["current_label"]), ("ET04-W01", None)
-		)
-		# where the profile shows the field under another name
 		keys = {name: f["profile_key"] for name, f in d["fields"].items()}
-		self.assertEqual(
-			(keys["telegram"], keys["alternate_mobile"], keys["joined_date"], keys["prefix"], keys["mobile"]),
-			("telegram_number", "alternate_number", "joined_at", "salutation", "mobile"),
-		)
+		self.assertEqual(keys["telegram"], "telegram_number")
+		self.assertEqual(keys["mobile"], "mobile")
 		for name, key in keys.items():
 			self.assertIn(key, d["profile"], name)
+
+	def _ensure_hierarchy(self, user, *, full_name, region=None, zone=None, woreda=None, kebele=None):
+		frappe.set_user("Administrator")
+		# Hierarchy full_name is fetch_from User; set the User display name first.
+		frappe.db.set_value("User", user, "full_name", full_name)
+		existing = frappe.db.get_value("DA Hierarchy", {"user": user}, "name")
+		if existing:
+			doc = frappe.get_doc("DA Hierarchy", existing)
+			doc.region = region
+			doc.zone = zone
+			doc.woreda = woreda
+			doc.kebele = kebele
+			doc.save(ignore_permissions=True)
+			frappe.db.set_value("DA Hierarchy", existing, "full_name", full_name)
+			return
+		doc = frappe.get_doc(
+			{
+				"doctype": "DA Hierarchy",
+				"user": user,
+				"region": region,
+				"zone": zone,
+				"woreda": woreda,
+				"kebele": kebele,
+				"parent_da_hierarchy": ROOT,
+			}
+		)
+		doc.insert(ignore_permissions=True, ignore_links=True)
+		frappe.db.set_value("DA Hierarchy", doc.name, "full_name", full_name)
 
 	def _delete_node(self, user):
 		frappe.set_user("Administrator")
@@ -261,17 +306,10 @@ class TestProfileChangeRequest(IntegrationTestCase):
 
 	def test_reports_to_comes_from_the_da_hierarchy_without_a_registry_call(self):
 		MockDARegistryClient.shared()._records["DA-000001"]["reports_to"] = "DA-000004"
-		ensure_root()  # a fresh site has no root yet, and a node needs a group to sit under
-		frappe.get_doc(
-			{
-				"doctype": "DA Hierarchy",
-				"user": DA4,  # the user bound to DA-000004
-				"full_name": "Hana Girma",
-				"designation": "SUPERVISOR",
-				"parent_da_hierarchy": ROOT,
-			}
-		).insert(ignore_permissions=True, ignore_links=True)
-		self.addCleanup(self._delete_node, DA4)
+		frappe.set_user("Administrator")
+		node = frappe.get_doc("DA Hierarchy", {"user": DA4})
+		node.designation = "SUPERVISOR"
+		node.save(ignore_permissions=True)
 		frappe.db.commit()  # nosemgrep
 		frappe.set_user(SUP)
 		with patch.object(
@@ -287,7 +325,8 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			),
 			("DA-000004", "Hana Girma", "SUPERVISOR"),
 		)
-		self.assertEqual(p["fields"]["reports_to"]["current_label"], "Hana Girma")
+		self.assertNotIn("reports_to", p["fields"])
+		self.assertIn("reports_to", p["locked_fields"])
 
 	# -- submit ---------------------------------------------------------------------------
 
@@ -300,12 +339,12 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			{"section": "Contact", "action": "update", "changes": [_chg("salary", None, "1")]},
 			{"section": "Contact", "action": "update", "changes": []},
 			{"section": "Contact", "action": "update", "changes": [_chg("email", None, "not-an-email")]},
-			{"section": "Contact", "action": "update", "changes": [_chg("home_address", None, "x" * 101)]},
 			{
 				"section": "Contact",
 				"action": "update",
-				"changes": [_chg("home_address", None, "House 12\nKebele 03")],
+				"changes": [_chg("alternate_mobile", None, "+251911000222")],
 			},
+			{"section": "Contact", "action": "update", "changes": [_chg("home_address", None, "House 12")]},
 			{"section": "Contact", "action": "update", "changes": [_chg("mobile", None, "12345")]},
 			{
 				"section": "Contact",
@@ -318,37 +357,36 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			{
 				"section": "Identity",
 				"action": "update",
-				"changes": [_chg("fayda_id", None, "123456789012")],
+				"changes": [_chg("fayda_id", None, "1234567890123456")],
 				"reason": "Typo on the card",
 			},
 			{
 				"section": "Identity",
 				"action": "update",
-				"changes": [_chg("fayda_id", None, "1234567890123456")],
-				"reason": "typo",
-			},
-			{
-				"section": "Identity",
-				"action": "update",
-				"changes": [_chg("first_name", None, "Abebe2")],
+				"changes": [_chg("first_name", None, "Abebe")],
 				"reason": "Spelling on the Fayda card",
 			},
-			{"section": "Identity", "action": "update", "changes": [_chg("birth_month_ec", None, "14")]},
+			{"section": "Identity", "action": "update", "changes": [_chg("gender", None, "MALE")]},
+			{"section": "Identity", "action": "update", "changes": [_chg("marital_status", None, "Unknown")]},
 			{
 				"section": "Qualifications",
 				"action": "update",
-				"changes": [_chg("joined_date", None, "2999-01-01")],
+				"changes": [_chg("position", None, "SENIOR_DA")],
 			},
 			{
 				"section": "Qualifications",
 				"action": "update",
-				"changes": [_chg("joined_date", None, "01/09/2019")],
+				"changes": [_chg("reports_to", None, "DA-000004")],
 			},
-			{"section": "Identity", "action": "update", "changes": [_chg("gender", None, "Unknown")]},
 			{
 				"section": "Location",
 				"action": "update",
-				"changes": [_chg("kebele", None, "ET04-W01-K05")],
+				"changes": [
+					_chg("region", None, "ET04"),
+					_chg("zone", None, "ET04-Z01"),
+					_chg("woreda", None, "ET04-W01"),
+					_chg("kebele", None, "ET04-W01-K05"),
+				],
 			},
 			{"section": "Payroll", "action": "update", "changes": [_chg("mobile", None, "+251911999888")]},
 			{"section": "Photo", "action": "add", "changes": [_chg("photo", None, {"document_id": "x"})]},
@@ -357,6 +395,13 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			out = api.submit(user_id=DA1, **body)
 			self._error(out, 400)
 		self.assertEqual(frappe.db.count(PCR, {"da_id": ("in", TEST_DAS)}), 0)
+
+	def test_submit_does_not_call_registry_get_da(self):
+		frappe.set_user(SUP)
+		with patch.object(MockDARegistryClient, "get_da") as get_da:
+			out = api.submit(**_contact())
+		self.assertEqual(out["status"], "success", out)
+		get_da.assert_not_called()
 
 	def test_an_administrator_cannot_send_a_request(self):
 		# An OAN Administrator has create on the doctype but supervises no Woreda, so the
@@ -416,16 +461,16 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			SUP,
 			section="Qualifications",
 			action="update",
-			changes=[_chg("position", "DEVELOPMENT_AGENT", "SENIOR_DA")],
-			reason="Promoted",
+			changes=[_chg("specialisation", "CROP_PRODUCTION", "LIVESTOCK")],
+			reason="Reassigned specialisation",
 			user_id=DA1,
 		)
 		self.assertEqual(out["status"], "success", out)
 		r = out["data"]
 		self.assertEqual(r["status"], PENDING)
 		self.assertEqual((r["da_id"], r["section"], r["action"]), ("DA-000001", "Qualifications", "update"))
-		self.assertEqual(r["changes"][0]["property"], "position")
-		self.assertEqual(r["changes"][0]["new"], "SENIOR_DA")
+		self.assertEqual(r["changes"][0]["property"], "specialisation")
+		self.assertEqual(r["changes"][0]["new"], "LIVESTOCK")
 		self.assertTrue(any("requested" in t.lower() for t in self._notified(DA1)))
 		# An Administrator approves on Desk. Nothing is pushed to the registry on the decision.
 		d = self._set_status(ADMIN, r["name"], APPROVED)

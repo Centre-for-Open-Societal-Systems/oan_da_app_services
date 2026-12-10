@@ -62,8 +62,12 @@
       "value": "+251911223344"
     },
     {
-      "key": "new_alternate_mobile",
-      "value": "+251911556677"
+      "key": "new_email",
+      "value": "da+edit@example.com"
+    },
+    {
+      "key": "new_specialisation",
+      "value": "LIVESTOCK"
     },
     {
       "key": "change_reason",
@@ -723,10 +727,10 @@
                 "change-requests"
               ]
             },
-            "description": "FE-owned Contact update: section + action + changes[{property,old,new}]. Creates Pending PCR. Decide via Desk Workflow / Approvals. Registry sync is deferred.",
+            "description": "FE-owned Contact update (mobile/telegram/email only). Creates Pending PCR. Decide via Desk Workflow / Approvals. No registry get_da on submit. Registry sync is deferred.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" },\n    { \"property\": \"alternate_mobile\", \"old\": null, \"new\": \"{{new_alternate_mobile}}\" }\n  ]\n}",
+              "raw": "{\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" },\n    { \"property\": \"email\", \"old\": null, \"new\": \"{{new_email}}\" }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -743,7 +747,7 @@
                   "const n = String(Date.now()).slice(-8);",
                   "pm.collectionVariables.set('client_op_id', 'postman-da-' + Date.now());",
                   "pm.collectionVariables.set('new_telegram', '+251912' + n);",
-                  "pm.collectionVariables.set('new_alternate_mobile', '+251913' + n);"
+                  "pm.collectionVariables.set('new_email', 'da+' + n + '@example.com');"
                 ]
               }
             },
@@ -1489,7 +1493,7 @@
                 "{{da_id}}"
               ]
             },
-            "description": "The DA's registry record, the editable fields per section and the DA's open requests. can_request is true for a Supervisor of the DA's Woreda. Coded values are Master Data codes (profile.position: SENIOR_DA). fields.<name> gives section, kind, master_data_list (the list of a coded field), note_required, profile_key and current (the code); it carries no options: read the list with 2.7b. list_options holds the fixed form limits only (passout_year, certificate, photo). reports_to_name and reports_to_position come from the DA Hierarchy node of the user bound to that DA-ID (null when there is none). A change sent to the registry is asked about at most once a minute from this call; 1.5 always asks."
+            "description": "The DA's registry record, PCR-editable fields (mobile, telegram, email, specialisation, marital_status), locked_fields (geo/reports_to and other non-editable), and open requests. can_request is true for a Supervisor of the DA's Woreda. Coded values are Master Data codes. reports_to_name and reports_to_position come from the DA Hierarchy (read-only). A change sent to the registry is asked about at most once a minute from this call; 1.5 always asks."
           },
           "event": [
             {
@@ -2518,10 +2522,7 @@
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
                   "    }",
-                  "}",
-                  "save('education_level', q0.education_level);",
-                  "if (q0.passout_year != null) save('old_passout_year', q0.passout_year);",
-                  "save('photo_document_id', p.photo_document_id || (p.photo || {}).document_id);"
+                  "}"
                 ]
               }
             }
@@ -2872,10 +2873,7 @@
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
                   "    }",
-                  "}",
-                  "save('education_level', q0.education_level);",
-                  "if (q0.passout_year != null) save('old_passout_year', q0.passout_year);",
-                  "save('photo_document_id', p.photo_document_id || (p.photo || {}).document_id);"
+                  "}"
                 ]
               }
             }
@@ -2918,10 +2916,10 @@
                 "change-requests"
               ]
             },
-            "description": "Qualifications update reports_to (Supervisor only). FE-owned old/new.",
+            "description": "Qualifications update specialisation (PCR-editable). reports_to / Location are assignment-owned, not accepted here. FE-owned old/new; no registry get_da on submit.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Qualifications\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"reports_to\", \"old\": \"{{reports_to}}\", \"new\": \"{{new_reports_to}}\" }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Qualifications\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"specialisation\", \"old\": \"{{specialisation}}\", \"new\": \"{{new_specialisation}}\" }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2935,7 +2933,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.collectionVariables.set('client_op_id', 'postman-' + Date.now());"
+                  "pm.collectionVariables.set('client_op_id', 'postman-' + Date.now());",
+                  "if (!pm.collectionVariables.get('new_specialisation')) {",
+                  "  pm.collectionVariables.set('new_specialisation', 'LIVESTOCK');",
+                  "}"
                 ]
               }
             },
@@ -2950,13 +2951,10 @@
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
                   "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
-                  "    pm.test('Has change_items', function () {",
-                  "        pm.expect(d.change_items).to.be.an('array').that.is.not.empty;",
+                  "    pm.test('Has changes', function () {",
+                  "        pm.expect(d.changes).to.be.an('array').that.is.not.empty;",
                   "    });",
-                  "}",
-                  "save('education_level', q0.education_level);",
-                  "if (q0.passout_year != null) save('old_passout_year', q0.passout_year);",
-                  "save('photo_document_id', p.photo_document_id || (p.photo || {}).document_id);"
+                  "}"
                 ]
               }
             }

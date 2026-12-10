@@ -501,8 +501,9 @@ Coded fields of a DA record (`salutation`, `gender`, `marital_status`, `educatio
 `AGENT_PROFILE {name, role, agentId, location, email, phone, joinedOn, status}`; `AGENT_STATS {yearsOfService,
 serviceSince, kebelesAssigned, kebeles, certifications, certificationsPending}`; `LEARNING_SUMMARY {completed,
 assigned, certificationsCurrent, note, agrilearnUrl}` (read-only from Agrilearn). Demographics: locked
-(`firstName, lastName, dob, gender, idType, idNumber`, "verified via Fayda"), editable (`mobile`, `email`,
-`language`, `photo`) → "sent to your Woreda supervisor for approval". Dependents `{name, relationship (Spouse |
+(`firstName, lastName, dob, gender, idType, idNumber`, "verified via Fayda"), editable PCR scalars
+(`mobile`, `telegram`, `email`, `marital_status`, `specialisation`) plus list/file sections; geo /
+`reports_to` are assignment-owned. Dependents `{name, relationship (Spouse |
 Son | Daughter | Parent | Sibling | Other), dateOfBirth, status (Verified | Pending approval)}`. Certificates
 `{title, status (verified | auto | pending), issuer, fileMeta, url}`; upload `{source external/agrilearn, file,
 name, organisation, type (Professional certification | Academic qualification | Training completion | Licence /
@@ -516,7 +517,7 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 | Photo, Education & Professional records (certificates), family members | `GET /profile/my_profile` (`photo`, `qualifications[]` with the `name` and `document_id` of each certificate, `family_members[]`); the link to a certificate, when the DA opens it: `GET /profile/documents/{document_id}` | DA Registry (#66) |
 | Upload certificate / photo file | `POST /profile/uploads` multipart `file` → `{document_id, file_name, url?}` (DA Registry document store; not attached to the DA yet) | DA Registry |
 | Change photo, education records, certificates, family members | `POST /profile/change-requests` JSON `{section, action, changes[{property,old,new}], reason?, user_id?}`. Family update/delete: `property: family` + `record_id` in old/new. Cert/photo: put `document_id` from `/profile/uploads` in `new`. → `Pending` → Desk Workflow/Approvals. Preview: `GET /profile/documents/{document_id}`. Pending/verified list: `GET /profile/certificates` | ours: DA Profile Change Request, DA Certificate |
-| Edit profile (Contact incl. home address, Qualifications, Identity, Location) | Same `POST /profile/change-requests` with `action: update` and FE-owned `changes[{property,old,new}]` → `Pending` → Desk Workflow/Approvals. Registry sync not on approve (`docs/da-registry-integration.md`). Storage: `user` + fetched `da_id` + parent `section`/`action` + child `change_items`. Officer names the DA with `user_id` (User.name). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
+| Edit profile (Contact: mobile/telegram/email; Qualifications: specialisation; Identity: marital_status) | Same `POST /profile/change-requests` with `action: update` and FE-owned `changes[{property,old,new}]` → `Pending` → Desk Workflow/Approvals. No registry `get_da` on submit. Location / reports_to not editable here (assignments). Registry sync not on approve (`docs/da-registry-integration.md`). Officer names the DA with `user_id` (User.name). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
 | Certificates | `GET /profile/certificates`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
 | Leave | `GET /profile/leave` → balances + history; `POST /profile/leave-requests {leave_type, from_date, to_date, reason, coverage}` | ours: DA Leave Balance, DA Leave Request (6.3) |

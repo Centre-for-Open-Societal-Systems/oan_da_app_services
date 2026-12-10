@@ -23,14 +23,13 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import get_datetime, now_datetime, time_diff_in_seconds, today
+from frappe.utils import get_datetime, now_datetime, time_diff_in_seconds
 
 from da_services.da_services.doctype.da_profile_change_request.da_profile_change_request import (
 	APPROVED,
 	CANCELLED,
 	OPEN_STATES,
 	PENDING,
-	PENDING_STATES,
 	REJECTED,
 )
 from da_services.integrations.da_registry.client import (
@@ -48,7 +47,6 @@ from da_services.services.profile_lists import diff_from_doc, request_section
 from da_services.utils import audit
 
 DOCTYPE = "DA Profile Change Request"
-DECISIONS = {"Approve": APPROVED, "Reject": REJECTED}
 # A profile view asks the registry about a sent change at most this often (per request).
 REGISTRY_CHECK_INTERVAL_SECONDS = 60
 
@@ -205,25 +203,10 @@ def serialize_many(rows) -> list[dict]:
 
 
 def _actions(row: dict) -> dict:
-	"""What this caller may do with the request now (hints for the screen; DocPerm still owns the act)."""
-	can_write = frappe.has_permission(DOCTYPE, "write", user=frappe.session.user)
-	pending = row.get("status") in PENDING_STATES
+	"""Owner-cancel hint only. Approve / Reject / Cancel transitions belong to Desk Workflow."""
 	own = row.get("owner") == frappe.session.user
-	can_decide = pending and can_write and not own
-	return {
-		"can_decide": can_decide,
-		"allowed_decisions": list(DECISIONS) if can_decide else [],
-		"can_cancel": own and pending,
-		"can_retry": False,
-		"can_close": False,
-		"can_sync_local": can_write
-		and _local_update_failed(row.get("status"), row.get("section"), row.get("local_sync_state")),
-	}
-
-
-def _local_update_failed(status, section, local_sync_state) -> bool:
-	"""An approved location change whose DA Services follow-up (the grant move) failed."""
-	return status == APPROVED and section == "Location" and local_sync_state == "Failed"
+	pending = row.get("status") == PENDING
+	return {"can_cancel": own and pending}
 
 
 def _named_da(target: str) -> DAReference:
@@ -339,14 +322,12 @@ def _profile_view(ref: DAReference) -> dict:
 		profile["photo"] = _document_url(ref.photo_document_id)
 	profile["reports_to_name"], profile["reports_to_position"] = _reports_to_person(ref.reports_to)
 	fields = profile_fields.catalog(ref)
-	fields["reports_to"]["current_label"] = profile["reports_to_name"]
 	return {
 		"profile": profile,
 		"editable_fields": sorted(profile_fields.FIELDS),
 		"fields": fields,
-		"note_min_length": profile_fields.NOTE_MIN_LENGTH,
 		"list_options": profile_lists.form_options(),
-		"locked_fields": [],
+		"locked_fields": list(profile_fields.LOCKED_FIELDS),
 		"pending_requests": _open_requests(ref.da_id),
 	}
 
@@ -453,9 +434,11 @@ def document_link(document_id: str, *, da_id: str | None = None) -> dict:
 
 
 def _supervises(woreda: str | None) -> bool:
-	"""Level-1 decider for this Woreda: a User Permission on exactly this DA Woreda.
+	"""Whether the caller has a User Permission on exactly this DA Woreda (submit scope).
+
 	Explicit, not "no User Permission at all": a user with none (an Administrator) would
-	otherwise cover every Woreda and could give level 1 in place of the Supervisor."""
+	otherwise cover every Woreda. Desk Workflow / Approvals own Approve and Reject.
+	"""
 	if not woreda:
 		return False
 	allowed = frappe.permissions.get_user_permissions(frappe.session.user).get("DA Woreda", [])
@@ -531,8 +514,9 @@ def submit_change_request(
 ) -> dict:
 	"""Create one Pending PCR from FE-owned ``section`` + ``action`` + ``changes[{property,old,new}]``.
 
-	Does not call the registry to derive current values. With ``user_id``: Supervisor of that
-	User's Woreda (``da_id`` from ``User.username``). Without: the signed-in DA's own record.
+	Does not call the registry (no ``get_da``). FE supplies ``old`` / ``new``. With ``user_id``:
+	Supervisor of that User's Woreda (``da_id`` from ``User.username``, scope from DA Hierarchy).
+	Without: the signed-in DA's own record.
 	"""
 	client_op_id, done = _reuse_client_op(client_op_id)
 	if done:
@@ -540,6 +524,11 @@ def submit_change_request(
 
 	section = (section or "").strip()
 	action = (action or "").strip().lower()
+	if section == "Location":
+		frappe.throw(
+			_("Location is not editable via profile change requests; use assignments."),
+			frappe.ValidationError,
+		)
 	if section not in ALL_SECTIONS:
 		frappe.throw(
 			_("Unknown section: {0}. Use one of {1}.").format(section, ", ".join(ALL_SECTIONS)),
@@ -553,24 +542,39 @@ def submit_change_request(
 	if not isinstance(changes, list) or not changes:
 		frappe.throw(_("changes must be a non-empty array."), frappe.ValidationError)
 
+	da_id = _resolve_submit_da_id(user_id)
+	normalized = _validate_fe_changes(
+		section=section,
+		action=action,
+		changes=changes,
+	)
+	return _submit(da_id, section, action, normalized, reason, client_op_id)
+
+
+def _resolve_submit_da_id(user_id: str | None) -> str:
+	"""DA-ID for a PCR submit, from local User (+ hierarchy Woreda for Supervisor), no registry."""
 	target_user = (user_id or "").strip()
-	da_id = None
 	if target_user:
+		if not frappe.db.exists("User", target_user):
+			raise frappe.DoesNotExistError(_("User {0} was not found.").format(target_user))
 		da_id = (frappe.db.get_value("User", target_user, "username") or "").strip()
 		if not da_id:
 			raise frappe.DoesNotExistError(
 				_("User {0} is not linked to a DA Registry record.").format(target_user)
 			)
-	ref = _target(da_id)
-	normalized = _validate_fe_changes(
-		section=section,
-		action=action,
-		changes=changes,
-		reason=reason,
-		ref=ref,
-		as_supervisor=bool(target_user),
-	)
-	return _submit(ref, section, action, normalized, reason, client_op_id)
+		woreda = frappe.db.get_value("DA Hierarchy", {"user": target_user}, "woreda")
+		if not _supervises(woreda):
+			frappe.throw(
+				_("DA {0} is not posted in your Woreda.").format(da_id),
+				frappe.PermissionError,
+			)
+		return da_id.upper() if da_id.upper().startswith("DA-") else da_id
+
+	own_id = (frappe.db.get_value("User", frappe.session.user, "username") or "").strip()
+	# Own-profile PCR is for a DA whose username is the DA-ID; officers use user_id.
+	if not own_id or not own_id.upper().startswith("DA-"):
+		raise frappe.DoesNotExistError(_("Your account is not linked to a DA Registry record."))
+	return own_id.upper()
 
 
 def _validate_fe_changes(
@@ -578,9 +582,6 @@ def _validate_fe_changes(
 	section: str,
 	action: str,
 	changes: list,
-	reason: str | None,
-	ref: DAReference,
-	as_supervisor: bool,
 ) -> list[dict]:
 	"""Structural / format checks on FE ``changes``; returns normalised ``[{property, old, new}]``."""
 	_check_section_action(section, action)
@@ -600,9 +601,7 @@ def _validate_fe_changes(
 		seen.add(prop)
 		old, new = raw.get("old"), raw.get("new")
 		if section in profile_fields.SECTIONS:
-			old, new = _validate_scalar_change(
-				section, prop, old, new, reason=reason, client=client, ref=ref, as_supervisor=as_supervisor
-			)
+			old, new = _validate_scalar_change(section, prop, old, new, client=client)
 		elif section == profile_lists.SECTION_RECORDS:
 			_validate_record_change(action, prop, old, new)
 		elif section == profile_lists.SECTION_FAMILY:
@@ -612,15 +611,6 @@ def _validate_fe_changes(
 		else:
 			_validate_photo_change(action, prop, old, new)
 		out.append({"property": prop, "old": old, "new": new})
-	if section == "Location":
-		missing = [level for level in profile_fields.GEO_LEVELS if level not in seen]
-		if missing:
-			frappe.throw(
-				_("A location change needs region, zone, woreda and kebele; missing: {0}.").format(
-					", ".join(missing)
-				),
-				frappe.ValidationError,
-			)
 	return out
 
 
@@ -645,17 +635,7 @@ def _check_section_action(section: str, action: str) -> None:
 		frappe.throw(_("action set is only valid for Photo."), frappe.ValidationError)
 
 
-def _validate_scalar_change(
-	section: str,
-	prop: str,
-	old,
-	new,
-	*,
-	reason: str | None,
-	client,
-	ref: DAReference,
-	as_supervisor: bool,
-):
+def _validate_scalar_change(section: str, prop: str, old, new, *, client):
 	spec = profile_fields.FIELDS.get(prop)
 	if not spec or spec.section != section:
 		frappe.throw(
@@ -664,36 +644,11 @@ def _validate_scalar_change(
 		)
 	if new is None or (isinstance(new, str) and not new.strip()):
 		frappe.throw(_("{0} cannot be empty.").format(prop), frappe.ValidationError)
-	if prop == "reports_to" and not as_supervisor:
-		frappe.throw(
-			_("Only the DA's Supervisor can ask to change whom the DA reports to."),
-			frappe.ValidationError,
-		)
-	if section == "Location":
-		text = profile_fields._text(new)
-		if not text:
-			frappe.throw(_("{0} cannot be empty.").format(prop), frappe.ValidationError)
-		new = text
-	elif prop == "reports_to":
-		da_id = profile_fields._text(new).upper()
-		if not profile_fields._DA_ID_RE.match(da_id):
-			frappe.throw(_("reports_to must be a DA-ID such as DA-1234567890."), frappe.ValidationError)
-		if da_id == ref.da_id.upper():
-			frappe.throw(_("A DA cannot report to themselves."), frappe.ValidationError)
-		new = da_id
-	else:
-		try:
-			new, _label = profile_fields._check_value(prop, spec, new, client)
-		except profile_fields.InvalidProfileChange as exc:
-			exc.field = exc.field or prop
-			raise
-	if spec.note_required and len(profile_fields._text(reason)) < profile_fields.NOTE_MIN_LENGTH:
-		frappe.throw(
-			_("A change of {0} needs a reason of at least {1} characters.").format(
-				prop, profile_fields.NOTE_MIN_LENGTH
-			),
-			frappe.ValidationError,
-		)
+	try:
+		new, _label = profile_fields._check_value(prop, spec, new, client)
+	except profile_fields.InvalidProfileChange as exc:
+		exc.field = exc.field or prop
+		raise
 	return old, new
 
 
@@ -793,23 +748,8 @@ def _validate_photo_change(action: str, prop: str, old, new) -> None:
 		frappe.throw(_("Photo set needs new.document_id (upload the file first)."), frappe.ValidationError)
 
 
-def _target(da_id: str | None) -> DAReference:
-	"""The DA a request is about, checked for scope.
-
-	Named ``da_id``: the caller must supervise that DA's Woreda. Omitted: the signed-in
-	user's own DA record (self-service).
-	"""
-	target = (da_id or "").strip()
-	if not target:
-		return _own_da()
-	ref = _named_da(target)
-	if not _supervises(ref.woreda):
-		frappe.throw(_("DA {0} is not posted in your Woreda.").format(ref.da_id), frappe.PermissionError)
-	return ref
-
-
 def _submit(
-	ref: DAReference,
+	da_id: str,
 	section: str,
 	action: str,
 	changes: list[dict],
@@ -824,7 +764,7 @@ def _submit(
 		existing = frappe.db.get_value(DOCTYPE, {"client_op_id": client_op_id}, "name")
 		if existing:
 			return serialize_submit(frappe.get_doc(DOCTYPE, existing))
-	out = _create_request(ref, section, action, changes, reason, client_op_id)
+	out = _create_request(da_id, section, action, changes, reason, client_op_id)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	return out
 
@@ -976,7 +916,7 @@ def _lock_keys_from_doc(doc) -> set[str]:
 
 
 def _create_request(
-	ref: DAReference,
+	da_id: str,
 	section: str,
 	action: str,
 	changes: list[dict],
@@ -985,12 +925,11 @@ def _create_request(
 ) -> dict:
 	# One open request per property (or family member): a new request may change other
 	# properties, never one that is already in an open request (Pending, or Approved until
-	# the registry applies it). The four location levels travel together, so Location is one
-	# property set.
+	# the registry applies it).
 	props = _lock_keys(section, changes)
 	for name in frappe.get_all(
 		DOCTYPE,
-		filters={"da_id": ref.da_id, "status": ("in", list(OPEN_STATES))},
+		filters={"da_id": da_id, "status": ("in", list(OPEN_STATES))},
 		pluck="name",
 		order_by="creation asc",
 	):
@@ -1001,12 +940,12 @@ def _create_request(
 			raise OpenRequestExists(
 				_(
 					"DA {0} already has an open change request for {1} ({2}: {3}). It must be finished first."
-				).format(ref.da_id, ", ".join(taken), open_request.name, label)
+				).format(da_id, ", ".join(taken), open_request.name, label)
 			)
 
-	user = _user_for_da_id(ref.da_id)
+	user = _user_for_da_id(da_id)
 	if not user:
-		frappe.throw(_("No User is linked to DA-ID {0}.").format(ref.da_id), frappe.ValidationError)
+		frappe.throw(_("No User is linked to DA-ID {0}.").format(da_id), frappe.ValidationError)
 	doc = frappe.get_doc(
 		{
 			"doctype": DOCTYPE,
@@ -1239,130 +1178,9 @@ def _mark_applied(doc) -> None:
 		details={"outcome": "applied", "change_request_id": doc.registry_reference},
 	)
 	profile_lists.after_applied(doc)
-	if request_section(doc) == "Location":
-		_follow_transfer(doc)
-
-
-def _follow_transfer(doc) -> bool:
-	"""The registry moved the DA: move their DA RBAC grant, then tell the people concerned.
-
-	The move is all or nothing. If it fails the registry change still stands (the row
-	stays Approved): the failure is recorded on the row (``local_sync_state = Failed``),
-	the Administrators are told.
-	Kebele Assignments are left to an Administrator.
-	"""
-	diff = diff_from_doc(doc)
-	new = {level: (diff.get(level) or {}).get("to") for level in ("region", "zone", "woreda", "kebele")}
-	if not new["woreda"]:
-		return True
-	savepoint = "profile_transfer_followup"
-	frappe.db.savepoint(savepoint)
-	try:
-		_move_da_grant(doc, new)
-	except Exception as exc:
-		frappe.db.rollback(save_point=savepoint)
-		frappe.clear_messages()
-		frappe.log_error(title=f"{DOCTYPE} {doc.name}: local update after the location change failed")
-		doc.db_set(
-			{"local_sync_state": "Failed", "local_sync_error": f"{exc.__class__.__name__}: {exc}"[:500]},
-			update_modified=False,
-		)
-		for user in _administrators():
-			_send(
-				user,
-				doc,
-				_("DA {0} moved in the registry, but their DA Services scope was not updated").format(
-					doc.da_id
-				),
-				body=str(exc)[:300],
-				event="profile_change_transfer",
-			)
-		return False
-	doc.db_set({"local_sync_state": "Done", "local_sync_error": None}, update_modified=False)
-
-	title = _("DA {0} has moved into your Woreda").format(doc.da_id)
-	for user in _woreda_supervisors(new["woreda"]):
-		_send(user, doc, title, event="profile_change_transfer")
-	old_kebele = (diff.get("kebele") or {}).get("from")
-	# An Administrator reviews the DA's Kebele Assignment after the move.
-	for user in _administrators():
-		_send(
-			user,
-			doc,
-			_("DA {0} moved to Kebele {1}: check their Kebele Assignment").format(doc.da_id, new["kebele"]),
-			body=_("Previous Kebele: {0}").format(old_kebele or "-"),
-			event="profile_change_transfer",
-		)
-	return True
-
-
-def _move_da_grant(doc, new: dict) -> None:
-	"""End the DA's grant (kept as history) and start one with the new Region / Zone /
-	Woreda codes today, so the new Woreda's Supervisor sees the DA from now on.
-	Safe to repeat: a grant already on the new codes is left alone.
-
-	A grant takes its DA-ID from the User's ``username`` and its scope must name
-	DA Region / Zone / Woreda master rows: when either is missing the move fails, the
-	request is flagged and the Administrator repeats it once the data is in place.
-	"""
-	for name in frappe.get_all(
-		"DA RBAC Assignment", filters={"role": C.ROLE_DA, "da_id": doc.da_id, "active": 1}, pluck="name"
-	):
-		old = frappe.get_doc("DA RBAC Assignment", name)
-		if (old.region_scope, old.zone_scope, old.woreda_scope) == (
-			new["region"],
-			new["zone"],
-			new["woreda"],
-		):
-			continue
-		if frappe.db.get_value("User", old.user, "username") != doc.da_id:
-			frappe.throw(
-				_(
-					"User {0} is not bound to DA-ID {1} (User.username), so their new assignment "
-					"cannot be created. Set it, then repeat the local update."
-				).format(old.user, doc.da_id),
-				frappe.ValidationError,
-			)
-		moved = frappe.copy_doc(old)
-		moved.update(
-			{
-				"region_scope": new["region"],
-				"zone_scope": new["zone"],
-				"woreda_scope": new["woreda"],
-				"effective_from": today(),
-				"effective_to": None,
-				"active": 1,
-				"notes": f"Moved by profile change {doc.name}",
-			}
-		)
-		moved.insert(ignore_permissions=True)
-		moved.db_set("assigned_by", doc.owner, update_modified=False)
-		old.active = 0
-		old.effective_to = max(str(old.effective_from or today()), today())
-		old.notes = ((old.notes or "") + f"\nEnded by profile change {doc.name}").strip()
-		old.flags.ignore_permissions = True
-		old.save()
 
 
 # -- who is told -------------------------------------------------------------------------
-
-
-def _woreda_supervisors(woreda: str | None) -> list[str]:
-	"""Users with a live Supervisor grant on this Woreda."""
-	if not woreda:
-		return []
-	rows = frappe.get_all(
-		"DA RBAC Assignment",
-		filters={
-			"role": C.ROLE_SUPERVISOR,
-			"woreda_scope": woreda,
-			"active": 1,
-			"effective_from": ("<=", today()),
-		},
-		or_filters=[["effective_to", "is", "not set"], ["effective_to", ">=", today()]],
-		pluck="user",
-	)
-	return sorted({u for u in rows if u})
 
 
 def _administrators() -> list[str]:
