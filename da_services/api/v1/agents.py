@@ -365,6 +365,7 @@ DA_AGENT_FIELDS = (
 	"woreda",
 	"kebele",
 	"specialisation",
+	"fayda_id",
 	"mobile_number",
 	"farmer_count",
 	"parent_da_hierarchy",
