@@ -273,6 +273,7 @@ before_tests = "da_services.setup.install.before_tests"
 # with DA-specific scope data. Auth itself is handled by oan_auth_service's middleware.
 
 on_user_profile = ["da_services.api.v1.profile.resolve_user_profile_hook"]
+oan_service_prefix = "DA"
 
 # Automatically update python controller files with type annotations for this app.
 # export_python_type_annotations = True
