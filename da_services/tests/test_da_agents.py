@@ -66,6 +66,7 @@ class TestDAAgents(IntegrationTestCase):
 				designation=DA_POS,
 				specialisation=spec,
 				kebele=kebele,
+				fayda_id=f"ZZFAYDA-{i}",
 			)
 		_node(BOSS, "Zztest Daag Boss", "zzda-boss", designation=BOSS_POS, specialisation=SPEC_A)
 
@@ -85,6 +86,7 @@ class TestDAAgents(IntegrationTestCase):
 		data = self._list(specialisation=both)
 		self.assertEqual([a["user"] for a in data["agents"]], list(USERS))
 		self.assertEqual(data["total"], 3)
+		self.assertEqual([a["fayda_id"] for a in data["agents"]], ["ZZFAYDA-1", "ZZFAYDA-2", "ZZFAYDA-3"])
 		self.assertNotIn(ROOT, [a["name"] for a in data["agents"]])
 		# Only Development Agent positions: the boss node never shows, even asked for by user.
 		self.assertEqual(self._list(user=[BOSS])["agents"], [])
