@@ -307,6 +307,17 @@ class TestProfileChangeRequest(IntegrationTestCase):
 	def test_reports_to_comes_from_the_da_hierarchy_without_a_registry_call(self):
 		MockDARegistryClient.shared()._records["DA-000001"]["reports_to"] = "DA-000004"
 		frappe.set_user("Administrator")
+		# designation is a Link to DA Position; CI has no SUPERVISOR row unless we seed it.
+		if not frappe.db.exists("DA Position", "SUPERVISOR"):
+			frappe.get_doc(
+				{
+					"doctype": "DA Position",
+					"position_code": "SUPERVISOR",
+					"position_name": "Supervisor",
+					"is_development_agent": 0,
+				}
+			).insert(ignore_permissions=True)
+			self.addCleanup(lambda: frappe.db.delete("DA Position", {"name": "SUPERVISOR"}))
 		node = frappe.get_doc("DA Hierarchy", {"user": DA4})
 		node.designation = "SUPERVISOR"
 		node.save(ignore_permissions=True)
