@@ -1,26 +1,33 @@
-"""DA profile change: request → Woreda Supervisor (level 1) → OAN Administrator (level 2) → Registry.
+"""DA profile change requests on the Desk model (FSD 3.7).
 
-The mock registry records every change request it is given (``pushed``) together with
-the user whose request sent it, so the tests can prove that nothing reaches the registry
-before the second approval and that only an Administrator's request writes to it.
+The DA Registry owns the DA record; every edit is a ``DA Profile Change Request`` whose
+parent names the DA (``user``, with ``da_id`` fetched from the user) and whose child
+``change_items`` carry FE-owned ``old`` / ``new`` (original_value / new_value). A Woreda
+Supervisor asks for a change on a DA of their Woreda; an OAN Administrator approves or
+rejects it via Desk Workflow. The statuses are Pending, Approved, Rejected and Cancelled.
+
+Approving does not push to the DA Registry: that sync is owned by a separate layer and is
+not wired here, so a decision never reaches the registry.
 """
 
 from datetime import date
-from io import BytesIO
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_to_date, now_datetime, today
-from pypdf import PdfWriter
+from frappe.utils import today
 
-from da_services.api.router import ensure_routes_registered
 from da_services.api.v1 import profile_self as api
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
+from da_services.da_services.doctype.da_profile_change_request.da_profile_change_request import (
+	APPROVED,
+	CANCELLED,
+	PENDING,
+	REJECTED,
+)
 from da_services.services import constants as C
 from da_services.services import profile as svc
-from da_services.services import profile_fields, storage
+from da_services.services import profile_fields
 from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import (
 	as_user,
@@ -30,60 +37,40 @@ from da_services.tests.fixtures import (
 	set_username,
 )
 
+# Enough for check_file sniff (not a full image decoder).
+_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
-def _pdf() -> bytes:
-	"""A real one-page PDF: Frappe opens a PDF when it stores it."""
-	writer, out = PdfWriter(), BytesIO()
-	writer.add_blank_page(width=72, height=72)
-	writer.write(out)
-	return out.getvalue()
-
-
-class _FakeS3:
-	def __init__(self):
-		self.objects = {}
-
-	def put_object(self, Bucket, Key, Body, ContentType):
-		self.objects[(Bucket, Key)] = Body
-
-	def get_object(self, Bucket, Key):
-		return {"Body": BytesIO(self.objects[(Bucket, Key)])}
-
-	def delete_object(self, Bucket, Key):
-		self.objects.pop((Bucket, Key), None)
-
-
-def _garage_fake():
-	"""Mock DA Storage Settings + S3 client for Garage-only certificate staging."""
-	settings = SimpleNamespace(
-		use_external_storage=1,
-		s3_bucket="da-docs",
-		s3_key_prefix="da-services",
-		s3_endpoint="http://garage:3900",
-		s3_region="us-east-1",
-		s3_access_key="key",
-		get_password=lambda *_a, **_k: "secret",
-	)
-	return _FakeS3(), settings
-
-
-PDF = _pdf()
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 DA1 = "pcr-da1@da.local"  # DA-000001, ET04 / ET04-Z01 / ET04-W01, Kebele ET04-W01-K03
-DA3 = "pcr-da3@da.local"  # DA-000004, ET03 / ET03-W02
-SUP = "pcr-sup@da.local"  # Supervisor ET04-W01
-SUP2 = "pcr-sup2@da.local"  # second Supervisor of ET04-W01
-SUP_OTHER = "pcr-sup3@da.local"  # Supervisor ET03-W02
-EXEC = "pcr-exec@da.local"  # Executive ET04
-ADMIN1 = "pcr-admin1@da.local"
-ADMIN2 = "pcr-admin2@da.local"
+DA4 = "pcr-da4@da.local"  # DA-000004, ET03 / ET03-W02 (the person a DA reports to)
+SUP = "pcr-sup@da.local"  # Supervisor of ET04-W01
+SUP_OTHER = "pcr-sup-other@da.local"  # Supervisor of ET03-W02
+EXEC = "pcr-exec@da.local"  # Executive of ET04
+ADMIN = "pcr-admin@da.local"  # OAN Administrator (decides, never supervises a Woreda)
 SUP_ADMIN = "pcr-supadmin@da.local"  # Supervisor of ET04-W01 who is also an OAN Administrator
-DUAL = "pcr-dual@da.local"  # Supervisor of ET04-W01 who also holds the Development Agent role
-ROLE_ONLY = "pcr-roleonly@da.local"  # DA of ET04-W01 with the Supervisor role but no Supervisor grant
-TEST_USERS = (DA1, DA3, SUP, SUP2, SUP_OTHER, EXEC, ADMIN1, ADMIN2, SUP_ADMIN, DUAL, ROLE_ONLY)
+TEST_USERS = (DA1, DA4, SUP, SUP_OTHER, EXEC, ADMIN, SUP_ADMIN)
 TEST_DAS = ("DA-000001", "DA-000004")  # mock registry fixtures
 PCR = "DA Profile Change Request"
+
+
+def _chg(prop, old, new):
+	return {"property": prop, "old": old, "new": new}
+
+
+def _contact(**kwargs):
+	"""FE Contact update body (defaults match mock DA-000001)."""
+	body = {
+		"section": "Contact",
+		"action": "update",
+		"changes": [
+			_chg("mobile", "+251911000001", "+251911999888"),
+			_chg("email", None, "abebe@moa.gov.et"),
+		],
+		"reason": "New SIM",
+		"user_id": DA1,
+	}
+	body.update(kwargs)
+	return body
 
 
 def _clean():
@@ -95,13 +82,12 @@ def _clean():
 			"File", filters={"attached_to_doctype": PCR, "attached_to_name": ("in", requests)}, pluck="name"
 		):
 			frappe.delete_doc("File", name, ignore_permissions=True, force=True)  # the file on disk too
+		# Child change items are not removed by deleting the parent rows below.
+		frappe.db.delete("DA Profile Change Item", {"parent": ("in", requests)})
 	frappe.db.delete("DA Certificate", {"da_id": ("in", TEST_DAS)})
 	frappe.db.delete("DA Notification", {"user": ("in", TEST_USERS)})
 	frappe.db.delete(PCR, {"da_id": ("in", TEST_DAS)})
 	frappe.db.delete("DA RBAC Assignment", {"user": ("in", TEST_USERS)})
-
-
-CONTACT = {"mobile": "+251911999888", "email": "abebe@moa.gov.et"}
 
 
 def _user(email, roles):
@@ -116,11 +102,6 @@ def _user(email, roles):
 		if r not in frappe.get_roles(email):
 			u.add_roles(r)
 	return email
-
-
-def json_ids(names):
-	"""ids as a form post sends them: a JSON string."""
-	return frappe.as_json(names)
 
 
 def _grant(user, role, **kw):
@@ -144,20 +125,29 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			pluck="user",
 		)
 		if [u for u in others if not str(u).endswith("@da.local")]:
-			# A transfer moves every grant of the DA-ID and the DA is notified by DA-ID:
-			# with a real user bound to a fixture DA these tests would touch their rows.
-			# (Users @da.local are other test files' own.)
+			# A fixture DA-ID bound to a real user here would mean these tests touch their rows.
 			self.skipTest(f"Fixture DA-IDs {TEST_DAS} are bound to other users here; run on a test site.")
 		_clean()
 		MockDARegistryClient.reset()
+		# A Woreda scope becomes the User Permission that _supervises reads, so the masters the
+		# scope links to must exist before the grants are created.
+		ensure_geo_masters()
+		# designation Link target for reports_to / hierarchy saves (keep for the whole class).
+		if not frappe.db.exists("DA Position", "SUPERVISOR"):
+			frappe.get_doc(
+				{
+					"doctype": "DA Position",
+					"position_code": "SUPERVISOR",
+					"position_name": "Supervisor",
+					"is_development_agent": 0,
+				}
+			).insert(ignore_permissions=True)
 		_user(DA1, [C.ROLE_DA])
-		_user(DA3, [C.ROLE_DA])
+		_user(DA4, [C.ROLE_DA])
 		_user(SUP, [C.ROLE_SUPERVISOR])
-		_user(SUP2, [C.ROLE_SUPERVISOR])
 		_user(SUP_OTHER, [C.ROLE_SUPERVISOR])
 		_user(EXEC, [C.ROLE_EXECUTIVE])
-		_user(ADMIN1, [C.ROLE_ADMIN])
-		_user(ADMIN2, [C.ROLE_ADMIN])
+		_user(ADMIN, [C.ROLE_ADMIN])
 		_user(SUP_ADMIN, [C.ROLE_SUPERVISOR, C.ROLE_ADMIN])
 		_grant(
 			DA1,
@@ -167,36 +157,37 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			zone_scope="ET04-Z01",
 			woreda_scope="ET04-W01",
 		)
-		_grant(DA3, C.ROLE_DA, da_id="DA-000004", region_scope="ET03", woreda_scope="ET03-W02")
-		# A DA grant takes its DA-ID from the User, and a scope names DA Region / Zone /
-		# Woreda masters: the transfer creates a grant the normal way and needs both.
-		ensure_geo_masters()
+		_grant(DA4, C.ROLE_DA, da_id="DA-000004", region_scope="ET03", woreda_scope="ET03-W02")
 		set_da_registry_id(DA1, "DA-000001")
 		set_username(DA1, "DA-000001")
-		set_da_registry_id(DA3, "DA-000004")
-		set_username(DA3, "DA-000004")
+		set_da_registry_id(DA4, "DA-000004")
+		set_username(DA4, "DA-000004")
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
-		self.sup_other_grant = _grant(
-			SUP_OTHER, C.ROLE_SUPERVISOR, region_scope="ET03", woreda_scope="ET03-W02"
-		)
+		_grant(SUP_OTHER, C.ROLE_SUPERVISOR, region_scope="ET03", woreda_scope="ET03-W02")
 		_grant(EXEC, C.ROLE_EXECUTIVE, region_scope="ET04")
-		# No role skips scope: the administrators reach the test Regions through grants.
-		for admin in (ADMIN1, ADMIN2):
-			for region in ("ET03", "ET04"):
-				_grant(admin, C.ROLE_ADMIN, region_scope=region)
+		# The Administrator reaches the test Regions through Region grants only, never a Woreda:
+		# they may decide, but supervise no Woreda, so they can never submit.
+		for region in ("ET03", "ET04"):
+			_grant(ADMIN, C.ROLE_ADMIN, region_scope=region)
 		_grant(SUP_ADMIN, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
+		# Submit scope reads Woreda from DA Hierarchy (not registry get_da).
+		ensure_root()
+		self._ensure_hierarchy(
+			DA1,
+			full_name="Abebe Bekele",
+			region="ET04",
+			zone="ET04-Z01",
+			woreda="ET04-W01",
+			kebele="ET04-W01-K03",
+		)
+		self._ensure_hierarchy(
+			DA4,
+			full_name="Hana Girma",
+			region="ET03",
+			woreda="ET03-W02",
+		)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		frappe.local.request = None
-		self.writers = []  # (session user, ProfileUpdate) of every registry write
-		original = MockDARegistryClient.push_profile_update
-
-		def recording_push(client, update):
-			self.writers.append((frappe.session.user, update))
-			return original(client, update)
-
-		patcher = patch.object(MockDARegistryClient, "push_profile_update", recording_push)
-		patcher.start()
-		self.addCleanup(patcher.stop)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -206,15 +197,33 @@ class TestProfileChangeRequest(IntegrationTestCase):
 
 	# -- helpers --------------------------------------------------------------------------
 
-	def _decide(self, user, name, decision="Approve", note=None):
+	def _submit_as(self, user, **kwargs):
+		"""Submit a change request as ``user`` (the service commits it on success)."""
 		frappe.set_user(user)
-		return api.decide(name, decision=decision, note=note)
+		return api.submit(**kwargs)
 
-	def _notified(self, user, event=None):
-		filters = {"user": user}
-		if event:
-			filters["event"] = event
-		return frappe.get_all("DA Notification", filters=filters, pluck="title")
+	def _set_status(self, user, name, status):
+		"""Move PCR status the way Desk does: Workflow action when the site has one,
+		otherwise a direct status save (CI sites without a PCR Workflow)."""
+		from frappe.model.workflow import apply_workflow, get_transitions, get_workflow_name
+
+		frappe.set_user(user)
+		doc = frappe.get_doc(PCR, name)
+		if get_workflow_name(PCR):
+			action = {APPROVED: "Approve", REJECTED: "Reject", CANCELLED: "Cancel"}.get(status)
+			self.assertIsNotNone(action, status)
+			# Match Approvals: transition role is the right; write on the DocType is not required.
+			doc.flags.ignore_permissions = True
+			allowed = {(t.action or "") for t in get_transitions(doc)}
+			self.assertIn(action, allowed, f"Workflow missing {action} from {doc.status}: {allowed}")
+			doc = apply_workflow(doc, action)
+		else:
+			doc.status = status
+			doc.save()
+		return svc.serialize(doc)
+
+	def _notified(self, user):
+		return frappe.get_all("DA Notification", filters={"user": user}, pluck="title")
 
 	def _error(self, out, status_code):
 		self.assertEqual(out["status"], "error", out)
@@ -228,129 +237,81 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		self.assertEqual(d["profile"]["da_id"], "DA-000001")
 		self.assertTrue(d["can_request"])
 
-	# -- submit ---------------------------------------------------------------------------
-
-	def test_submit_validation(self):
-		frappe.set_user(DA1)
-		frappe.db.commit()  # nosemgrep: error calls below roll back uncommitted rows
-		cases = [
-			{"changes": {"salary": "1"}},  # not a profile field
-			{"changes": {"language": "am"}},  # not in the registry
-			{"changes": {}},
-			{"changes": {"email": "not-an-email"}},
-			{"changes": {"home_address": "x" * 101}},  # the registry takes 100 characters
-			{"changes": {"home_address": "House 12\nKebele 03"}},  # one line only
-			{"changes": {"mobile": "12345"}},
-			{"changes": {"education_tier": "PhD"}},
-			{"changes": {"mobile": "+251911999888", "specialisation": "Livestock"}},  # two sections
-			{"changes": {"mobile": "+251911000001"}},  # same as current
-			{"changes": {"fayda_id": "123456789012"}, "reason": "Typo on the card"},  # 12 digits
-			{"changes": {"fayda_id": "1234567890123456"}, "reason": "typo"},  # note too short
-			{"changes": {"first_name": "Abebe2"}, "reason": "Spelling on the Fayda card"},
-			{"changes": {"birth_month_ec": "14"}},
-			{"changes": {"joined_date": "2999-01-01"}},
-			{"changes": {"joined_date": "01/09/2019"}},
-			{"changes": {"gender": "Unknown"}},
-			{"changes": {"kebele": "ET04-W01-K05"}},  # location needs all four levels
-			{
-				"changes": {
-					"region": "ET04",
-					"zone": "ET04-Z01",
-					"woreda": "ET04-W01",
-					"kebele": "ET03-W02-K01",
-				}
-			},  # Kebele outside the Woreda
-		]
-		for body in cases:
-			out = api.submit(**body)
-			self._error(out, 400)
-		self.assertEqual(frappe.db.count(PCR, {"da_id": ("in", TEST_DAS)}), 0)
-
-	def test_an_administrator_cannot_send_a_request(self):
-		frappe.set_user(ADMIN1)
-		self._error(api.submit(changes=dict(CONTACT), da_id="DA-000001"), 403)
-
-	# -- two levels -------------------------------------------------------------------------
-
-	def test_nobody_decides_their_own_request(self):
-		frappe.set_user(SUP)
-		out = api.submit(changes={"specialisation": "Livestock"}, reason="Retrained", da_id="DA-000001")
-		r = out["data"]
-		frappe.db.commit()  # nosemgrep
-		self._error(self._decide(SUP, r["name"]), 403)
-
-	def test_a_supervisor_requests_a_change_for_a_da_of_their_woreda(self):
-		frappe.set_user(SUP)
-		out = api.submit(changes={"position": "SENIOR_DA"}, reason="Promoted", da_id="DA-000001")
+	def test_an_executive_reads_a_da_of_their_region_and_cannot_request(self):
+		frappe.set_user(EXEC)
+		out = api.agent_profile("DA-000001")
 		self.assertEqual(out["status"], "success", out)
-		r = out["data"]
+		self.assertFalse(out["data"]["can_request"])
+		frappe.set_user(ADMIN)
+		self.assertFalse(api.agent_profile("DA-000001")["data"]["can_request"])  # approves, never asks
+
+	def test_coded_fields_carry_codes_and_the_profile_reads_no_master_data(self):
+		frappe.set_user(SUP)
+		with patch.object(MockDARegistryClient, "attribute_values") as master_data:
+			d = api.agent_profile("DA-000001")["data"]
+		master_data.assert_not_called()
 		self.assertEqual(
-			(r["status"], r["initiated_by_role"], r["l1_by"], r["requested_by"]),
-			("Pending Administrator", C.ROLE_SUPERVISOR, SUP, SUP),
+			sorted(d["editable_fields"]),
+			["email", "marital_status", "mobile", "specialisation", "telegram"],
 		)
-		self.assertIn("Administrator", out["message"])
-		self.assertEqual(self.writers, [])
-		self.assertTrue(any("Supervisor asked" in t for t in self._notified(DA1)))
-		frappe.set_user(DA1)
-		frappe.db.commit()  # nosemgrep
-		self._error(api.cancel(r["name"]), 403)  # not the DA's to withdraw
-		d = self._decide(ADMIN1, r["name"])["data"]
-		self.assertEqual(d["status"], "Sent to registry")
-		self.assertEqual([w[0] for w in self.writers], [ADMIN1])
-		self.assertEqual(api.get_request(r["name"])["data"]["status"], "Applied")
-		self.assertEqual(MockDARegistryClient.shared().get_da("DA-000001").position, "SENIOR_DA")
-
-	# -- the registry's answer ---------------------------------------------------------------
-
-	def _sent_request(self) -> str:
-		"""A change of DA-000001 approved at both levels: created in the registry, not yet read back."""
-		frappe.set_user(SUP)
-		name = api.submit(changes={"position": "SENIOR_DA"}, reason="Promoted", da_id="DA-000001")["data"][
-			"name"
-		]
-		frappe.db.commit()  # nosemgrep
-		self.assertEqual(self._decide(ADMIN1, name)["data"]["status"], "Sent to registry")
-		return name
-
-	def _status_reads(self, answer: str) -> list:
-		"""Every change request the registry is asked about from here on; it answers ``answer``."""
-		reads = []
-
-		def status(client, reference):
-			reads.append(reference)
-			return answer
-
-		patcher = patch.object(MockDARegistryClient, "change_request_status", status)
-		patcher.start()
-		self.addCleanup(patcher.stop)
-		return reads
-
-	def test_an_approval_answers_at_once_and_the_outcome_is_read_when_the_request_is_opened(self):
-		reads = self._status_reads("Approved")
-		name = self._sent_request()
-		self.assertEqual(reads, [])  # the approval did not wait for the registry's decision
-		self.assertIsNone(frappe.db.get_value(PCR, name, "last_checked_at"))
-		out = api.get_request(name)["data"]
-		self.assertEqual((out["status"], len(reads)), ("Applied", 1))
-		self.assertTrue(out["last_checked_at"])
-
-	def test_a_profile_view_asks_the_registry_about_a_sent_change_once_a_minute(self):
-		reads = self._status_reads("Pending")
-		name = self._sent_request()
-		frappe.set_user(SUP)
-		api.agent_profile("DA-000001")
-		api.agent_profile("DA-000001")
-		self.assertEqual(len(reads), 1)
-		frappe.db.set_value(
-			PCR, name, "last_checked_at", add_to_date(now_datetime(), seconds=-61), update_modified=False
+		self.assertIn("reports_to", d["locked_fields"])
+		self.assertIn("woreda", d["locked_fields"])
+		spec = d["fields"]["specialisation"]
+		# the list is named, its options are read by the screen from Master Data
+		self.assertEqual(spec["master_data_list"], "DA_SPECIALISATION")
+		self.assertNotIn("options", spec)
+		self.assertNotIn("current_label", spec)
+		self.assertEqual(spec["current"], "CROP_PRODUCTION")
+		self.assertEqual(
+			(d["profile"]["specialisation"], d["profile"]["position"]),
+			("CROP_PRODUCTION", "DEVELOPMENT_AGENT"),
 		)
-		frappe.db.commit()  # nosemgrep
-		api.agent_profile("DA-000001")
-		self.assertEqual(len(reads), 2)
-		# opening the request itself always asks
-		frappe.set_user(ADMIN1)
-		self.assertEqual(api.get_request(name)["data"]["status"], "Sent to registry")
-		self.assertEqual(len(reads), 3)
+		# geo / reports_to stay on the read profile but are not PCR-editable catalog fields
+		self.assertNotIn("woreda", d["fields"])
+		self.assertEqual(d["profile"]["woreda"], "ET04-W01")
+		self.assertNotIn("education_tier", d["fields"])
+		self.assertEqual((d["profile"]["education_tier"], d["profile"]["passout_year"]), ("DIPLOMA", 2011))
+		self.assertEqual(set(d["list_options"]), {"passout_year", "certificate", "photo"})
+		self.assertEqual(d["fields"]["mobile"]["current"], "+251911000001")
+		keys = {name: f["profile_key"] for name, f in d["fields"].items()}
+		self.assertEqual(keys["telegram"], "telegram_number")
+		self.assertEqual(keys["mobile"], "mobile")
+		for name, key in keys.items():
+			self.assertIn(key, d["profile"], name)
+
+	def _ensure_hierarchy(
+		self, user, *, full_name, region=None, zone=None, woreda=None, kebele=None, designation=None
+	):
+		frappe.set_user("Administrator")
+		# Hierarchy full_name is fetch_from User; set the User display name first.
+		frappe.db.set_value("User", user, "full_name", full_name)
+		existing = frappe.db.get_value("DA Hierarchy", {"user": user}, "name")
+		if existing:
+			doc = frappe.get_doc("DA Hierarchy", existing)
+			doc.region = region
+			doc.zone = zone
+			doc.woreda = woreda
+			doc.kebele = kebele
+			# Clear leftover designation from a prior test so save is not stuck on a deleted Position.
+			doc.designation = designation
+			doc.flags.ignore_links = True
+			doc.save(ignore_permissions=True)
+			frappe.db.set_value("DA Hierarchy", existing, "full_name", full_name)
+			return
+		doc = frappe.get_doc(
+			{
+				"doctype": "DA Hierarchy",
+				"user": user,
+				"region": region,
+				"zone": zone,
+				"woreda": woreda,
+				"kebele": kebele,
+				"designation": designation,
+				"parent_da_hierarchy": ROOT,
+			}
+		)
+		doc.insert(ignore_permissions=True, ignore_links=True)
+		frappe.db.set_value("DA Hierarchy", doc.name, "full_name", full_name)
 
 	def _delete_node(self, user):
 		frappe.set_user("Administrator")
@@ -359,17 +320,10 @@ class TestProfileChangeRequest(IntegrationTestCase):
 
 	def test_reports_to_comes_from_the_da_hierarchy_without_a_registry_call(self):
 		MockDARegistryClient.shared()._records["DA-000001"]["reports_to"] = "DA-000004"
-		ensure_root()  # a fresh site has no root yet, and a node needs a group to sit under
-		frappe.get_doc(
-			{
-				"doctype": "DA Hierarchy",
-				"user": DA3,  # the user bound to DA-000004
-				"full_name": "Hana Girma",
-				"designation": "SUPERVISOR",
-				"parent_da_hierarchy": ROOT,
-			}
-		).insert(ignore_permissions=True, ignore_links=True)
-		self.addCleanup(self._delete_node, DA3)
+		frappe.set_user("Administrator")
+		node = frappe.get_doc("DA Hierarchy", {"user": DA4})
+		node.designation = "SUPERVISOR"
+		node.save(ignore_permissions=True)
 		frappe.db.commit()  # nosemgrep
 		frappe.set_user(SUP)
 		with patch.object(
@@ -385,129 +339,447 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			),
 			("DA-000004", "Hana Girma", "SUPERVISOR"),
 		)
-		self.assertEqual(p["fields"]["reports_to"]["current_label"], "Hana Girma")
+		self.assertNotIn("reports_to", p["fields"])
+		self.assertIn("reports_to", p["locked_fields"])
 
-	def test_a_supervisor_cannot_request_outside_their_woreda(self):
+	# -- submit ---------------------------------------------------------------------------
+
+	def test_submit_validation(self):
+		# The Supervisor of the Woreda asks, so each request reaches the field checks (a caller
+		# who does not supervise the Woreda would be refused before them).
 		frappe.set_user(SUP)
-		self._error(api.submit(changes={"mobile": "+251911999777"}, da_id="DA-000004"), 403)
-		self._error(api.submit(changes={"mobile": "+251911999777"}), 400)  # no DA named
+		frappe.db.commit()  # nosemgrep: the error calls below roll back uncommitted rows
+		cases = [
+			{"section": "Contact", "action": "update", "changes": [_chg("salary", None, "1")]},
+			{"section": "Contact", "action": "update", "changes": []},
+			{"section": "Contact", "action": "update", "changes": [_chg("email", None, "not-an-email")]},
+			{
+				"section": "Contact",
+				"action": "update",
+				"changes": [_chg("alternate_mobile", None, "+251911000222")],
+			},
+			{"section": "Contact", "action": "update", "changes": [_chg("home_address", None, "House 12")]},
+			{"section": "Contact", "action": "update", "changes": [_chg("mobile", None, "12345")]},
+			{
+				"section": "Contact",
+				"action": "update",
+				"changes": [
+					_chg("mobile", None, "+251911999888"),
+					_chg("specialisation", None, "Livestock"),
+				],
+			},
+			{
+				"section": "Identity",
+				"action": "update",
+				"changes": [_chg("fayda_id", None, "1234567890123456")],
+				"reason": "Typo on the card",
+			},
+			{
+				"section": "Identity",
+				"action": "update",
+				"changes": [_chg("first_name", None, "Abebe")],
+				"reason": "Spelling on the Fayda card",
+			},
+			{"section": "Identity", "action": "update", "changes": [_chg("gender", None, "MALE")]},
+			{"section": "Identity", "action": "update", "changes": [_chg("marital_status", None, "Unknown")]},
+			{
+				"section": "Qualifications",
+				"action": "update",
+				"changes": [_chg("position", None, "SENIOR_DA")],
+			},
+			{
+				"section": "Qualifications",
+				"action": "update",
+				"changes": [_chg("reports_to", None, "DA-000004")],
+			},
+			{
+				"section": "Location",
+				"action": "update",
+				"changes": [
+					_chg("region", None, "ET04"),
+					_chg("zone", None, "ET04-Z01"),
+					_chg("woreda", None, "ET04-W01"),
+					_chg("kebele", None, "ET04-W01-K05"),
+				],
+			},
+			{"section": "Payroll", "action": "update", "changes": [_chg("mobile", None, "+251911999888")]},
+			{"section": "Photo", "action": "add", "changes": [_chg("photo", None, {"document_id": "x"})]},
+		]
+		for body in cases:
+			out = api.submit(user_id=DA1, **body)
+			self._error(out, 400)
+		self._error(api.submit(**{k: v for k, v in _contact().items() if k != "user_id"}), 400)
+		self.assertEqual(frappe.db.count(PCR, {"da_id": ("in", TEST_DAS)}), 0)
 
-	def test_bulk_decide_is_routed(self):
-		ensure_routes_registered()
-		adapter = frappe.api.API_URL_MAP.bind("localhost")
-		endpoint, _args = adapter.match(
-			"/api/v1/da-services/profile/change-requests/bulk-decide", method="POST"
-		)
-		self.assertIn("bulk_decide", str(endpoint))
-
-	# -- lists, certificates, photo (DA Registry #66) ------------------------------------------
-
-	def _refused(self, code_or_exc, call):
-		with self.assertRaises(code_or_exc):
-			call()
-		frappe.db.rollback()
-
-	def test_certificate_staging_uses_external_storage(self):
-		"""PCR stages an s3:// Garage pointer (no Frappe File fallback)."""
-		fake, settings = _garage_fake()
-		with (
-			as_user(SUP),
-			patch.object(storage, "_get_settings", return_value=settings),
-			patch.object(storage, "_s3_client", return_value=fake),
-		):
-			row = svc.submit_certificate(
-				record_id="qual-000001-1",
-				filename="staged.pdf",
-				content=PDF,
-				title="Staged",
-				da_id="DA-000001",
-			)
-			doc = frappe.get_doc(PCR, row["name"])
-			self.assertTrue((doc.staging_file_url or "").startswith("s3://da-docs/"))
-			self.assertEqual(doc.staging_file_name, "staged.pdf")
-			filename, content, content_type = svc.request_file(doc.name)
-			self.assertEqual((filename, content_type), ("staged.pdf", "application/pdf"))
-			self.assertTrue(content.startswith(b"%PDF"))
-
-	def test_who_may_ask_for_list_and_file_changes(self):
-		with as_user(SUP_OTHER):
-			self._refused(
-				frappe.PermissionError,
-				lambda: svc.submit_photo(filename="me.png", content=PNG, da_id="DA-000001"),
-			)
-		# Who may ask is DA Profile Change Request `create`; an Executive has none.
-		with as_user(EXEC):
-			self._refused(
-				frappe.PermissionError,
-				lambda: svc.submit_family_change(
-					action="add", values={"name": "A B", "relationship": "REL_SON"}
-				),
-			)
-		with as_user(ADMIN1):
-			self._refused(
-				frappe.PermissionError,
-				lambda: svc.submit_photo(filename="me.png", content=PNG, da_id="DA-000001"),
-			)
-		# Certificate staging goes through Garage-only storage — mock Settings + S3.
-		fake, settings = _garage_fake()
-		with (
-			as_user(SUP),
-			patch.object(storage, "_get_settings", return_value=settings),
-			patch.object(storage, "_s3_client", return_value=fake),
-		):
-			r = svc.submit_certificate(
-				record_id="qual-000001-1",
-				filename="a.pdf",
-				content=PDF,
-				title="A",
-				da_id="DA-000001",
-			)
-		self.assertEqual((r["status"], r["initiated_by_role"]), ("Pending Administrator", C.ROLE_SUPERVISOR))
-		with as_user(EXEC):
-			self.assertEqual(len(svc.list_certificates("DA-000001")), 2)
-
-	def test_coded_fields_carry_codes_and_the_profile_reads_no_master_data(self):
+	def test_submit_does_not_call_registry_get_da(self):
 		frappe.set_user(SUP)
-		with patch.object(MockDARegistryClient, "attribute_values") as master_data:
-			d = api.agent_profile("DA-000001")["data"]
-		master_data.assert_not_called()
-		spec = d["fields"]["specialisation"]
-		# the list is named, its options are read by the screen from Master Data
-		self.assertEqual(spec["master_data_list"], "DA_SPECIALISATION")
-		self.assertNotIn("options", spec)
-		self.assertNotIn("current_label", spec)
-		self.assertEqual(spec["current"], "CROP_PRODUCTION")
-		self.assertEqual(
-			(d["profile"]["specialisation"], d["profile"]["position"]),
-			("CROP_PRODUCTION", "DEVELOPMENT_AGENT"),
-		)
-		# the education level is read only: it follows the main education record
-		self.assertNotIn("education_tier", d["fields"])
-		self.assertEqual((d["profile"]["education_tier"], d["profile"]["passout_year"]), ("DIPLOMA", 2011))
-		# the forms' fixed limits stay; the code lists are not served here
-		self.assertEqual(set(d["list_options"]), {"passout_year", "certificate", "photo"})
-		self.assertEqual(d["fields"]["mobile"]["current"], "+251911000001")
-		self.assertEqual(
-			(d["fields"]["woreda"]["current"], d["fields"]["woreda"]["current_label"]), ("ET04-W01", None)
-		)
-		# where the profile shows the field under another name
-		keys = {name: f["profile_key"] for name, f in d["fields"].items()}
-		self.assertEqual(
-			(keys["telegram"], keys["alternate_mobile"], keys["joined_date"], keys["prefix"], keys["mobile"]),
-			("telegram_number", "alternate_number", "joined_at", "salutation", "mobile"),
-		)
-		for name, key in keys.items():
-			self.assertIn(key, d["profile"], name)
-
-	def test_an_executive_reads_a_da_of_their_region_and_cannot_request(self):
-		frappe.set_user(EXEC)
-		out = api.agent_profile("DA-000001")
+		with patch.object(MockDARegistryClient, "get_da") as get_da:
+			out = api.submit(**_contact())
 		self.assertEqual(out["status"], "success", out)
-		self.assertFalse(out["data"]["can_request"])
-		frappe.db.commit()  # nosemgrep
-		self._error(api.submit(changes=dict(CONTACT), reason="New SIM", da_id="DA-000001"), 403)
-		frappe.set_user(ADMIN1)
-		self.assertFalse(api.agent_profile("DA-000001")["data"]["can_request"])  # approves, never asks
+		get_da.assert_not_called()
+
+	# -- Desk Workflow decide (HTTP decide/cancel removed) --------------------------------
+
+	def test_a_supervisor_requests_and_an_administrator_approves(self):
+		out = self._submit_as(
+			SUP,
+			section="Qualifications",
+			action="update",
+			changes=[_chg("specialisation", "CROP_PRODUCTION", "LIVESTOCK")],
+			reason="Reassigned specialisation",
+			user_id=DA1,
+		)
+		self.assertEqual(out["status"], "success", out)
+		r = out["data"]
+		self.assertEqual(r["status"], PENDING)
+		self.assertEqual((r["da_id"], r["section"], r["action"]), ("DA-000001", "Qualifications", "update"))
+		self.assertEqual(r["changes"][0]["property"], "specialisation")
+		self.assertEqual(r["changes"][0]["new"], "LIVESTOCK")
+		self.assertTrue(any("requested" in t.lower() for t in self._notified(DA1)))
+		# An Administrator approves on Desk. Nothing is pushed to the registry on the decision.
+		d = self._set_status(ADMIN, r["name"], APPROVED)
+		self.assertEqual((d["status"], d["registry_sync_state"]), (APPROVED, "Not sent"))
+		self.assertIsNone(d["applied_at"])
+		self.assertEqual(MockDARegistryClient.shared().pushed, [])
+		self.assertEqual(MockDARegistryClient.shared().section_changes, [])
+
+	def test_the_owner_cancels_a_request_waiting_for_a_decision(self):
+		name = self._submit_as(
+			SUP,
+			section="Contact",
+			action="update",
+			changes=[_chg("mobile", "+251911000001", "+251911222333")],
+			user_id=DA1,
+		)["data"]["name"]
+		d = self._set_status(SUP, name, CANCELLED)
+		self.assertEqual(d["status"], CANCELLED)
+
+	def test_an_administrator_rejects_a_request(self):
+		name = self._submit_as(
+			SUP,
+			section="Contact",
+			action="update",
+			changes=[_chg("telegram", None, "+251911222333")],
+			reason="New line",
+			user_id=DA1,
+		)["data"]["name"]
+		d = self._set_status(ADMIN, name, REJECTED)
+		self.assertEqual(d["status"], REJECTED)
+
+	def test_a_second_open_request_for_the_same_field_is_refused(self):
+		self._submit_as(
+			SUP,
+			section="Contact",
+			action="update",
+			changes=[_chg("mobile", "+251911000001", "+251911222333")],
+			user_id=DA1,
+		)
+		out = self._submit_as(
+			SUP,
+			section="Contact",
+			action="update",
+			changes=[_chg("mobile", "+251911000001", "+251911222444")],
+			user_id=DA1,
+		)
+		self._error(out, 400)
+		self.assertEqual(out["code"], "OPEN_REQUEST_EXISTS")
+
+	# -- list / file sections -------------------------------------------------------------
+
+	def test_education_and_family_submit_via_section(self):
+		out = self._submit_as(
+			SUP,
+			section="Education records",
+			action="add",
+			changes=[_chg("record:new", None, {"education_level": "DEGREE", "passout_year": 2015})],
+			reason="Added degree",
+			user_id=DA1,
+		)
+		self.assertEqual(out["status"], "success", out)
+		r = out["data"]
+		self.assertEqual((r["section"], r["action"]), ("Education records", "add"))
+		self.assertEqual(r["changes"][0]["property"], "record:new")
+		self.assertEqual(r["status"], PENDING)
+
+		fam = self._submit_as(
+			SUP,
+			section="Family members",
+			action="add",
+			changes=[_chg("family:new", None, {"name": "Yonas Abebe", "relationship": "REL_SON"})],
+			reason="New dependent",
+			user_id=DA1,
+			client_op_id="fam-add-1",
+		)
+		self.assertEqual(fam["status"], "success", fam)
+		self.assertEqual(fam["data"]["section"], "Family members")
+		self.assertEqual(fam["data"]["changes"][0]["property"], "family:new")
+		# Same client_op_id returns the same row
+		again = self._submit_as(
+			SUP,
+			section="Family members",
+			action="add",
+			changes=[_chg("family:new", None, {"name": "Yonas Abebe", "relationship": "REL_SON"})],
+			user_id=DA1,
+			client_op_id="fam-add-1",
+		)
+		self.assertEqual(again["data"]["name"], fam["data"]["name"])
+
+	def test_family_update_uses_record_id_in_old_new(self):
+		member_id = "mem-000001"
+		out = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[
+				_chg(
+					"family",
+					{
+						"record_id": member_id,
+						"name": "Yonas Abebe",
+						"relationship": "REL_SON",
+						"date_of_birth": "2010-05-01",
+					},
+					{
+						"record_id": member_id,
+						"name": "Yonas Abebe",
+						"relationship": "REL_DAUGHTER",
+						"date_of_birth": "2010-05-01",
+					},
+				)
+			],
+			reason="Corrected relationship",
+			user_id=DA1,
+		)
+		self.assertEqual(out["status"], "success", out)
+		change = out["data"]["changes"][0]
+		self.assertEqual(change["property"], "family")
+		self.assertEqual(change["new"]["record_id"], member_id)
+
+		legacy = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[_chg(f"family:{member_id}", None, {"name": "X", "relationship": "REL_SON"})],
+			user_id=DA1,
+		)
+		self._error(legacy, 400)
+
+		missing = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[_chg("family", {"name": "X"}, {"name": "Y", "relationship": "REL_SON"})],
+			user_id=DA1,
+		)
+		self._error(missing, 400)
+
+	def test_family_open_lock_is_per_record_id(self):
+		self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[
+				_chg(
+					"family",
+					{"record_id": "mem-a", "name": "A", "relationship": "REL_SON"},
+					{"record_id": "mem-a", "name": "A2", "relationship": "REL_SON"},
+				)
+			],
+			user_id=DA1,
+		)
+		other = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[
+				_chg(
+					"family",
+					{"record_id": "mem-b", "name": "B", "relationship": "REL_DAUGHTER"},
+					{"record_id": "mem-b", "name": "B2", "relationship": "REL_DAUGHTER"},
+				)
+			],
+			user_id=DA1,
+		)
+		self.assertEqual(other["status"], "success", other)
+		again = self._submit_as(
+			SUP,
+			section="Family members",
+			action="update",
+			changes=[
+				_chg(
+					"family",
+					{"record_id": "mem-a", "name": "A", "relationship": "REL_SON"},
+					{"record_id": "mem-a", "name": "A3", "relationship": "REL_SON"},
+				)
+			],
+			user_id=DA1,
+		)
+		self._error(again, 400)
+		self.assertEqual(again["code"], "OPEN_REQUEST_EXISTS")
+
+	def test_family_delete_uses_record_id_in_old(self):
+		member_id = "mem-del-001"
+		out = self._submit_as(
+			SUP,
+			section="Family members",
+			action="delete",
+			changes=[
+				_chg(
+					"family",
+					{"record_id": member_id, "name": "Yonas Abebe", "relationship": "REL_SON"},
+					None,
+				)
+			],
+			reason="Moved out",
+			user_id=DA1,
+		)
+		self.assertEqual(out["status"], "success", out)
+		change = out["data"]["changes"][0]
+		self.assertEqual(change["property"], "family")
+		self.assertEqual(change["old"]["record_id"], member_id)
+		self.assertIsNone(change["new"])
+
+	def test_list_section_open_lock(self):
+		self._submit_as(
+			SUP,
+			section="Education records",
+			action="update",
+			changes=[
+				_chg(
+					"record:qual-000001-2",
+					{"education_level": "DIPLOMA", "passout_year": 2011},
+					{"education_level": "DIPLOMA", "passout_year": 2012},
+				)
+			],
+			user_id=DA1,
+		)
+		out = self._submit_as(
+			SUP,
+			section="Education records",
+			action="update",
+			changes=[
+				_chg(
+					"record:qual-000001-2",
+					{"education_level": "DIPLOMA", "passout_year": 2011},
+					{"education_level": "DIPLOMA", "passout_year": 2013},
+				)
+			],
+			user_id=DA1,
+		)
+		self._error(out, 400)
+		self.assertEqual(out["code"], "OPEN_REQUEST_EXISTS")
+
+	def test_upload_then_certificate_and_photo(self):
+		frappe.set_user(SUP)
+		up = api.upload_document(filename="diploma.png", content=_PNG)
+		self.assertEqual(up["status"], "success", up)
+		doc_id = up["data"]["document_id"]
+		self.assertTrue(doc_id)
+		self.assertTrue(up["data"].get("url"))
+		self.assertEqual(MockDARegistryClient.shared().documents[-1][0], "diploma.png")
+
+		cert = self._submit_as(
+			SUP,
+			section="Certificates",
+			action="add",
+			changes=[
+				_chg(
+					"certificates:qual-000001-1",
+					None,
+					{
+						"record_id": "qual-000001-1",
+						"title": "Certificate of training",
+						"issuer": "MoA",
+						"document_id": doc_id,
+						"file_name": "diploma.png",
+						"url": up["data"]["url"],
+					},
+				)
+			],
+			reason="Training certificate",
+			user_id=DA1,
+		)
+		self.assertEqual(cert["status"], "success", cert)
+		self.assertEqual(cert["data"]["section"], "Certificates")
+		self.assertEqual(cert["data"]["action"], "add")
+		self.assertEqual(cert["data"]["changes"][0]["new"]["document_id"], doc_id)
+		self.assertTrue(
+			frappe.db.exists(
+				"DA Certificate",
+				{"change_request": cert["data"]["name"], "da_id": "DA-000001"},
+			)
+		)
+		doc = frappe.get_doc(PCR, cert["data"]["name"])
+		self.assertFalse(doc.staging_file_url)  # no Garage staging on the new path
+
+		photo_up = api.upload_document(filename="portrait.png", content=_PNG)
+		photo = self._submit_as(
+			SUP,
+			section="Photo",
+			action="set",
+			changes=[
+				_chg(
+					"photo",
+					None,
+					{
+						"document_id": photo_up["data"]["document_id"],
+						"file_name": "portrait.png",
+						"url": photo_up["data"]["url"],
+					},
+				)
+			],
+			user_id=DA1,
+		)
+		self.assertEqual(photo["status"], "success", photo)
+		self.assertEqual(photo["data"]["section"], "Photo")
+		self.assertEqual(photo["data"]["action"], "set")
+		self.assertEqual(photo["data"]["changes"][0]["property"], "photo")
+
+		rm_cert = self._submit_as(
+			SUP,
+			section="Certificates",
+			action="delete",
+			changes=[
+				_chg(
+					"certificates:qual-000001-2",
+					{"document_id": "doc-cert-000001-a"},
+					None,
+				)
+			],
+			user_id=DA1,
+		)
+		self.assertEqual(rm_cert["status"], "success", rm_cert)
+		self._set_status(SUP, photo["data"]["name"], CANCELLED)
+		rm_photo = self._submit_as(
+			SUP,
+			section="Photo",
+			action="delete",
+			changes=[_chg("photo", {"document_id": "doc-photo-old"}, None)],
+			user_id=DA1,
+		)
+		self.assertEqual(rm_photo["status"], "success", rm_photo)
+		self.assertEqual(rm_photo["data"]["changes"][0]["property"], "photo")
+
+	# -- list / mine ----------------------------------------------------------------------
+
+	def test_change_requests_list_and_mine(self):
+		name = self._submit_as(
+			SUP,
+			section="Contact",
+			action="update",
+			changes=[_chg("mobile", "+251911000001", "+251911222333")],
+			user_id=DA1,
+		)["data"]["name"]
+		with as_user(SUP):
+			rows, _total = svc.list_change_requests(user_id=DA1)
+			self.assertEqual([r["name"] for r in rows], [name])
+			mine, _total = svc.list_change_requests(user_id=DA1, mine=True)
+			self.assertEqual([r["name"] for r in mine], [name])  # the submitter's own
+		with as_user(ADMIN):
+			rows, _total = svc.list_change_requests(user_id=DA1)
+			self.assertIn(name, [r["name"] for r in rows])  # the Administrator sees it
+			mine, _total = svc.list_change_requests(user_id=DA1, mine=True)
+			self.assertEqual(mine, [])  # but it is not theirs
 
 	def test_ethiopian_year(self):
 		cases = {

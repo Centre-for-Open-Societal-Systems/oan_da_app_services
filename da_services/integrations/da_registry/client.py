@@ -77,8 +77,8 @@ class DARegistryAuthError(DARegistryError):
 class DARegistryClient(ABC):
 	"""What Part 2 needs from the registry, and nothing more."""
 
-	# ProfileUpdate.changes keys this backend can apply (the registry names in
-	# services/profile.py EDITABLE). None: every portal field.
+	# ProfileUpdate.changes keys this backend can push (mapper.PROFILE_FIELDS).
+	# PCR-submittable scalars are a subset in services/profile_fields.FIELDS.
 	editable_profile_fields: frozenset[str] | None = None
 
 	@abstractmethod

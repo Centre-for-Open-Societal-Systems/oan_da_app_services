@@ -34,7 +34,7 @@ PORTAL_MENU = (
 	("/agents", "Agents", _OFFICERS),
 	("/visits", "Visits", (C.ROLE_SUPERVISOR,)),
 	("/assignments", "Assignments", (C.ROLE_SUPERVISOR,)),
-	# Level 1 (the Woreda's Supervisor) and level 2 (the OAN Administrator) of a profile change
+	# Desk Workflow Approvals (PCR Admin; Kebele Assignment may include Supervisor)
 	("/approvals", "Approvals", (C.ROLE_SUPERVISOR, C.ROLE_ADMIN)),
 	("/registry-sync", "Registry Sync", (C.ROLE_ADMIN,)),
 	("/feedback", "Feedback", (C.ROLE_DA, C.ROLE_SUPERVISOR, C.ROLE_ADMIN)),

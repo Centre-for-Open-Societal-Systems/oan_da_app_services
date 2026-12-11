@@ -52,13 +52,14 @@ hand a Zone Supervisor the whole Region whenever registry data is incomplete. Th
 row carries `reason = scope unresolved` (instead of `out of scope`) so operators can see
 missing registry data rather than a wrong grant.
 
-Zone grants are fully usable: `DA Visit`, `DA Task`, `DA Farmer Link`, `DA Farmer Reference`
-and `DA Profile Change Request` carry a `zone` column stamped from the DA's registry
-posting (or the farmer's reference) on insert, and the list hooks filter on it
-(`permissions._officer_scope_clause`). A user holding both a Woreda and a Zone grant sees
-the union of the two; a Region grant applies only when no narrower grant exists. Rows
-with no `zone` stay denied to Zone-only grants. (Rows created before the column existed
-were filled once by the `backfill_zone` patch, since removed.)
+Zone grants are fully usable: `DA Visit`, `DA Task`, `DA Farmer Link` and
+`DA Farmer Reference` carry a `zone` column stamped from the DA's registry posting (or
+the farmer's reference) on insert, and the list hooks filter on it
+(`permissions._officer_scope_clause`). `DA Profile Change Request` does **not** carry
+geo columns; visibility is DocPerm + User Permissions on `user`. A user holding both a
+Woreda and a Zone grant sees the union of the two; a Region grant applies only when no
+narrower grant exists. Rows with no `zone` stay denied to Zone-only grants. (Rows created
+before the column existed were filled once by the `backfill_zone` patch, since removed.)
 
 Admin list endpoints clamp `limit` to 1..500 and `start` to >= 0 (`rbac_service.clamp_page`).
 
