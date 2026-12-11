@@ -514,13 +514,18 @@ def submit_change_request(
 ) -> dict:
 	"""Create one Pending PCR from FE-owned ``section`` + ``action`` + ``changes[{property,old,new}]``.
 
-	Does not call the registry (no ``get_da``). FE supplies ``old`` / ``new``. With ``user_id``:
-	Supervisor of that User's Woreda (``da_id`` from ``User.username``, scope from DA Hierarchy).
-	Without: the signed-in DA's own record.
+	Does not call the registry (no ``get_da``). FE supplies ``old`` / ``new`` and required
+	``user_id`` (the DA's User.name — never inferred from the session, so a Supervisor
+	cannot stamp themselves). ``da_id`` comes from DocType ``fetch_from: user.username``.
+	Create/list scope stay on DocPerm, User Permissions, and Desk Workflow.
 	"""
 	client_op_id, done = _reuse_client_op(client_op_id)
 	if done:
 		return done
+
+	user = (user_id or "").strip()
+	if not user:
+		frappe.throw(_("user_id is required."), frappe.ValidationError)
 
 	section = (section or "").strip()
 	action = (action or "").strip().lower()
@@ -542,39 +547,12 @@ def submit_change_request(
 	if not isinstance(changes, list) or not changes:
 		frappe.throw(_("changes must be a non-empty array."), frappe.ValidationError)
 
-	da_id = _resolve_submit_da_id(user_id)
 	normalized = _validate_fe_changes(
 		section=section,
 		action=action,
 		changes=changes,
 	)
-	return _submit(da_id, section, action, normalized, reason, client_op_id)
-
-
-def _resolve_submit_da_id(user_id: str | None) -> str:
-	"""DA-ID for a PCR submit, from local User (+ hierarchy Woreda for Supervisor), no registry."""
-	target_user = (user_id or "").strip()
-	if target_user:
-		if not frappe.db.exists("User", target_user):
-			raise frappe.DoesNotExistError(_("User {0} was not found.").format(target_user))
-		da_id = (frappe.db.get_value("User", target_user, "username") or "").strip()
-		if not da_id:
-			raise frappe.DoesNotExistError(
-				_("User {0} is not linked to a DA Registry record.").format(target_user)
-			)
-		woreda = frappe.db.get_value("DA Hierarchy", {"user": target_user}, "woreda")
-		if not _supervises(woreda):
-			frappe.throw(
-				_("DA {0} is not posted in your Woreda.").format(da_id),
-				frappe.PermissionError,
-			)
-		return da_id.upper() if da_id.upper().startswith("DA-") else da_id
-
-	own_id = (frappe.db.get_value("User", frappe.session.user, "username") or "").strip()
-	# Own-profile PCR is for a DA whose username is the DA-ID; officers use user_id.
-	if not own_id or not own_id.upper().startswith("DA-"):
-		raise frappe.DoesNotExistError(_("Your account is not linked to a DA Registry record."))
-	return own_id.upper()
+	return _submit(user, section, action, normalized, reason, client_op_id)
 
 
 def _validate_fe_changes(
@@ -749,14 +727,14 @@ def _validate_photo_change(action: str, prop: str, old, new) -> None:
 
 
 def _submit(
-	da_id: str,
+	user: str,
 	section: str,
 	action: str,
 	changes: list[dict],
 	reason: str | None,
 	client_op_id: str | None,
 ) -> dict:
-	"""Store a checked FE-owned request."""
+	"""Store a checked FE-owned request for ``user`` (``da_id`` via DocType fetch_from)."""
 	# A transaction reads the database as it was when it began: start a new one, so the
 	# check below sees a request another call has just committed.
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
@@ -764,7 +742,7 @@ def _submit(
 		existing = frappe.db.get_value(DOCTYPE, {"client_op_id": client_op_id}, "name")
 		if existing:
 			return serialize_submit(frappe.get_doc(DOCTYPE, existing))
-	out = _create_request(da_id, section, action, changes, reason, client_op_id)
+	out = _create_request(user, section, action, changes, reason, client_op_id)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	return out
 
@@ -916,7 +894,7 @@ def _lock_keys_from_doc(doc) -> set[str]:
 
 
 def _create_request(
-	da_id: str,
+	user: str,
 	section: str,
 	action: str,
 	changes: list[dict],
@@ -929,7 +907,7 @@ def _create_request(
 	props = _lock_keys(section, changes)
 	for name in frappe.get_all(
 		DOCTYPE,
-		filters={"da_id": da_id, "status": ("in", list(OPEN_STATES))},
+		filters={"user": user, "status": ("in", list(OPEN_STATES))},
 		pluck="name",
 		order_by="creation asc",
 	):
@@ -939,13 +917,10 @@ def _create_request(
 			label = STATUS_LABELS.get(open_request.status, open_request.status)
 			raise OpenRequestExists(
 				_(
-					"DA {0} already has an open change request for {1} ({2}: {3}). It must be finished first."
-				).format(da_id, ", ".join(taken), open_request.name, label)
+					"User {0} already has an open change request for {1} ({2}: {3}). It must be finished first."
+				).format(user, ", ".join(taken), open_request.name, label)
 			)
 
-	user = _user_for_da_id(da_id)
-	if not user:
-		frappe.throw(_("No User is linked to DA-ID {0}.").format(da_id), frappe.ValidationError)
 	doc = frappe.get_doc(
 		{
 			"doctype": DOCTYPE,

@@ -629,6 +629,7 @@
                   "}",
                   "const body = (pm.response.json() || {}).data || {};",
                   "save('my_da_id', body.da_id);",
+                  "if (body.user && body.user.id) save('user_id', body.user.id);",
                   "pm.test('user carries mobile_number', function () {",
                   "    pm.expect(body.user || {}).to.have.property('mobile_number');",
                   "});"
@@ -727,10 +728,10 @@
                 "change-requests"
               ]
             },
-            "description": "FE-owned Contact update (mobile/telegram/email only). Creates Pending PCR. Decide via Desk Workflow / Approvals. No registry get_da on submit. Registry sync is deferred.",
+            "description": "FE-owned Contact update (mobile/telegram/email only). Requires user_id (DA User.name from 1.1). Creates Pending PCR. Decide via Desk Workflow / Approvals. No registry get_da on submit. Registry sync is deferred.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" },\n    { \"property\": \"email\", \"old\": null, \"new\": \"{{new_email}}\" }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" },\n    { \"property\": \"email\", \"old\": null, \"new\": \"{{new_email}}\" }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"

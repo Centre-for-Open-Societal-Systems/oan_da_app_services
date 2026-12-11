@@ -9,13 +9,13 @@ GET  /api/v1/da-services/profile/change-requests/<id>/file      legacy staged fi
 POST /api/v1/da-services/profile/change-requests                section + action + changes[{property,old,new}]
 GET  /api/v1/da-services/profile/change-requests                ?status=a,b&user_id=&mine=1&limit=&start=
 
-Omit ``user_id`` for the signed-in DA's own record; with ``user_id`` (Frappe User.name), a
-Supervisor of that DA's Woreda asks on their behalf (DA-ID from ``User.username``). One
-request = one section with parent ``action`` and FE-owned ``changes`` (``old`` / ``new``).
-Family update/delete use ``property: family`` with ``record_id`` in old/new. Certificate/photo
-files go through ``POST /profile/uploads`` first; submit carries ``document_id`` in ``new``.
-Desk statuses: Pending, Approved, Rejected, Cancelled. Approvals / site Workflow move status;
-registry sync after Approved is owned separately.
+``user_id`` (Frappe User.name of the DA) is required on submit and stored as PCR ``user``
+(``da_id`` via DocType ``fetch_from``). Never inferred from the session. One request =
+one section with parent ``action`` and FE-owned ``changes`` (``old`` / ``new``). Family
+update/delete use ``property: family`` with ``record_id`` in old/new. Certificate/photo
+files go through ``POST /profile/uploads`` first; submit carries ``document_id`` in
+``new``. Desk statuses: Pending, Approved, Rejected, Cancelled. Approvals / site Workflow
+move status; registry sync after Approved is owned separately.
 
 Refusals a screen treats differently have their own ``code``: ``OPEN_REQUEST_EXISTS`` and
 ``VALIDATION_ERROR`` with ``details {field: message}`` when one field's value is not

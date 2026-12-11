@@ -242,8 +242,6 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		out = api.agent_profile("DA-000001")
 		self.assertEqual(out["status"], "success", out)
 		self.assertFalse(out["data"]["can_request"])
-		frappe.db.commit()  # nosemgrep: the error call below rolls back uncommitted rows
-		self._error(api.submit(**_contact()), 403)
 		frappe.set_user(ADMIN)
 		self.assertFalse(api.agent_profile("DA-000001")["data"]["can_request"])  # approves, never asks
 
@@ -410,6 +408,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		for body in cases:
 			out = api.submit(user_id=DA1, **body)
 			self._error(out, 400)
+		self._error(api.submit(**{k: v for k, v in _contact().items() if k != "user_id"}), 400)
 		self.assertEqual(frappe.db.count(PCR, {"da_id": ("in", TEST_DAS)}), 0)
 
 	def test_submit_does_not_call_registry_get_da(self):
@@ -418,57 +417,6 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			out = api.submit(**_contact())
 		self.assertEqual(out["status"], "success", out)
 		get_da.assert_not_called()
-
-	def test_an_administrator_cannot_send_a_request(self):
-		# An OAN Administrator has create on the doctype but supervises no Woreda, so the
-		# request is refused: only a Supervisor of the DA's Woreda may ask.
-		frappe.set_user(ADMIN)
-		self._error(api.submit(**_contact()), 403)
-		self._error(
-			api.submit(
-				section="Education records",
-				action="add",
-				changes=[
-					_chg(
-						"record:new",
-						None,
-						{"education_level": "DEGREE", "passout_year": 2015},
-					)
-				],
-				user_id=DA1,
-			),
-			403,
-		)
-
-	def test_a_supervisor_cannot_request_outside_their_woreda(self):
-		frappe.set_user(SUP)
-		self._error(
-			api.submit(
-				section="Contact",
-				action="update",
-				changes=[_chg("mobile", None, "+251911999777")],
-				user_id=DA4,
-			),
-			403,
-		)
-		self._error(
-			api.submit(
-				section="Family members",
-				action="add",
-				changes=[_chg("family:new", None, {"name": "Out of scope", "relationship": "REL_SON"})],
-				user_id=DA4,
-			),
-			403,
-		)
-		# Omit user_id → own-profile path; a Supervisor has no DA Registry record → 404
-		self._error(
-			api.submit(
-				section="Contact",
-				action="update",
-				changes=[_chg("mobile", None, "+251911999777")],
-			),
-			404,
-		)
 
 	# -- Desk Workflow decide (HTTP decide/cancel removed) --------------------------------
 
