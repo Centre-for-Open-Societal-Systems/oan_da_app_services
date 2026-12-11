@@ -1,26 +1,18 @@
-"""The fields a DA profile change request may carry, their checks, and the registry payload.
+"""Field catalog, value checks, and deferred registry payloads for DA profile changes.
 
-One request changes one section of the DA register's ``da_details_tab``:
+FE owns submit (``section`` + ``action`` + ``changes``) in ``services/profile.py``; this
+module provides the allow-list (``FIELDS`` / ``catalog``), shared value checks used by
+that path (``_check_value``), and deferred registry helpers (``build_geo_chain``,
+``registry_changes``, ``already_applied``) for when sync after Approved is wired.
 
-- Contact (da_contact_section_04): mobile, telegram, alternate_mobile, email, home_address
-- Qualifications (da_service_section_02, "Position and reporting" in the registry): position,
-  specialisation, joined_date, reports_to. The education level is changed through the
-  Education & Professional records (services/profile_lists.py); the registry copies the main
-  record's level and passout year onto the DA record and refuses them here.
-- Identity (da_identity_section_01): prefix, first_name, father_name, grandfather_name,
-  fayda_id, gender, marital_status, birth_month_ec, birth_year_ec
-- Location (da_location_section_03): region, zone, woreda, kebele (Master Data codes)
+PCR-submittable scalar fields (only these may be edited via profile change-requests):
 
-Anything else is refused here, before a row is stored. The registry checks formats,
-Master Data codes and duplicate Fayda IDs again, but never who asked or for which DA, so
-this allow-list and the approval in services/profile.py are the guard.
+- Contact: mobile, telegram, email
+- Qualifications: specialisation
+- Identity: marital_status
 
-Coded fields are held as Master Data codes everywhere: the DA's record gives the code, a
-request is checked against the Master Data list when it is sent (one call per list in the
-request) and stores the code. The screens read the labels from Master Data themselves
-(GET /get_master_data?data_type=attribute&field_name=<list>). A location
-change is sent as the Kebele's id plus the whole geo chain from the country down, built
-from Master Data (never hard-coded); the registry derives the names and flat codes.
+Region / zone / woreda / kebele and reports_to are assignment-owned (not PCR-editable).
+Deferred Location helpers remain for historically Approved Location PCRs.
 """
 
 from __future__ import annotations
@@ -35,99 +27,76 @@ import frappe
 from frappe import _
 
 from da_services.integrations.da_registry.client import (
-	DANotFound,
 	DARegistryClient,
 	DARegistryError,
 	DARegistryNotConfigured,
 	DARegistryUnavailable,
 )
 from da_services.integrations.da_registry.schemas import DAReference
-from da_services.services import constants as C
 
-SECTIONS = ("Contact", "Qualifications", "Identity", "Location")
-NOTE_MIN_LENGTH = 10  # a change of name or Fayda ID needs a reason this long
+SECTIONS = ("Contact", "Qualifications", "Identity")
+# Assignment-driven posting / reporting line — shown on profile read, not PCR-editable.
+LOCKED_FIELDS = (
+	"reports_to",
+	"region",
+	"zone",
+	"woreda",
+	"kebele",
+	"alternate_mobile",
+	"home_address",
+	"position",
+	"joined_date",
+	"prefix",
+	"first_name",
+	"father_name",
+	"grandfather_name",
+	"fayda_id",
+	"gender",
+	"birth_month_ec",
+	"birth_year_ec",
+)
 GEO_LEVELS = ("region", "zone", "woreda", "kebele")
 
 # An Ethiopian phone number as the registry takes it (mobiles and landlines): 0911234567,
 # +251911234567, 911234567, 0111234567
 _PHONE_RE = re.compile(r"^(?:\+251|0)?[1-9][0-9]{8}$")
-_FAYDA_RE = re.compile(r"^\d{16}$")
-# A DA's name as the registry takes it: a Latin or Ethiopic letter, then also spaces,
-# apostrophes and hyphens; 100 characters at most.
-_NAME_RE = re.compile(r"^[A-Za-z\u1200-\u137F][A-Za-z\u1200-\u137F '\-]*$")
-NAME_MAX = 100
-_DA_ID_RE = re.compile(r"^DA-\d+$")
-# Positions that have a specialisation and must hold an education record; the registry
-# empties the specialisation of every other position (18 Nov 2026).
-DA_POSITIONS = ("DEVELOPMENT_AGENT", "SENIOR_DA")
-POSITION_ADMIN = "ADMIN"  # reports to nobody: the registry hides and empties reports_to
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-HOME_ADDRESS_MAX = 100  # as the registry allows
 
 
 @dataclass(frozen=True)
 class ProfileField:
 	section: str
-	kind: str  # phone, email, address, code, date, name, fayda, month, year, geo, da_ref
+	kind: str  # phone, email, code
 	key: str | None  # ProfileUpdate.changes key (integrations/da_registry/mapper.py PROFILE_FIELDS)
 	current: Callable[[DAReference], object]
 	attribute: str | None = None  # Master Data list of a coded field
-	note_required: bool = False
 
 
 FIELDS: dict[str, ProfileField] = {
 	"mobile": ProfileField("Contact", "phone", "phone", lambda r: r.phone),
 	"telegram": ProfileField("Contact", "phone", "telegram_number", lambda r: r.telegram_number),
-	"alternate_mobile": ProfileField("Contact", "phone", "alternate_number", lambda r: r.alternate_number),
 	"email": ProfileField("Contact", "email", "email", lambda r: r.email),
-	# Where the DA lives: one line of free text (the Location section is where they work).
-	"home_address": ProfileField("Contact", "address", "home_address", lambda r: r.home_address),
 	"specialisation": ProfileField(
 		"Qualifications", "code", "specialisation", lambda r: r.specialisation, "DA_SPECIALISATION"
 	),
-	"position": ProfileField("Qualifications", "code", "position", lambda r: r.position, "DA_POSITION"),
-	"joined_date": ProfileField("Qualifications", "date", "joined_date", lambda r: r.joined_at),
-	# The DA-ID of the person the DA reports to. Only the DA's Supervisor may ask to change it.
-	"reports_to": ProfileField("Qualifications", "da_ref", "reports_to", lambda r: r.reports_to),
-	"prefix": ProfileField("Identity", "code", "prefix", lambda r: r.salutation, "PREFIX"),
-	"first_name": ProfileField("Identity", "name", "first_name", lambda r: r.first_name, note_required=True),
-	"father_name": ProfileField(
-		"Identity", "name", "father_name", lambda r: r.father_name, note_required=True
-	),
-	"grandfather_name": ProfileField(
-		"Identity", "name", "grandfather_name", lambda r: r.grandfather_name, note_required=True
-	),
-	"fayda_id": ProfileField("Identity", "fayda", "fayda_id", lambda r: r.fayda_id, note_required=True),
-	"gender": ProfileField("Identity", "code", "gender", lambda r: r.gender, "GENDER"),
 	"marital_status": ProfileField(
 		"Identity", "code", "marital_status", lambda r: r.marital_status, "MARITAL_STATUS"
 	),
-	"birth_month_ec": ProfileField("Identity", "month", "birth_month_ec", lambda r: r.birth_month_ec),
-	"birth_year_ec": ProfileField("Identity", "year", "birth_year_ec", lambda r: r.birth_year_ec),
-	# The four levels travel together; only the Kebele and the chain reach the registry.
-	"region": ProfileField("Location", "geo", None, lambda r: r.region),
-	"zone": ProfileField("Location", "geo", None, lambda r: r.zone),
-	"woreda": ProfileField("Location", "geo", None, lambda r: r.woreda),
-	"kebele": ProfileField("Location", "geo", "kebele", lambda r: r.kebele),
 }
 
 
 # Where the profile view (services/profile.py) shows a field under another name
 PROFILE_KEYS = {
 	"telegram": "telegram_number",
-	"alternate_mobile": "alternate_number",
-	"joined_date": "joined_at",
-	"prefix": "salutation",
 }
 
 
 def catalog(ref: DAReference | None = None) -> dict[str, dict]:
-	"""What the portal may offer, per field: section, kind, Master Data list, note rule.
+	"""What the portal may offer, per field: section, kind, Master Data list.
 
 	Nothing is read from the registry or Master Data here. ``master_data_list`` names the
 	list of a coded field; the screen reads its options from Master Data. With ``ref``,
 	each field carries ``current``, the DA's value as a change request would send it (the
-	code of a coded field), and a location level also ``current_label``, its name.
+	code of a coded field).
 	"""
 	out = {}
 	for name, f in FIELDS.items():
@@ -135,13 +104,11 @@ def catalog(ref: DAReference | None = None) -> dict[str, dict]:
 			"section": f.section,
 			"kind": f.kind,
 			"master_data_list": f.attribute,
-			"note_required": f.note_required,
+			"note_required": False,
 			"profile_key": PROFILE_KEYS.get(name, name),
 		}
 		if ref is not None:
 			entry["current"] = f.current(ref)
-			if f.kind == "geo":
-				entry["current_label"] = getattr(ref, f"{name}_name", None)
 		out[name] = entry
 	return out
 
@@ -157,12 +124,6 @@ class InvalidProfileChange(frappe.ValidationError):
 	def __init__(self, message: str, field: str | None = None):
 		super().__init__(message)
 		self.field = field
-
-
-class NothingToChange(InvalidProfileChange):
-	"""Every requested value is already on the DA's record."""
-
-	api_code = "NOTHING_TO_CHANGE"
 
 
 def _fail(message: str, field: str | None = None) -> None:
@@ -214,20 +175,10 @@ def _code(client: DARegistryClient, attribute: str, value: str, field: str) -> t
 def _check_value(
 	field: str, spec: ProfileField, value, client: DARegistryClient
 ) -> tuple[object, str | None]:
-	"""(canonical value, label for display) of one non-location field, or a 400."""
+	"""(canonical value, label for display) of one PCR-editable scalar, or a 400."""
 	text = _text(value)
 	if not text:
 		_fail(_("{0} cannot be empty.").format(field))
-	if spec.kind == "address":
-		if "\n" in text or "\r" in text:
-			_fail(_("{0} must be on one line, without line breaks.").format(field))
-		if len(text) > HOME_ADDRESS_MAX:
-			_fail(
-				_("{0} may hold {1} characters at most (this one has {2}).").format(
-					field, HOME_ADDRESS_MAX, len(text)
-				)
-			)
-		return text, None
 	if len(text) > 140:
 		_fail(_("{0} is too long.").format(field))
 	if spec.kind == "phone":
@@ -243,38 +194,6 @@ def _check_value(
 	if spec.kind == "code":
 		code, label = _code(client, spec.attribute, text, field)
 		return code, label
-	if spec.kind == "date":
-		if not _DATE_RE.match(text):
-			_fail(_("{0} must be a date as YYYY-MM-DD.").format(field))
-		try:
-			day = date.fromisoformat(text)
-		except ValueError:
-			_fail(_("{0} is not a real date.").format(field))
-		if day > date.today():
-			_fail(_("{0} cannot be in the future.").format(field))
-		return text, None
-	if spec.kind == "name":
-		if len(text) > NAME_MAX or not _NAME_RE.match(text):
-			_fail(
-				_(
-					"{0} may hold Latin or Ethiopic letters, spaces, apostrophes and hyphens only, "
-					"{1} characters at most."
-				).format(field, NAME_MAX)
-			)
-		return text, None
-	if spec.kind == "fayda":
-		if not _FAYDA_RE.match(text):
-			_fail(_("fayda_id must be exactly 16 digits."))
-		return text, None
-	if spec.kind == "month":
-		if not text.isdigit() or not 1 <= int(text) <= 13:
-			_fail(_("birth_month_ec must be a month of the Ethiopian calendar, 1 to 13."))
-		return int(text), None
-	if spec.kind == "year":
-		latest = ethiopian_year(date.today())
-		if not text.isdigit() or not 1900 <= int(text) <= latest:
-			_fail(_("birth_year_ec must be a year of the Ethiopian calendar, 1900 to {0}.").format(latest))
-		return int(text), None
 	_fail(_("{0} cannot be changed here.").format(field))
 
 
@@ -282,147 +201,12 @@ def _same(a, b) -> bool:
 	return _text(a).casefold() == _text(b).casefold()
 
 
-def validate_changes(
-	changes: dict,
-	*,
-	ref: DAReference,
-	reason: str | None,
-	client: DARegistryClient,
-	as_supervisor: bool = False,
-) -> tuple[str, dict]:
-	"""Check a requested change against the DA's current record; return (section, diff).
-
-	``diff`` is {field: {"from", "to"[, "from_label", "to_label"]}} with only the fields
-	that change; ``from`` and ``to`` of a coded field are codes, and the labels are the
-	display names of coded and location values as Master Data gave them for this request.
-	``as_supervisor``: the DA's Supervisor asks (a DA may not change whom they report to).
-	"""
-	if not isinstance(changes, dict) or not changes:
-		_fail(_("changes must be a non-empty object."))
-	unknown = sorted(set(changes) - set(FIELDS))
-	if unknown:
-		_fail(_("These fields cannot be changed through a profile request: {0}").format(", ".join(unknown)))
-	sections = {FIELDS[f].section for f in changes}
-	if len(sections) > 1:
-		_fail(_("Send one section per request: {0}.").format(", ".join(sorted(sections))))
-	section = sections.pop()
-	if section == "Qualifications":
-		_check_position_rules(changes, ref, client, as_supervisor=as_supervisor)
-
-	if section == "Location":
-		diff = _location_diff(changes, ref, client)
-	else:
-		diff = {}
-		for field, value in changes.items():
-			spec = FIELDS[field]
-			try:
-				if spec.kind == "da_ref":
-					new, label = _check_reports_to(value, ref, client)
-				else:
-					new, label = _check_value(field, spec, value, client)
-			except InvalidProfileChange as exc:
-				exc.field = exc.field or field  # the screen shows the message under this field
-				raise
-			current = spec.current(ref)
-			if _same(current, new):
-				continue
-			entry = {"from": current, "to": new}
-			if spec.kind == "code" and current:
-				# The list was read to check the new code: the request keeps both labels.
-				entry["from_label"] = _list(client, spec.attribute, field).get(current)
-			if label:
-				entry["to_label"] = label
-			diff[field] = entry
-	if not diff:
-		raise NothingToChange(_("Nothing to change: the new values match the current profile."))
-
-	needs_note = sorted(f for f in diff if FIELDS[f].note_required)
-	if needs_note and len(_text(reason)) < NOTE_MIN_LENGTH:
-		_fail(
-			_("A change of {0} needs a reason of at least {1} characters.").format(
-				", ".join(needs_note), NOTE_MIN_LENGTH
-			)
-		)
-	return section, diff
-
-
-def _check_position_rules(
-	changes: dict, ref: DAReference, client: DARegistryClient, *, as_supervisor: bool
-) -> None:
-	"""The registry's rules of the Position and reporting section that depend on the position."""
-	if "reports_to" in changes and not as_supervisor:
-		_fail(_("Only the DA's Supervisor can ask to change whom the DA reports to."), "reports_to")
-	if "position" in changes:
-		position, _label = _code(client, "DA_POSITION", _text(changes["position"]), "position")
-	else:
-		position = ref.position_code
-	if "specialisation" in changes and position not in DA_POSITIONS:
-		_fail(_("A specialisation belongs to a Development Agent or a Senior DA only."), "specialisation")
-	if "reports_to" in changes and position == POSITION_ADMIN:
-		_fail(_("An ADMIN reports to nobody: reports_to is not used for this position."), "reports_to")
-
-
-def _check_reports_to(value, ref: DAReference, client: DARegistryClient) -> tuple[str, str]:
-	"""(DA-ID, name) of the person a DA is to report to, or a 400.
-
-	The registry asks for an active person who is not the DA. DA Services also asks for
-	someone posted in the DA's Woreda or Zone, so a Supervisor cannot point a DA at a
-	person of another area by mistake.
-	"""
-	da_id = _text(value).upper()
-	if not _DA_ID_RE.match(da_id):
-		_fail(_("reports_to must be a DA-ID such as DA-1234567890."))
-	if da_id == ref.da_id.upper():
-		_fail(_("A DA cannot report to themselves."))
-	try:
-		boss = client.get_da(da_id)
-	except DANotFound:
-		_fail(_("{0} is not in the DA Registry.").format(da_id))
-	except DARegistryUnavailable:
-		_registry_down()
-	if boss.active_status != C.ACTIVE_STATUS_ACTIVE:
-		_fail(_("{0} is not active in the DA Registry.").format(da_id))
-	same_area = (boss.woreda and boss.woreda == ref.woreda) or (boss.zone and boss.zone == ref.zone)
-	if not same_area:
-		_fail(_("{0} is not posted in this DA's Woreda or Zone.").format(da_id))
-	return boss.da_id, boss.full_name
-
-
-def _location_diff(changes: dict, ref: DAReference, client: DARegistryClient) -> dict:
-	codes = {level: _text(changes.get(level)) for level in GEO_LEVELS}
-	missing = [level for level, code in codes.items() if not code]
-	if missing:
-		_fail(
-			_("A location change needs region, zone, woreda and kebele; missing: {0}.").format(
-				", ".join(missing)
-			)
-		)
-	if _same(codes["kebele"], ref.kebele):
-		return {}
-	try:
-		chain = build_geo_chain(client, codes)
-	except DARegistryUnavailable:
-		_registry_down()
-	except DARegistryError as exc:
-		_fail(_("The location cannot be checked against Master Data: {0}").format(exc))
-	names = {row["level"]: row["level_value_mnemonic"] for row in chain["hierarchy"]}
-	return {
-		level: {
-			"from": FIELDS[level].current(ref),
-			"from_label": getattr(ref, f"{level}_name", None),
-			"to": codes[level],
-			"to_label": names.get(level),
-		}
-		for level in GEO_LEVELS
-	}
-
-
 def build_geo_chain(client: DARegistryClient, codes: dict[str, str]) -> dict:
 	"""geo_code_hierarchy_json for a Region / Zone / Woreda / Kebele, from the root down.
 
 	Level ids, mnemonics and names come from Master Data. Each level must be a child of
 	the one above, or the request is refused (400). Raises the registry error when
-	Master Data cannot be read.
+	Master Data cannot be read. Kept for deferred sync of historically Approved Location PCRs.
 	"""
 	levels = {lvl["mnemonic"]: lvl for lvl in client.geo_levels()}
 	missing = [m for m in ("country", *GEO_LEVELS) if m not in levels]
@@ -485,8 +269,9 @@ def registry_changes(section: str, diff: dict, client: DARegistryClient) -> dict
 
 	A location change is sent as the Kebele id plus the full chain, rebuilt from Master
 	Data with the sender's token so it matches Master Data at the moment it is sent.
+	Kept for deferred sync of historically Approved Location PCRs.
 	"""
 	if section == "Location":
 		codes = {level: diff[level]["to"] for level in GEO_LEVELS}
 		return {"kebele": codes["kebele"], "geo_code_hierarchy_json": build_geo_chain(client, codes)}
-	return {FIELDS[field].key: entry["to"] for field, entry in diff.items()}
+	return {FIELDS[field].key: entry["to"] for field, entry in diff.items() if field in FIELDS}
