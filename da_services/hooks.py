@@ -152,11 +152,11 @@ after_migrate = "da_services.setup.install.after_migrate"
 
 doc_events = {
 	"User": {
-		# On create with a DA Registry ID: create the DA's RBAC and Kebele assignments from
-		# their DA Registry record (in the request, not a job). A later change of
-		# da_registry_id does not sync.
+		# On create and on every later save of a User with a DA Registry ID: create or update
+		# the DA's hierarchy node and RBAC and Kebele assignments from their DA Registry
+		# record (in the request, not a job).
 		"after_insert": "da_services.services.da_registry_assignment_sync.on_user_update",
-		# "on_update": "da_services.services.da_registry_assignment_sync.on_user_update",
+		"on_update": "da_services.services.da_registry_assignment_sync.on_user_update",
 	},
 }
 
