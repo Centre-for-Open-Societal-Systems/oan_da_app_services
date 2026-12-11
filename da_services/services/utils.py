@@ -99,17 +99,29 @@ def post_staff_api(
 	url: str,
 	request_payload: dict,
 	*,
-	tokens: SSOLoginResult,
+	tokens: SSOLoginResult | None = None,
+	headers: dict | None = None,
 	action: str,
 	page_size: int = 5,
 	timeout: int = 20,
 ):
 	"""One staff-envelope POST to ``url``; returns ``response_body.response_payload``.
 
-	Raises StaffAPIError: ``unauthorized`` for HTTP 401/403, ``unavailable`` when the
-	server cannot be reached or answers 5xx, ``rejected`` for anything else that is not a
-	JSON envelope with ``response_status`` SUCCESS.
+	The session is ``tokens`` (the sync account's), or ``headers``: the caller's own
+	``Authorization`` and ``X-CSRF-Token``, forwarded as they came. Either way the CSRF
+	token goes as header and cookie.
+
+	Raises StaffAPIError: ``unauthorized`` when the session is missing or for HTTP 401/403,
+	``unavailable`` when the server cannot be reached or answers 5xx, ``rejected`` for
+	anything else that is not a JSON envelope with ``response_status`` SUCCESS.
 	"""
+	if headers is not None:
+		auth, csrf = headers.get("Authorization"), headers.get("X-CSRF-Token")
+	else:
+		auth = f"Bearer {tokens.access_token}" if tokens else None
+		csrf = tokens.csrf_token if tokens else None
+	if not auth or not csrf:
+		raise StaffAPIError(f"Missing Authorization or X-CSRF-Token ({action})", kind="unauthorized")
 	envelope = {
 		"request_header": {
 			"request_id": str(uuid.uuid4()),
@@ -132,11 +144,11 @@ def post_staff_api(
 		response = requests.post(
 			url,
 			headers={
-				"Authorization": f"Bearer {tokens.access_token}",
-				"X-CSRF-Token": tokens.csrf_token,
+				"Authorization": auth,
+				"X-CSRF-Token": csrf,
 				"Content-Type": "application/json",
 			},
-			cookies={"X-CSRF-Token": tokens.csrf_token},
+			cookies={"X-CSRF-Token": csrf},
 			json=envelope,
 			timeout=timeout,
 		)
