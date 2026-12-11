@@ -1,7 +1,8 @@
 """Create a DA's DA Hierarchy node and RBAC and Kebele assignments from their DA Registry record.
 
-Runs in the request (no background job) from the User ``on_update`` hook, when a User is
-created with ``da_registry_id`` set or its ``da_registry_id`` changes:
+Runs in the request (no background job) from the User ``after_insert`` and ``on_update``
+hooks: when a User with ``da_registry_id`` set is created, and on every later save of one,
+whichever field changed:
 
 1. Sign in the Master Data Sync account (``services/utils.sync_account_login``), as the
    geo master sync does.
@@ -61,6 +62,7 @@ HIERARCHY_FIELDS = {
 	"kebele": "kebele_code",
 }
 _SAVEPOINT = "da_registry_assignment_sync"
+_SYNCING = "in_da_registry_assignment_sync"  # frappe.flags key: a sync is running
 
 
 class AssignmentSyncError(Exception):
@@ -71,13 +73,13 @@ class AssignmentSyncError(Exception):
 
 
 def on_user_update(doc, method=None) -> None:
-	"""User ``after_insert`` and ``on_update``: sync when the User is created with a DA-ID or
-	its DA-ID changes.
+	"""User ``after_insert`` and ``on_update``: sync every save of a User that has a DA-ID.
 
 	On create Frappe runs ``after_insert`` and then ``on_update`` (with ``flags.in_insert``);
 	the flag set here makes the second one skip, so the registry is asked once per save.
+	The sync itself saves the User (a new RBAC assignment adds the role); ``_SYNCING`` makes
+	that inner save skip too.
 	"""
-	inserting = method == "after_insert" or doc.flags.in_insert
 	if (
 		method != "after_insert"
 		and doc.flags.in_insert
@@ -85,13 +87,15 @@ def on_user_update(doc, method=None) -> None:
 	):
 		return  # on_update of an insert whose after_insert already synced
 	da_id = (doc.get("da_registry_id") or "").strip()
-	if not da_id:
-		return
-	if not inserting and not doc.has_value_changed("da_registry_id"):
+	if not da_id or frappe.flags.get(_SYNCING):
 		return
 	if method == "after_insert":
 		doc.flags.da_registry_synced_on_insert = True
-	sync_user_assignments(doc.name, da_id)
+	frappe.flags[_SYNCING] = True
+	try:
+		sync_user_assignments(doc.name, da_id)
+	finally:
+		frappe.flags[_SYNCING] = False
 
 
 def sync_user_assignments(user: str, da_id: str, *, fetch=None) -> dict | None:

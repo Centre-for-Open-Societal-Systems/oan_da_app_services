@@ -44,7 +44,7 @@ from da_services.services import utils
 # Master Data level mnemonic, top first. Each level's parent is the one before it.
 LEVELS = ("country", "region", "zone", "woreda", "kebele")
 DOCTYPES = {level: f"DA {level.capitalize()}" for level in LEVELS}
-MAX_DEACTIVATION_SHARE = 0.2
+MAX_DEACTIVATION_SHARE = 1
 PAGE_SIZE = 100
 MAX_PAGES = 500  # per parent; a server that ignores current_page must not loop forever
 WORKERS = 8  # parallel get_geo_level_values calls (one per parent)

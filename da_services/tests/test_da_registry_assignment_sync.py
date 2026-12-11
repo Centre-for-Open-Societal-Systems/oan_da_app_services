@@ -180,9 +180,18 @@ class TestUserHook(IntegrationTestCase):
 		self.assertEqual(len(self._rbac(user)), 1)
 		self.assertEqual(self._kebele(user), [])
 
-	def test_saving_without_changing_the_da_id_does_not_call_the_registry(self):
-		with patch(FETCH, return_value=RECORD):
+	def test_saving_any_field_asks_the_registry_once(self):
+		with patch(FETCH, return_value=RECORD) as fetch:
 			doc = self._user()
+			fetch.assert_called_once()  # the role added by the sync saves the User again
+		with patch(FETCH, return_value=RECORD) as fetch:
+			doc.reload()
+			doc.last_name = "Changed"
+			doc.save(ignore_permissions=True)
+		fetch.assert_called_once()
+
+	def test_saving_a_user_without_a_da_id_does_not_call_the_registry(self):
+		doc = self._user(da_id=None)
 		with patch(FETCH) as fetch:
 			doc.reload()
 			doc.last_name = "Changed"
