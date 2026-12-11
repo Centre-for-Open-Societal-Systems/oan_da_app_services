@@ -23,9 +23,9 @@ which can also be run with Execute), or by hand::
 
     bench --site <site> execute da_services.services.geo_master_sync.sync_geo_masters
 
-A run changes nothing (it rolls back) when the login or a Master Data call fails, a level
-lists nothing, or a doctype would lose more than a fifth of its active rows. In those
-cases the answer is most likely partial.
+A run changes nothing (it rolls back) when the login or a Master Data call fails or a level
+lists nothing. A level that lists some values is taken as complete: every active row it
+does not list is made inactive, however many (``MAX_DEACTIVATION_SHARE`` is 1, no limit).
 """
 
 from __future__ import annotations

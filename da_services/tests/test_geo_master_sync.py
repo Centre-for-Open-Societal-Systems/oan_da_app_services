@@ -91,15 +91,15 @@ class TestGeoMasterSync(IntegrationTestCase):
 		self.assertEqual(counts["DA Kebele"]["updated"], 1)
 		self.assertEqual(_row("DA Kebele", "XT01010105").is_active, 1)
 
-	def test_partial_answer_changes_nothing(self):
+	def test_rows_master_data_no_longer_lists_are_made_inactive_whatever_their_share(self):
 		geo_master_sync.sync_geo_masters(FakeSource(_tree()))
 		tree = _tree()
-		tree["region"][0] = ("XT01", "XT", "Should Not Stick")
-		tree["kebele"] = tree["kebele"][:2]  # 3 of 5 gone: more than a fifth
-		with self.assertRaises(GeoSyncError):
-			geo_master_sync.sync_geo_masters(FakeSource(tree))
-		self.assertEqual(_row("DA Region", "XT01").region_name, "North")
-		self.assertEqual(frappe.db.count("DA Kebele", {"is_active": 1}), 5)
+		tree["region"][0] = ("XT01", "XT", "North Renamed")
+		tree["kebele"] = tree["kebele"][:2]  # 3 of 5 gone
+		counts = geo_master_sync.sync_geo_masters(FakeSource(tree))
+		self.assertEqual(counts["DA Kebele"]["deactivated"], 3)
+		self.assertEqual(_row("DA Region", "XT01").region_name, "North Renamed")
+		self.assertEqual(frappe.db.count("DA Kebele", {"is_active": 1}), 2)
 
 	def test_empty_level_changes_nothing(self):
 		tree = _tree()
