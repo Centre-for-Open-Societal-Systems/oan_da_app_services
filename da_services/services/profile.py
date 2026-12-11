@@ -1,71 +1,54 @@
-"""DA profile changes: request, two approvals in DA Services, then the DA Registry (FSD 3.7).
+"""DA profile changes: a request approved on the Desk Workflow (FSD 3.7).
 
 The DA Registry owns the DA record. Nobody edits it from DA Services directly: each edit
-is a `DA Profile Change Request`.
+is a `DA Profile Change Request`. The parent row names the DA (``user``, with ``da_id``
+fetched from ``user.username``); its child ``change_items`` carry the edit, one row per
+property (``section``, ``property``, ``original_value``, ``new_value``).
 
-1. A Supervisor asks for a change on a DA of their Woreda.
-2. Level 1: a Supervisor of the DA's Woreda approves, rejects or asks for changes. A
-   Supervisor's own request has its level 1 already (the Supervisor who sent it).
-3. Level 2: an OAN Administrator approves or rejects; never the person who gave level 1.
-4. On the level-2 approval, in the Administrator's own request, the change is sent to the
-   registry as one change request, with the Administrator's token (user mode). The
-   registry applies it without an approval of its own (or, until that is switched off,
-   holds it at its own stages). The approval answers at once with the request Sent to the
-   registry; the registry's answer is read when the request is opened again (GET
-   /profile/change-requests/<name>) and, at most once a minute per request, when the DA's
-   profile is viewed.
+A request starts ``Pending`` and moves to ``Approved``, ``Rejected`` or ``Cancelled``
+via the site Workflow / Approvals. Nobody decides a request they sent.
 
-No registry write is ever made in a DA's or a Supervisor's request: with the planned
-registry roles their tokens can read only. Nobody decides a request they sent.
+Syncing an ``Approved`` change to the DA Registry is deferred and is not done here: this
+module makes no registry write on a decision. When a separate layer has already sent a
+change (``registry_sync_state = Accepted``), the registry's answer is read back at most
+once a minute per request when an officer views the DA's profile.
 
 Who may do what:
-- Supervisor: view the DAs of their Woreda, send a request for one, decide level 1 for
-  the DAs of their Woreda.
-- OAN Administrator: decide level 2, retry or close a request the registry did not take.
+- Supervisor / Development Agent: send a request (a Supervisor, for a DA of their Woreda).
+- OAN Administrator: approve or reject a request someone else sent.
 - Executive: read requests and DA profiles in their Region.
 """
 
 from __future__ import annotations
 
-import functools
-
 import frappe
 from frappe import _
-from frappe.utils import get_datetime, now_datetime, time_diff_in_seconds, today
+from frappe.utils import get_datetime, now_datetime, time_diff_in_seconds
 
-from da_services.da_services.doctype.da_profile_change_request import (
-	da_profile_change_request as states,
+from da_services.da_services.doctype.da_profile_change_request.da_profile_change_request import (
+	APPROVED,
+	CANCELLED,
+	OPEN_STATES,
+	PENDING,
+	REJECTED,
 )
-from da_services.da_services.doctype.da_profile_change_request.da_profile_change_request import OPEN_STATES
 from da_services.integrations.da_registry.client import (
 	DANotFound,
 	DARegistryError,
 	DARegistryUnavailable,
 	get_client,
 )
-from da_services.integrations.da_registry.schemas import DAReference, ProfileUpdate
+from da_services.integrations.da_registry.schemas import DAReference
 from da_services.services import constants as C
 from da_services.services import profile_fields, profile_lists
 from da_services.services.da_lookup import get_da_reference
 from da_services.services.notifications import notify, notify_da
+from da_services.services.profile_lists import diff_from_doc, request_section
 from da_services.utils import audit
-from da_services.utils.permissions import require_permission
 
 DOCTYPE = "DA Profile Change Request"
-DECISIONS = {"Approve": "Approved", "Reject": "Rejected", "Request changes": "Changes requested"}
-LEVEL2_DECISIONS = ("Approve", "Reject")
-NOTE_MIN_LENGTH = 5
 # A profile view asks the registry about a sent change at most this often (per request).
 REGISTRY_CHECK_INTERVAL_SECONDS = 60
-
-
-class AlreadyDecided(frappe.ValidationError):
-	"""The request is no longer in the state this action needs: somebody acted on it first.
-
-	The screen reloads the request instead of showing an input error.
-	"""
-
-	api_code = "ALREADY_DECIDED"
 
 
 class OpenRequestExists(frappe.ValidationError):
@@ -76,143 +59,154 @@ class OpenRequestExists(frappe.ValidationError):
 
 # What the DA (and the portal) is shown for each state
 STATUS_LABELS = {
-	states.PENDING_SUPERVISOR: "Waiting for the Supervisor",
-	states.PENDING_ADMINISTRATOR: "Waiting for the Administrator",
-	states.SENT_TO_REGISTRY: "Approved, waiting for the DA Registry",
-	states.APPLIED: "Approved and applied",
-	states.REGISTRY_FAILED: "Approved, but the DA Registry did not apply it",
-	states.REJECTED: "Rejected",
-	states.CHANGES_REQUESTED: "Changes requested",
-	states.CANCELLED: "Cancelled",
-	states.CLOSED: "Closed",
+	PENDING: "Waiting for a decision",
+	APPROVED: "Approved",
+	REJECTED: "Rejected",
+	CANCELLED: "Cancelled",
 }
 
 FIELDS = [
 	"name",
+	"user",
 	"da_id",
-	"da_name",
-	"section",
 	"status",
-	"initiated_by_role",
-	"requested_by",
+	"section",
+	"action",
 	"reason",
-	"no_supervisor_found",
-	"changes",
-	"region",
-	"zone",
-	"woreda",
-	"region_name",
-	"zone_name",
-	"woreda_name",
-	"l1_by",
-	"l1_at",
-	"l1_note",
-	"l2_by",
-	"l2_at",
-	"l2_note",
-	"approver",
-	"decided_at",
-	"decision_note",
 	"registry_sync_state",
 	"registry_reference",
+	"uploaded_document_id",
 	"registry_approval",
 	"registry_error_code",
 	"registry_error",
+	"staging_file_url",
+	"staging_file_name",
 	"push_attempts",
 	"last_push_at",
 	"last_checked_at",
 	"applied_at",
 	"local_sync_state",
 	"local_sync_error",
-	"closed_by",
-	"closed_at",
-	"close_note",
 	"client_op_id",
+	"owner",
 	"creation",
 	"modified",
 ]
+
+# Parent ``action`` values (FE-owned submit). Photo uses ``set`` instead of ``add``.
+ACTIONS = ("add", "update", "delete", "set")
+ALL_SECTIONS = profile_fields.SECTIONS + profile_lists.SECTIONS
 _DATETIMES = (
-	"l1_at",
-	"l2_at",
-	"decided_at",
 	"last_push_at",
 	"last_checked_at",
 	"applied_at",
-	"closed_at",
 	"creation",
 	"modified",
 )
 
 
-_PEOPLE = ("requested_by", "l1_by", "l2_by", "closed_by")
-
-
-def _full_names(rows) -> dict[str, str]:
-	"""{user id: full name} of everyone named on these requests (one query)."""
-	users = {row.get(f) for row in rows for f in _PEOPLE if row.get(f)}
+def _owner_names(rows) -> dict[str, str]:
+	"""{user id: full name} of the owners of these requests (one query)."""
+	users = {row.get("owner") for row in rows if row.get("owner")}
 	if not users:
 		return {}
 	found = frappe.get_all("User", filters={"name": ("in", sorted(users))}, fields=["name", "full_name"])
 	return {u.name: u.full_name for u in found if u.full_name}
 
 
-def serialize(row, names: dict[str, str] | None = None) -> dict:
+def _change_items(names) -> dict[str, list]:
+	"""All change-item rows of the named requests, keyed by request (one query)."""
+	if not names:
+		return {}
+	rows = frappe.get_all(
+		"DA Profile Change Item",
+		filters={"parenttype": DOCTYPE, "parent": ("in", list(names))},
+		fields=["parent", "section", "property", "original_value", "new_value"],
+		order_by="parent, idx",
+	)
+	out: dict[str, list] = {}
+	for row in rows:
+		out.setdefault(row.parent, []).append(row)
+	return out
+
+
+def _cell(value) -> str:
+	"""Store a change-item cell: plain string, else JSON.
+
+	``None`` is stored as JSON ``null`` so required ``new_value`` stays set on
+	delete actions (FE sends ``new: null``).
+	"""
+	if isinstance(value, str):
+		return value
+	return frappe.as_json(value)
+
+
+def change_items_from_fe(section: str, changes: list[dict]) -> list[dict]:
+	"""Child rows from FE ``[{property, old, new}, …]`` (old → original_value, new → new_value)."""
+	rows = []
+	for item in changes:
+		prop = (item.get("property") or "").strip()
+		rows.append(
+			{
+				"section": section,
+				"property": prop,
+				"original_value": _cell(item.get("old")),
+				"new_value": _cell(item.get("new")),
+			}
+		)
+	return rows
+
+
+def _fe_changes(items) -> list[dict]:
+	"""API ``changes`` array from child rows."""
+	from da_services.services.profile_lists import _read_cell
+
+	return [
+		{
+			"property": it.get("property"),
+			"old": _read_cell(it.get("original_value")),
+			"new": _read_cell(it.get("new_value")),
+		}
+		for it in items
+	]
+
+
+def serialize(row, names: dict[str, str] | None = None, items=None) -> dict:
 	"""One change request as the API answers it, for the session user.
 
-	``names`` is ``_full_names`` of a whole list, so a list costs one query.
+	``names`` is ``_owner_names`` of a whole list and ``items`` its change-item rows, so a
+	list costs one query each; both are read for ``row`` alone when they are not given.
 	"""
 	out = {f: row.get(f) for f in FIELDS}
-	if isinstance(out.get("changes"), str):
-		out["changes"] = frappe.parse_json(out["changes"])
 	for f in _DATETIMES:
 		if out.get(f):
 			# One format whether the row was just saved (text) or read back (datetime):
 			# ISO 8601 in the site's time zone, without an offset.
 			out[f] = get_datetime(out[f]).isoformat()
-	out["no_supervisor_found"] = bool(out.get("no_supervisor_found"))
 	out["status_label"] = STATUS_LABELS.get(out.get("status"), out.get("status"))
-	names = _full_names([out]) if names is None else names
-	for f in _PEOPLE:
-		# A staff user id is an opaque IAM id: the screen shows the name.
-		out[f"{f}_name"] = names.get(out[f]) if out.get(f) else None
+	names = _owner_names([row]) if names is None else names
+	# The owner is the staff user who sent the request (an opaque IAM id): show the name.
+	out["owner_name"] = names.get(out.get("owner")) if out.get("owner") else None
+	if items is None:
+		items = row.get("change_items") or []
+	out["changes"] = _fe_changes(items)
+	if not out.get("section") and items:
+		out["section"] = items[0].get("section")
 	out.update(_actions(out))
 	return out
 
 
 def serialize_many(rows) -> list[dict]:
-	names = _full_names(rows)
-	return [serialize(row, names) for row in rows]
+	names = _owner_names(rows)
+	items = _change_items([row.get("name") for row in rows])
+	return [serialize(row, names, items.get(row.get("name"), [])) for row in rows]
 
 
 def _actions(row: dict) -> dict:
-	"""What this caller may do with the request now, by the same rules the actions apply."""
-	admin = _administers()
-	failed = row.get("status") == states.REGISTRY_FAILED
-	allowed = _allowed_decisions(row)
-	return {
-		"can_decide": bool(allowed),
-		"allowed_decisions": allowed,
-		"can_cancel": (
-			row.get("requested_by") == frappe.session.user and row.get("status") in states.PENDING_STATES
-		),
-		"can_retry": admin and failed,
-		"can_close": admin and failed,
-		"can_sync_local": admin and _local_update_failed(row),
-	}
-
-
-def _local_update_failed(row) -> bool:
-	"""An applied location change whose DA Services follow-up (the grant move) failed."""
-	return (
-		row.get("status") == states.APPLIED
-		and row.get("section") == "Location"
-		and row.get("local_sync_state") == "Failed"
-	)
-
-
-def _administers() -> bool:
-	"""The Administrator level (level 2, retry, close): `write` on the request doctype."""
-	return frappe.has_permission(DOCTYPE, "write", user=frappe.session.user)
+	"""Owner-cancel hint only. Approve / Reject / Cancel transitions belong to Desk Workflow."""
+	own = row.get("owner") == frappe.session.user
+	pending = row.get("status") == PENDING
+	return {"can_cancel": own and pending}
 
 
 def _named_da(target: str) -> DAReference:
@@ -220,10 +214,6 @@ def _named_da(target: str) -> DAReference:
 	if not target:
 		frappe.throw(_("da_id is required."), frappe.ValidationError)
 	return get_da_reference(target)
-
-
-def _changes(doc) -> dict:
-	return frappe.parse_json(doc.changes) if isinstance(doc.changes, str) else (doc.changes or {})
 
 
 # -- view ----------------------------------------------------------------------------
@@ -287,6 +277,15 @@ def _profile(ref: DAReference) -> dict:
 	}
 
 
+def _user_for_da_id(da_id: str | None) -> str | None:
+	"""User.name linked to a DA-ID. IAM often stores ``username`` lower-cased."""
+	if not da_id:
+		return None
+	return frappe.db.get_value("User", {"username": da_id}, "name") or frappe.db.get_value(
+		"User", {"username": da_id.lower()}, "name"
+	)
+
+
 def _reports_to_person(da_id: str | None) -> tuple[str | None, str | None]:
 	"""(name, position) of the person a DA reports to, from the local DA Hierarchy.
 
@@ -295,9 +294,7 @@ def _reports_to_person(da_id: str | None) -> tuple[str | None, str | None]:
 	(a DA Position). No registry call is made. None, None when there is no such user or
 	node: the DA-ID is still shown.
 	"""
-	if not da_id:
-		return None, None
-	user = frappe.db.get_value("User", {"username": da_id}, "name")
+	user = _user_for_da_id(da_id)
 	node = (
 		frappe.db.get_value("DA Hierarchy", {"user": user}, ["full_name", "designation"], as_dict=True)
 		if user
@@ -325,14 +322,12 @@ def _profile_view(ref: DAReference) -> dict:
 		profile["photo"] = _document_url(ref.photo_document_id)
 	profile["reports_to_name"], profile["reports_to_position"] = _reports_to_person(ref.reports_to)
 	fields = profile_fields.catalog(ref)
-	fields["reports_to"]["current_label"] = profile["reports_to_name"]
 	return {
 		"profile": profile,
 		"editable_fields": sorted(profile_fields.FIELDS),
 		"fields": fields,
-		"note_min_length": profile_fields.NOTE_MIN_LENGTH,
 		"list_options": profile_lists.form_options(),
-		"locked_fields": [],
+		"locked_fields": list(profile_fields.LOCKED_FIELDS),
 		"pending_requests": _open_requests(ref.da_id),
 	}
 
@@ -340,12 +335,10 @@ def _profile_view(ref: DAReference) -> dict:
 def _own_da() -> DAReference:
 	"""The signed-in user's own DA record, read from the registry.
 
-	Who the caller is comes from their User alone: ``username``, which IAM fills at
-	sign-in. Nothing the caller sends is used, so a DA can only reach their own record.
-	A DA-ID (``DA-...``; IAM sends it lower-cased, so it is upper-cased here) is looked up
-	by DA-ID; anything else is taken as the registry's own id of the record (read
-	directly, one call). 404 for a user with no username and for an id the registry does
-	not know.
+	Who the caller is comes from their User alone: ``username`` holds the DA-ID
+	(IAM may send it lower-cased, so it is upper-cased here). Nothing the caller
+	sends is used, so a DA can only reach their own record. 404 for a user with no
+	username and for an id the registry does not know.
 	"""
 	own_id = (frappe.db.get_value("User", frappe.session.user, "username") or "").strip()
 	if not own_id:
@@ -441,230 +434,332 @@ def document_link(document_id: str, *, da_id: str | None = None) -> dict:
 
 
 def _supervises(woreda: str | None) -> bool:
-	"""Level-1 decider for this Woreda: a User Permission on exactly this DA Woreda.
+	"""Whether the caller has a User Permission on exactly this DA Woreda (submit scope).
+
 	Explicit, not "no User Permission at all": a user with none (an Administrator) would
-	otherwise cover every Woreda and could give level 1 in place of the Supervisor."""
+	otherwise cover every Woreda. Desk Workflow / Approvals own Approve and Reject.
+	"""
 	if not woreda:
 		return False
 	allowed = frappe.permissions.get_user_permissions(frappe.session.user).get("DA Woreda", [])
 	return any(row.get("doc") == woreda for row in allowed)
 
 
-# -- submit / cancel -----------------------------------------------------------------
+# -- upload (registry document store) -------------------------------------------------
 
 
-def submit_change_request(
-	*,
-	changes: dict,
-	reason: str | None = None,
-	client_op_id: str | None = None,
-	da_id: str | None = None,
-) -> dict:
-	"""A Supervisor asks for a change on a DA of their Woreda (``da_id``)."""
-	require_permission("DA Profile Change Request", "create")
+def upload_profile_document(*, filename: str | None, content: bytes | None) -> dict:
+	"""Upload a certificate/photo file to the DA Registry document store.
+
+	Returns ``{document_id, file_name, url?}``. FE puts ``document_id`` into a later
+	``POST /profile/change-requests`` ``changes[].new``. Does not attach to the DA record.
+	"""
+	file_name, mime = profile_lists.check_file(filename, content, photo=False)
+	client = get_client()
+	try:
+		document_id = client.upload_document(file_name, content, mime)
+	except DARegistryUnavailable:
+		frappe.throw(_("The DA Registry is unavailable. Try again shortly."), frappe.ValidationError)
+	except DARegistryError as exc:
+		frappe.throw(
+			_("The DA Registry rejected the file: {0}").format(exc),
+			frappe.ValidationError,
+		)
+	url = None
+	try:
+		url = client.document_links([document_id]).get(document_id)
+	except DARegistryUnavailable, DARegistryError:
+		url = None
+	return {"document_id": document_id, "file_name": file_name, "url": url}
+
+
+# -- submit -----------------------------------------------------------------
+
+
+def _reuse_client_op(client_op_id: str | None) -> tuple[str | None, dict | None]:
+	"""Normalised ``client_op_id`` and the existing request for that id, if any."""
 	client_op_id = (client_op_id or "").strip() or None
 	if client_op_id:
 		existing = frappe.db.get_value(DOCTYPE, {"client_op_id": client_op_id}, "name")
 		if existing:
-			return serialize(frappe.get_doc(DOCTYPE, existing))
-
-	ref, as_supervisor = _target(da_id)
-	section, diff = profile_fields.validate_changes(
-		changes, ref=ref, reason=reason, client=get_client(), as_supervisor=as_supervisor
-	)
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id)
+			return client_op_id, serialize_submit(frappe.get_doc(DOCTYPE, existing))
+	return client_op_id, None
 
 
-def _target(da_id: str | None) -> tuple[DAReference, bool]:
-	"""(the DA a request is about, True: a Supervisor asks), checked for scope.
+def serialize_submit(doc) -> dict:
+	"""Success body for ``POST /profile/change-requests`` (FE echo shape)."""
+	items = doc.get("change_items") or []
+	out = {
+		"name": doc.name,
+		"da_id": doc.da_id,
+		"section": doc.get("section") or (items[0].get("section") if items else None),
+		"action": doc.get("action"),
+		"status": doc.status,
+		"reason": doc.reason,
+		"changes": _fe_changes(items),
+	}
+	if doc.get("client_op_id"):
+		out["client_op_id"] = doc.client_op_id
+	return out
 
-	The caller names the DA and must supervise their Woreda (``_supervises``).
+
+def submit_change_request(
+	*,
+	section: str | None = None,
+	action: str | None = None,
+	changes: list | None = None,
+	reason: str | None = None,
+	client_op_id: str | None = None,
+	user_id: str | None = None,
+) -> dict:
+	"""Create one Pending PCR from FE-owned ``section`` + ``action`` + ``changes[{property,old,new}]``.
+
+	Does not call the registry (no ``get_da``). FE supplies ``old`` / ``new`` and required
+	``user_id`` (the DA's User.name — never inferred from the session, so a Supervisor
+	cannot stamp themselves). ``da_id`` comes from DocType ``fetch_from: user.username``.
+	Create/list scope stay on DocPerm, User Permissions, and Desk Workflow.
 	"""
-	ref = _named_da((da_id or "").strip())
-	if not _supervises(ref.woreda):
-		frappe.throw(_("DA {0} is not posted in your Woreda.").format(ref.da_id), frappe.PermissionError)
-	if _refresh_registry_results(ref.da_id):
-		ref = get_da_reference(ref.da_id)  # an earlier change just landed: diff against it
-	return ref, True
+	client_op_id, done = _reuse_client_op(client_op_id)
+	if done:
+		return done
+
+	user = (user_id or "").strip()
+	if not user:
+		frappe.throw(_("user_id is required."), frappe.ValidationError)
+
+	section = (section or "").strip()
+	action = (action or "").strip().lower()
+	if section == "Location":
+		frappe.throw(
+			_("Location is not editable via profile change requests; use assignments."),
+			frappe.ValidationError,
+		)
+	if section not in ALL_SECTIONS:
+		frappe.throw(
+			_("Unknown section: {0}. Use one of {1}.").format(section, ", ".join(ALL_SECTIONS)),
+			frappe.ValidationError,
+		)
+	if action not in ACTIONS:
+		frappe.throw(
+			_("action must be one of {0}.").format(", ".join(ACTIONS)),
+			frappe.ValidationError,
+		)
+	if not isinstance(changes, list) or not changes:
+		frappe.throw(_("changes must be a non-empty array."), frappe.ValidationError)
+
+	normalized = _validate_fe_changes(
+		section=section,
+		action=action,
+		changes=changes,
+	)
+	return _submit(user, section, action, normalized, reason, client_op_id)
+
+
+def _validate_fe_changes(
+	*,
+	section: str,
+	action: str,
+	changes: list,
+) -> list[dict]:
+	"""Structural / format checks on FE ``changes``; returns normalised ``[{property, old, new}]``."""
+	_check_section_action(section, action)
+	out: list[dict] = []
+	seen: set[str] = set()
+	client = get_client() if section in profile_fields.SECTIONS else None
+	for raw in changes:
+		if not isinstance(raw, dict):
+			frappe.throw(
+				_("Each change must be an object with property, old, and new."), frappe.ValidationError
+			)
+		prop = (raw.get("property") or "").strip()
+		if not prop:
+			frappe.throw(_("Each change needs a property."), frappe.ValidationError)
+		if prop in seen:
+			frappe.throw(_("Duplicate property in changes: {0}.").format(prop), frappe.ValidationError)
+		seen.add(prop)
+		old, new = raw.get("old"), raw.get("new")
+		if section in profile_fields.SECTIONS:
+			old, new = _validate_scalar_change(section, prop, old, new, client=client)
+		elif section == profile_lists.SECTION_RECORDS:
+			_validate_record_change(action, prop, old, new)
+		elif section == profile_lists.SECTION_FAMILY:
+			_validate_family_change(action, prop, old, new)
+		elif section == profile_lists.SECTION_CERTIFICATES:
+			_validate_certificate_change(action, prop, old, new)
+		else:
+			_validate_photo_change(action, prop, old, new)
+		out.append({"property": prop, "old": old, "new": new})
+	return out
+
+
+def _check_section_action(section: str, action: str) -> None:
+	if section in profile_fields.SECTIONS and action != "update":
+		frappe.throw(
+			_("Profile section {0} only accepts action update.").format(section),
+			frappe.ValidationError,
+		)
+	if section == profile_lists.SECTION_PHOTO and action not in ("set", "delete"):
+		frappe.throw(_("Photo action must be set or delete."), frappe.ValidationError)
+	if section in (
+		profile_lists.SECTION_RECORDS,
+		profile_lists.SECTION_FAMILY,
+		profile_lists.SECTION_CERTIFICATES,
+	) and action not in ("add", "update", "delete"):
+		frappe.throw(
+			_("action must be add, update, or delete for {0}.").format(section),
+			frappe.ValidationError,
+		)
+	if section != profile_lists.SECTION_PHOTO and action == "set":
+		frappe.throw(_("action set is only valid for Photo."), frappe.ValidationError)
+
+
+def _validate_scalar_change(section: str, prop: str, old, new, *, client):
+	spec = profile_fields.FIELDS.get(prop)
+	if not spec or spec.section != section:
+		frappe.throw(
+			_("{0} is not a field of section {1}.").format(prop, section),
+			frappe.ValidationError,
+		)
+	if new is None or (isinstance(new, str) and not new.strip()):
+		frappe.throw(_("{0} cannot be empty.").format(prop), frappe.ValidationError)
+	try:
+		new, _label = profile_fields._check_value(prop, spec, new, client)
+	except profile_fields.InvalidProfileChange as exc:
+		exc.field = exc.field or prop
+		raise
+	return old, new
+
+
+def _validate_record_change(action: str, prop: str, old, new) -> None:
+	if action == "add":
+		if prop != "record:new":
+			frappe.throw(_("Education add must use property record:new."), frappe.ValidationError)
+		if not isinstance(new, dict):
+			frappe.throw(_("Education add needs a new object."), frappe.ValidationError)
+		if not profile_fields._text(new.get("education_level")):
+			frappe.throw(_("education_level is required."), frappe.ValidationError)
+		year = new.get("passout_year")
+		if year is None or (isinstance(year, str) and not str(year).strip()):
+			frappe.throw(_("passout_year is required."), frappe.ValidationError)
+		return
+	if not prop.startswith("record:") or prop == "record:new":
+		frappe.throw(_("Education update/delete needs property record:<id>."), frappe.ValidationError)
+	if action == "delete":
+		if new is not None:
+			frappe.throw(_("Education delete must send new as null."), frappe.ValidationError)
+		return
+	if not isinstance(new, dict) or not new:
+		frappe.throw(_("Education update needs a non-empty new object."), frappe.ValidationError)
+
+
+def _family_record_id(old, new) -> str | None:
+	"""Member registry id from FE ``old`` / ``new.record_id``."""
+	for side in (new, old):
+		if isinstance(side, dict):
+			text = profile_fields._text(side.get("record_id"))
+			if text:
+				return text
+	return None
+
+
+def _validate_family_change(action: str, prop: str, old, new) -> None:
+	if action == "add":
+		if prop != "family:new":
+			frappe.throw(_("Family add must use property family:new."), frappe.ValidationError)
+		if not isinstance(new, dict):
+			frappe.throw(_("Family add needs a new object."), frappe.ValidationError)
+		if not profile_fields._text(new.get("name")):
+			frappe.throw(_("name is required."), frappe.ValidationError)
+		if not profile_fields._text(new.get("relationship")):
+			frappe.throw(_("relationship is required."), frappe.ValidationError)
+		return
+	if prop != "family":
+		frappe.throw(
+			_("Family update/delete must use property family with record_id in old/new."),
+			frappe.ValidationError,
+		)
+	if action == "delete":
+		if new is not None:
+			frappe.throw(_("Family delete must send new as null."), frappe.ValidationError)
+		if not isinstance(old, dict) or not profile_fields._text(old.get("record_id")):
+			frappe.throw(_("Family delete needs old.record_id."), frappe.ValidationError)
+		return
+	if not isinstance(new, dict) or not new:
+		frappe.throw(_("Family update needs a non-empty new object."), frappe.ValidationError)
+	new_id = profile_fields._text(new.get("record_id"))
+	if not new_id:
+		frappe.throw(_("Family update needs new.record_id."), frappe.ValidationError)
+	if isinstance(old, dict):
+		old_id = profile_fields._text(old.get("record_id"))
+		if not old_id:
+			frappe.throw(_("Family update needs old.record_id."), frappe.ValidationError)
+		if old_id != new_id:
+			frappe.throw(_("old.record_id and new.record_id must match."), frappe.ValidationError)
+
+
+def _validate_certificate_change(action: str, prop: str, old, new) -> None:
+	if not prop.startswith("certificates:"):
+		frappe.throw(
+			_("Certificate property must be certificates:<record_id>."),
+			frappe.ValidationError,
+		)
+	if action == "delete":
+		if new is not None:
+			frappe.throw(_("Certificate delete must send new as null."), frappe.ValidationError)
+		return
+	if not isinstance(new, dict):
+		frappe.throw(_("Certificate add/update needs a new object."), frappe.ValidationError)
+	if not profile_fields._text(new.get("document_id")):
+		frappe.throw(_("document_id is required (upload the file first)."), frappe.ValidationError)
+	if action == "add" and not profile_fields._text(new.get("title")):
+		frappe.throw(_("title is required."), frappe.ValidationError)
+
+
+def _validate_photo_change(action: str, prop: str, old, new) -> None:
+	if prop != "photo":
+		frappe.throw(_("Photo property must be photo."), frappe.ValidationError)
+	if action == "delete":
+		if new is not None:
+			frappe.throw(_("Photo delete must send new as null."), frappe.ValidationError)
+		return
+	if not isinstance(new, dict) or not profile_fields._text(new.get("document_id")):
+		frappe.throw(_("Photo set needs new.document_id (upload the file first)."), frappe.ValidationError)
 
 
 def _submit(
-	ref: DAReference,
-	as_supervisor: bool,
+	user: str,
 	section: str,
-	diff: dict,
+	action: str,
+	changes: list[dict],
 	reason: str | None,
 	client_op_id: str | None,
-	on_created=None,
 ) -> dict:
-	"""Store a checked request. ``on_created(doc)`` adds what belongs to it (a file)."""
+	"""Store a checked FE-owned request for ``user`` (``da_id`` via DocType fetch_from)."""
 	# A transaction reads the database as it was when it began: start a new one, so the
 	# check below sees a request another call has just committed.
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	if client_op_id:
 		existing = frappe.db.get_value(DOCTYPE, {"client_op_id": client_op_id}, "name")
 		if existing:
-			return serialize(frappe.get_doc(DOCTYPE, existing))  # the same operation, sent twice
-	out = _create_request(ref, section, diff, reason, client_op_id, as_supervisor, on_created)
+			return serialize_submit(frappe.get_doc(DOCTYPE, existing))
+	out = _create_request(user, section, action, changes, reason, client_op_id)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	return out
 
 
-def _submitter(client_op_id: str | None) -> tuple[str | None, dict | None]:
-	"""(client_op_id, the request it already made with that id or None)."""
-	require_permission("DA Profile Change Request", "create")
-	client_op_id = (client_op_id or "").strip() or None
-	if client_op_id:
-		existing = frappe.db.get_value(DOCTYPE, {"client_op_id": client_op_id}, "name")
-		if existing:
-			return client_op_id, serialize(frappe.get_doc(DOCTYPE, existing))
-	return client_op_id, None
-
-
-# -- lists, certificates, photo (DA Registry #66; services/profile_lists.py) ---------------
-
-
-def submit_record_change(
-	*,
-	action: str,
-	record_id: str | None = None,
-	values: dict | None = None,
-	reason: str | None = None,
-	client_op_id: str | None = None,
-	da_id: str | None = None,
-) -> dict:
-	"""Add, change or remove one of a DA's Education & Professional records."""
-	client_op_id, done = _submitter(client_op_id)
-	if done:
-		return done
-	ref, as_supervisor = _target(da_id)
-	section, diff = profile_lists.record_change(
-		ref, get_client(), action=action, record_id=record_id, values=values or {}
-	)
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id)
-
-
-def submit_family_change(
-	*,
-	action: str,
-	member_id: str | None = None,
-	values: dict | None = None,
-	reason: str | None = None,
-	client_op_id: str | None = None,
-	da_id: str | None = None,
-) -> dict:
-	"""Add, change or remove one of a DA's family members."""
-	client_op_id, done = _submitter(client_op_id)
-	if done:
-		return done
-	ref, as_supervisor = _target(da_id)
-	section, diff = profile_lists.member_change(
-		ref, get_client(), action=action, member_id=member_id, values=values or {}
-	)
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id)
-
-
-def submit_certificate(
-	*,
-	record_id: str | None,
-	filename: str | None,
-	content: bytes | None,
-	title: str | None = None,
-	issuer: str | None = None,
-	issued_on: str | None = None,
-	expires_on: str | None = None,
-	replaces: str | None = None,
-	reason: str | None = None,
-	client_op_id: str | None = None,
-	da_id: str | None = None,
-) -> dict:
-	"""Add a certificate to an Education & Professional record, or a new file in place of one.
-
-	The file stays in DA Services, private, until the request is approved at both levels;
-	the certificate counts as verified once the registry holds it.
-	"""
-	client_op_id, done = _submitter(client_op_id)
-	if done:
-		return done
-	file_name, _type = profile_lists.check_file(filename, content, photo=False)
-	ref, as_supervisor = _target(da_id)
-	section, diff = profile_lists.certificate_change(
-		ref,
-		record_id=record_id,
-		file_name=file_name,
-		title=title,
-		issuer=issuer,
-		issued_on=issued_on,
-		expires_on=expires_on,
-		replaces=replaces,
-	)
-	entry = next(iter(diff.values()))
-
-	def keep(doc):
-		profile_lists.attach_file(doc, file_name, content)
-		profile_lists.save_certificate(doc, entry)
-
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id, keep)
-
-
-def submit_certificate_removal(
-	*,
-	record_id: str | None,
-	document_id: str | None,
-	reason: str | None = None,
-	client_op_id: str | None = None,
-	da_id: str | None = None,
-) -> dict:
-	"""Take a certificate off an Education & Professional record (the registry keeps the file)."""
-	client_op_id, done = _submitter(client_op_id)
-	if done:
-		return done
-	ref, as_supervisor = _target(da_id)
-	section, diff = profile_lists.certificate_removal(ref, record_id=record_id, document_id=document_id)
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id)
-
-
-def submit_photo(
-	*,
-	filename: str | None = None,
-	content: bytes | None = None,
-	remove: bool = False,
-	reason: str | None = None,
-	client_op_id: str | None = None,
-	da_id: str | None = None,
-) -> dict:
-	"""Set the DA's photo (a new file) or, with ``remove``, take it off."""
-	client_op_id, done = _submitter(client_op_id)
-	if done:
-		return done
-	file_name = None
-	if not remove:
-		file_name, _type = profile_lists.check_file(filename, content, photo=True)
-	ref, as_supervisor = _target(da_id)
-	section, diff = profile_lists.photo_change(ref, file_name=file_name)
-
-	def keep(doc):
-		if file_name:
-			profile_lists.attach_file(doc, file_name, content)
-
-	return _submit(ref, as_supervisor, section, diff, reason, client_op_id, keep)
+# -- certificates list (DA Registry #66) -----------------------------------------------
 
 
 CERTIFICATE_STATUS = {
-	states.PENDING_SUPERVISOR: "Pending verification",
-	states.PENDING_ADMINISTRATOR: "Pending verification",
-	states.SENT_TO_REGISTRY: "Pending verification",
-	states.REGISTRY_FAILED: "Pending verification",
-	states.REJECTED: "Rejected",
-	# The Supervisor asked the DA for another file: the DA sends a new request.
-	states.CHANGES_REQUESTED: "Changes requested",
+	# An Approved certificate becomes one of the verified certificates read from the registry.
+	PENDING: "Pending verification",
+	REJECTED: "Rejected",
 }
 
 
 def list_certificates(da_id: str | None = None) -> list[dict]:
 	"""A DA's certificates: the ones the registry holds (verified), each with the details DA
 	Services keeps, then the ones still waiting for verification or rejected."""
-	require_permission("DA Certificate", "read")
 	target = (da_id or "").strip()
 	ref = _named_da(target)
 	ours = frappe.get_all(
@@ -739,10 +834,10 @@ def list_certificates(da_id: str | None = None) -> list[dict]:
 def request_file(name: str) -> tuple[str, bytes, str]:
 	"""(file name, bytes, content type) of the file a certificate or photo request carries,
 	for whoever may read the request (to look at it before deciding)."""
-	require_permission("DA Profile Change Request", "read")
 	doc = frappe.get_doc(DOCTYPE, name)
-	_check_read(doc)
-	staged = profile_lists.request_file_bytes(doc) if doc.section in profile_lists.FILE_SECTIONS else None
+	staged = (
+		profile_lists.request_file_bytes(doc) if request_section(doc) in profile_lists.FILE_SECTIONS else None
+	)
 	if not staged:
 		raise frappe.DoesNotExistError(_("Change request {0} carries no file.").format(name))
 	file_name, content = staged
@@ -756,152 +851,133 @@ def _content_type(file_name: str) -> str:
 	)
 
 
-def _push_list_change(doc, client):
-	"""Upload the request's file (once: a retry reuses the id), then the change request."""
-	ref = client.get_da(doc.da_id)
-	entry = next(iter(_changes(doc).values()))
-	document_id = doc.get("uploaded_document_id")
-	if (
-		doc.section in profile_lists.FILE_SECTIONS
-		and entry.get("action") in ("add", "replace", "set")
-		and not document_id
-	):
-		staged = profile_lists.request_file_bytes(doc)
-		if not staged:
-			raise profile_fields.InvalidProfileChange(_("The file of this request is missing."))
-		file_name, content = staged
-		document_id = client.upload_document(file_name, content, _content_type(file_name))
-		doc.db_set("uploaded_document_id", document_id, update_modified=False)
-	change = profile_lists.registry_change(doc, ref, document_id=document_id, approver=frappe.session.user)
-	return client.push_section_change(change)
+def _family_lock_key(old, new, *, property_name: str | None = None) -> str | None:
+	"""Open-lock key for one family change: ``family:new`` or ``family:<record_id>``."""
+	if property_name == "family:new":
+		return "family:new"
+	record_id = _family_record_id(old, new)
+	if record_id:
+		return f"family:{record_id}"
+	if property_name and property_name.startswith("family:") and property_name != "family:new":
+		return property_name  # legacy stored rows
+	return None
 
 
-def _in_own_transaction(action):
-	"""Run an action on one change request (decide, cancel, retry, close ...) in its own
-	transaction: it starts a new one, so it reads what an earlier call committed, and
-	commits what it did before returning.
-	"""
+def _lock_keys(section: str, changes: list[dict]) -> set[str]:
+	"""Keys that block a second open PCR for the same field / family member."""
+	if section != profile_lists.SECTION_FAMILY:
+		return {c["property"] for c in changes}
+	keys: set[str] = set()
+	for change in changes:
+		key = _family_lock_key(change.get("old"), change.get("new"), property_name=change.get("property"))
+		if key:
+			keys.add(key)
+	return keys
 
-	@functools.wraps(action)
-	def wrapper(name: str, *args, **kwargs):
-		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
-		out = action(name, *args, **kwargs)
-		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
-		return out
 
-	return wrapper
+def _lock_keys_from_doc(doc) -> set[str]:
+	"""Same lock keys as ``_lock_keys``, rebuilt from a stored PCR."""
+	section = request_section(doc)
+	diff = diff_from_doc(doc)
+	if section != profile_lists.SECTION_FAMILY:
+		return set(diff)
+	keys: set[str] = set()
+	for prop, entry in diff.items():
+		member_id = entry.get("member_id")
+		if member_id:
+			keys.add(f"family:{member_id}")
+			continue
+		key = _family_lock_key(entry.get("from"), entry.get("to"), property_name=prop)
+		if key:
+			keys.add(key)
+	return keys
 
 
 def _create_request(
-	ref: DAReference,
+	user: str,
 	section: str,
-	diff: dict,
+	action: str,
+	changes: list[dict],
 	reason: str | None,
 	client_op_id: str | None,
-	as_supervisor: bool,
-	on_created=None,
 ) -> dict:
-	# One open request per field: a second request may change other fields of the same
-	# section (email while a mobile change waits), never a field that is already in an
-	# open request. The four location levels travel together, so Location has one.
-	for row in frappe.get_all(
+	# One open request per property (or family member): a new request may change other
+	# properties, never one that is already in an open request (Pending, or Approved until
+	# the registry applies it).
+	props = _lock_keys(section, changes)
+	for name in frappe.get_all(
 		DOCTYPE,
-		filters={"da_id": ref.da_id, "section": section, "status": ("in", list(OPEN_STATES))},
-		fields=["name", "status", "changes"],
+		filters={"user": user, "status": ("in", list(OPEN_STATES))},
+		pluck="name",
 		order_by="creation asc",
 	):
-		taken = sorted(set(diff) & set(_changes(row)))
+		open_request = frappe.get_doc(DOCTYPE, name)
+		taken = sorted(props & _lock_keys_from_doc(open_request))
 		if taken:
+			label = STATUS_LABELS.get(open_request.status, open_request.status)
 			raise OpenRequestExists(
 				_(
-					"DA {0} already has an open change request for {1} ({2}: {3}). It must be finished first."
-				).format(ref.da_id, ", ".join(taken), row.name, STATUS_LABELS.get(row.status, row.status))
+					"User {0} already has an open change request for {1} ({2}: {3}). It must be finished first."
+				).format(user, ", ".join(taken), open_request.name, label)
 			)
 
-	supervisors = _woreda_supervisors(ref.woreda)
-	now = now_datetime()
 	doc = frappe.get_doc(
 		{
 			"doctype": DOCTYPE,
-			"da_id": ref.da_id,
-			"da_name": ref.full_name or None,
+			# da_id is read-only, fetched from user.username.
+			"user": user,
+			"status": PENDING,
 			"section": section,
-			"status": states.PENDING_ADMINISTRATOR if as_supervisor else states.PENDING_SUPERVISOR,
-			"initiated_by_role": C.ROLE_SUPERVISOR if as_supervisor else C.ROLE_DA,
-			"requested_by": frappe.session.user,
+			"action": action,
 			"reason": (reason or "").strip() or None,
-			"no_supervisor_found": 0 if as_supervisor or supervisors else 1,
-			"changes": frappe.as_json(diff),
-			"region": ref.region,
-			"zone": ref.zone,
-			"woreda": ref.woreda,
-			# Names as the registry gave them now: lists show them without a lookup.
-			"region_name": ref.region_name,
-			"zone_name": ref.zone_name,
-			"woreda_name": ref.woreda_name,
 			"client_op_id": client_op_id,
+			"change_items": change_items_from_fe(section, changes),
 		}
 	)
-	if as_supervisor:
-		# The Supervisor who asks is the request's level 1.
-		doc.update({"l1_by": frappe.session.user, "l1_at": now, "l1_note": _("Requested by the Supervisor")})
-	doc.insert(ignore_permissions=True)
-	if on_created:
-		on_created(doc)
+	doc.insert()
+	_after_create_certificate(doc, section, action, changes)
 	audit.record(
 		"profile_change_requested",
 		entity_type=doc.doctype,
 		entity_name=doc.name,
-		details={"initiated_by_role": doc.initiated_by_role, "section": section, "changes": diff},
+		details={"section": section, "action": action, "changes": changes},
 	)
+	_tell_da(doc, _("A change to your {0} was requested").format((section or "profile").lower()))
+	_tell_administrators(doc)
+	return serialize_submit(doc)
 
-	if as_supervisor:
-		_tell_da(doc, _("Your Supervisor asked for a change to your {0}").format(section.lower()))
-		_tell_administrators(doc)
-	elif supervisors:
-		label = _("Profile change of DA {0} ({1}) waits for your approval").format(doc.da_id, section)
-		for user in supervisors:
-			if user != frappe.session.user:
-				_send(user, doc, label, event="profile_change_waiting")
-	else:
-		frappe.log_error(
-			title=f"{DOCTYPE} {doc.name}: no Supervisor for Woreda {doc.woreda}",
-			message=f"No active Supervisor assignment has woreda_scope {doc.woreda!r}; the request waits.",
+
+def _after_create_certificate(doc, section: str, action: str, changes: list[dict]) -> None:
+	"""Keep a local DA Certificate row for pending list (document already in registry)."""
+	if section != profile_lists.SECTION_CERTIFICATES or action not in ("add", "update"):
+		return
+	for item in changes:
+		new = item.get("new") if isinstance(item.get("new"), dict) else None
+		if not new or not new.get("document_id"):
+			continue
+		record_id = new.get("record_id") or item["property"].split(":", 1)[1]
+		profile_lists.save_certificate(
+			doc,
+			{
+				"record_id": record_id,
+				"from": item.get("old") if isinstance(item.get("old"), dict) else None,
+				"to": {
+					"title": new.get("title"),
+					"issuer": new.get("issuer"),
+					"issued_on": new.get("issued_on"),
+					"expires_on": new.get("expires_on"),
+					"name": new.get("file_name") or new.get("name"),
+				},
+			},
+			document_id=new.get("document_id"),
 		)
-	return serialize(doc)
 
 
-@_in_own_transaction
-def cancel_change_request(name: str) -> dict:
-	"""Whoever sent a request (the DA, or the Supervisor) withdraws it while it waits for a decision.
-
-	A DA cannot cancel a request their Supervisor sent about them.
-	"""
-	require_permission("DA Profile Change Request", "create")
-	doc = frappe.get_doc(DOCTYPE, name, for_update=True)
-	if doc.requested_by != frappe.session.user:
-		frappe.throw(_("You can only cancel a change request you sent."), frappe.PermissionError)
-	if doc.status not in states.PENDING_STATES:
-		raise AlreadyDecided(_("Only a request waiting for a decision can be cancelled."))
-	doc.status = states.CANCELLED
-	doc.flags.ignore_permissions = True
-	doc.save()
-	if doc.section in profile_lists.FILE_SECTIONS:
-		profile_lists.clear_staging_file(doc)
-	audit.record("profile_change_cancelled", entity_type=doc.doctype, entity_name=doc.name, details={})
-	return serialize(doc)
-
-
-# -- list / get ----------------------------------------------------------------------
-
-
-def _check_read(doc) -> None:
-	"""Role permission and the caller's User Permissions on this request."""
-	require_permission(DOCTYPE, "read", doc=doc, user=frappe.session.user)
+# -- list ----------------------------------------------------------------------
 
 
 def _many(value) -> list[str]:
-	"""A filter given as a list or as comma-separated text: "Pending Administrator,Registry failed"."""
+	"""A filter given as a list or as comma-separated text: "Approved,Rejected"."""
 	if not value:
 		return []
 	items = value if isinstance(value, list | tuple) else str(value).split(",")
@@ -911,24 +987,16 @@ def _many(value) -> list[str]:
 def list_change_requests(
 	*,
 	status: str | list | None = None,
-	da_id: str | None = None,
-	woreda: str | list | None = None,
-	section: str | None = None,
+	user_id: str | None = None,
 	mine: bool = False,
-	no_supervisor_found: bool = False,
 	limit: int = 50,
 	start: int = 0,
 ) -> tuple[list[dict], int]:
-	"""DA: own. Supervisor / Executive: their Woreda / Region (scope from their User Permissions).
+	"""DA: own. Supervisor / Executive / Administrator: their scope (from their User Permissions).
 
-	``status`` and ``woreda`` take one value or several (comma-separated); the scope
-	rule still applies on top, so a Woreda outside the caller's scope lists nothing.
-	``mine`` keeps the requests the caller sent (a Supervisor's own requests wait for an
-	Administrator, so they are in no queue of the Supervisor's).
-	``no_supervisor_found`` keeps the requests still waiting for a Supervisor in a Woreda
-	that had none when they were sent: an Administrator has to assign one.
+	``status`` takes one value or several (comma-separated); the scope rule still applies on
+	top. ``mine`` keeps the requests the caller sent. ``user_id`` filters by the DA's User.
 	"""
-	require_permission("DA Profile Change Request", "read")
 	filters: dict = {}
 	statuses = _many(status)
 	unknown = sorted(set(statuses) - set(STATUS_LABELS))
@@ -939,20 +1007,11 @@ def list_change_requests(
 		)
 	if statuses:
 		filters["status"] = ("in", statuses)
-	woredas = _many(woreda)
-	if woredas:
-		filters["woreda"] = ("in", woredas)
-	if section:
-		filters["section"] = section
-	if da_id:
-		filters["da_id"] = da_id
+	named_user = (user_id or "").strip()
+	if named_user:
+		filters["user"] = named_user
 	if mine:
-		filters["requested_by"] = frappe.session.user
-	if no_supervisor_found:
-		filters["no_supervisor_found"] = 1
-		if not statuses:
-			# Once a Supervisor has decided, the flag is history.
-			filters["status"] = states.PENDING_SUPERVISOR
+		filters["owner"] = frappe.session.user
 	limit = max(1, min(int(limit), 500))
 	start = max(0, int(start))
 	rows = frappe.get_list(
@@ -967,291 +1026,17 @@ def list_change_requests(
 	return serialize_many(rows), total
 
 
-def get_change_request(name: str) -> dict:
-	require_permission("DA Profile Change Request", "read")
-	doc = frappe.get_doc(DOCTYPE, name)
-	_check_read(doc)
-	if doc.status == states.SENT_TO_REGISTRY and any(
-		frappe.has_permission(DOCTYPE, ptype, user=frappe.session.user) for ptype in ("create", "write")
-	):
-		# Ask the registry with the caller's own token whether it has applied the change.
-		_read_back(doc, get_client(), notify_outcome=True)
-		doc.reload()
-	return serialize(doc)
-
-
-# -- decide --------------------------------------------------------------------------
-
-
-def _decision_level(row) -> int:
-	"""1 or 2: the approval this caller may give on the request now. Raises why not.
-
-	Level 1 is a Supervisor of the DA's Woreda; level 2 an OAN Administrator who did
-	not give level 1. Nobody decides a request about their own DA record or one they
-	sent. ``decide`` acts on this and the ``can_decide`` flag reports it.
-	"""
-	name, status = row.get("name"), row.get("status")
-	if row.get("requested_by") == frappe.session.user:
-		raise frappe.PermissionError(_("You cannot decide your own change request."))
-	if status == states.PENDING_SUPERVISOR:
-		if not _supervises(row.get("woreda")):
-			raise frappe.PermissionError(
-				_("Only a Supervisor of Woreda {0} can give the first approval of {1}.").format(
-					row.get("woreda"), name
-				)
-			)
-		return 1
-	if status == states.PENDING_ADMINISTRATOR:
-		if not _administers():
-			raise frappe.PermissionError(
-				_(
-					"Change request {0} was already approved by {1} and waits for an OAN Administrator."
-				).format(name, row.get("l1_by"))
-			)
-		if row.get("l1_by") == frappe.session.user:
-			raise frappe.PermissionError(
-				_("You gave the first approval of {0}; another person must give the second.").format(name)
-			)
-		return 2
-	raise AlreadyDecided(
-		_("Change request {0} is already decided: {1}.").format(name, STATUS_LABELS.get(status, status))
-	)
-
-
-def _allowed_decisions(row) -> list[str]:
-	"""The decisions this caller may give on the request now; none when they may not decide."""
-	try:
-		level = _decision_level(row)
-	except frappe.ValidationError, frappe.PermissionError:
-		return []
-	return list(DECISIONS) if level == 1 else list(LEVEL2_DECISIONS)
-
-
-@_in_own_transaction
-def decide(
-	name: str,
-	*,
-	decision: str,
-	note: str | None = None,
-) -> dict:
-	"""Level 1 (Woreda Supervisor) or level 2 (OAN Administrator), by the request's state.
-
-	A level-2 approval creates the registry change request and answers at once with the
-	request Sent to the registry. The registry applies it a few seconds later: the screen
-	reads the outcome with GET /profile/change-requests/<name>.
-	"""
-	if decision not in DECISIONS:
-		frappe.throw(_("decision must be one of {0}.").format(", ".join(DECISIONS)), frappe.ValidationError)
-	note = (note or "").strip()
-	if decision != "Approve" and len(note) < NOTE_MIN_LENGTH:
-		frappe.throw(
-			_("A note of at least {0} characters is required to reject or request changes.").format(
-				NOTE_MIN_LENGTH
-			),
-			frappe.ValidationError,
-		)
-
-	# Locked: two Supervisors (or two Administrators) of the same queue cannot both decide.
-	doc = frappe.get_doc(DOCTYPE, name, for_update=True)
-	level = _decision_level(doc)
-	if level == 2 and decision not in LEVEL2_DECISIONS:
-		frappe.throw(_("The Administrator can approve or reject."), frappe.ValidationError)
-
-	now = now_datetime()
-	doc.update({f"l{level}_by": frappe.session.user, f"l{level}_at": now, f"l{level}_note": note or None})
-	doc.update({"approver": frappe.session.user, "decided_at": now, "decision_note": note or None})
-	if decision != "Approve":
-		doc.status = DECISIONS[decision]
-	elif level == 1:
-		doc.status = states.PENDING_ADMINISTRATOR
-	doc.flags.ignore_permissions = True
-	doc.save()
-	if decision != "Approve" and doc.section in profile_lists.FILE_SECTIONS:
-		profile_lists.clear_staging_file(doc)
-	audit.record(
-		f"profile_change_level{level}_decided",
-		entity_type=doc.doctype,
-		entity_name=doc.name,
-		details={"decision": decision, "note": note},
-	)
-
-	if level == 2 and decision == "Approve":
-		_send_to_registry(doc)
-		doc.reload()
-	elif level == 1 and decision == "Approve":
-		_tell_administrators(doc)
-	_tell_da_outcome(doc)
-	doc.reload()
-	return serialize(doc)
-
-
-# Each approval is a few registry calls: keep one request well under the gateway timeout.
-BULK_LIMIT = 20
-
-
-def decide_many(names: list[str], *, decision: str, note: str | None = None) -> dict:
-	"""The same decision on several requests (the Approvals screen's bulk Approve / Reject).
-
-	Each request is decided on its own, with every rule of ``decide``; one that cannot
-	be decided is reported and the others go on. An approved request shows as Sent to
-	registry; its outcome is read back later, as for ``decide``.
-	"""
-	names = list(dict.fromkeys(_many(names)))
-	if not names:
-		frappe.throw(_("ids must name at least one change request."), frappe.ValidationError)
-	if len(names) > BULK_LIMIT:
-		frappe.throw(
-			_("Decide at most {0} change requests at once.").format(BULK_LIMIT), frappe.ValidationError
-		)
-	results = []
-	for name in names:
-		try:
-			row = decide(name, decision=decision, note=note)
-		except (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as exc:
-			frappe.db.rollback()  # only this request: the ones before it are committed
-			frappe.clear_messages()  # frappe.throw queued the message for the response; it goes in results
-			results.append(
-				{
-					"name": name,
-					"ok": False,
-					"status": None,
-					"status_label": None,
-					"code": error_code(exc),
-					"message": str(exc),
-				}
-			)
-			continue
-		results.append(
-			{
-				"name": name,
-				"ok": True,
-				"status": row["status"],
-				"status_label": row["status_label"],
-				"code": None,
-				"message": decision_message(row),
-			}
-		)
-	done = sum(1 for r in results if r["ok"])
-	return {"results": results, "decided": done, "failed": len(results) - done}
-
-
-def error_code(exc: Exception) -> str:
-	"""The API error code of a refusal: its own where it has one, else by its kind."""
-	own = getattr(exc, "api_code", None)
-	if own:
-		return own
-	if isinstance(exc, frappe.DoesNotExistError):
-		return "NOT_FOUND"
-	if isinstance(exc, frappe.PermissionError):
-		return "PERMISSION_DENIED"
-	return "VALIDATION_ERROR"
-
-
-def decision_message(row: dict) -> str:
-	"""The answer shown to the person who just acted on a request."""
-	status = row.get("status")
-	if status == states.REGISTRY_FAILED:
-		if row.get("registry_sync_state") == "Unavailable":
-			return _("Approved, but the DA Registry is unavailable. Retry the request later.")
-		return _("Approved here, but the DA Registry refused it: {0}").format(row.get("registry_error") or "")
-	return {
-		states.PENDING_ADMINISTRATOR: _("Approved; the request now waits for an OAN Administrator."),
-		states.SENT_TO_REGISTRY: _("Approved and sent; waiting for the DA Registry to apply it."),
-		states.APPLIED: _("Approved and applied in the DA Registry."),
-		states.REJECTED: _("Change request rejected."),
-		states.CHANGES_REQUESTED: _("Changes requested from the DA."),
-		states.CLOSED: _("Change request closed."),
-	}.get(status, _("Change request {0}.").format(str(status).lower()))
-
-
-# -- the registry push (level-2 approval, retry) -------------------------------------
-
-
-def _send_to_registry(doc) -> None:
-	"""Create the registry change request with the Administrator's token; record the answer.
-
-	The registry's decision is not waited for: the row is left at Sent to registry.
-
-	Only an OAN Administrator's request reaches this. Nothing is retried in the
-	background: a refusal or an outage leaves the row at Registry failed for the
-	Administrator to retry or close.
-	"""
-	if not _administers() or frappe.session.user != frappe.session.user:
-		frappe.throw(
-			_("Only an OAN Administrator can send a change to the DA Registry."), frappe.PermissionError
-		)
-	client = get_client()
-	doc.db_set(
-		{"push_attempts": int(doc.push_attempts or 0) + 1, "last_push_at": now_datetime()},
-		update_modified=False,
-	)
-	try:
-		if doc.section in profile_lists.SECTIONS:
-			result = _push_list_change(doc, client)
-		else:
-			changes = profile_fields.registry_changes(doc.section, _changes(doc), client)
-			result = client.push_profile_update(
-				ProfileUpdate(
-					da_id=doc.da_id, changes=changes, approver=frappe.session.user, reference=doc.name
-				)
-			)
-	except DARegistryUnavailable as exc:
-		_push_failed(doc, "Unavailable", None, str(exc))
-		_persist()
-		return
-	except DARegistryError as exc:
-		_push_failed(doc, "Refused", getattr(exc, "code", None), str(exc))
-		_persist()
-		return
-	except profile_fields.InvalidProfileChange as exc:
-		# The location no longer matches Master Data.
-		_push_failed(doc, "Refused", None, str(exc))
-		_persist()
-		return
-	if not result.accepted:
-		_push_failed(doc, "Refused", result.error_code, result.message or "refused")
-		_persist()
-		return
-	doc.db_set(
-		{
-			"registry_sync_state": "Accepted",
-			"registry_reference": result.external_reference,
-			"registry_approval": "Pending",
-			"registry_error_code": None,
-			"registry_error": None,
-			"status": states.SENT_TO_REGISTRY,
-		}
-	)
-	audit.record(
-		"profile_change_registry_result",
-		entity_type=doc.doctype,
-		entity_name=doc.name,
-		details={
-			"outcome": "sent",
-			"change_request_id": result.external_reference,
-			"by": frappe.session.user,
-		},
-	)
-	_persist()
-
-
-def _persist() -> None:
-	"""Commit the approval and the registry's answer as soon as the push has been tried.
-
-	The registry write cannot be rolled back, so its record (the change request id, or
-	the refusal) must survive whatever happens later in the request.
-	"""
-	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+# -- registry sync answer --------------------------------------------------------------
 
 
 def _push_failed(doc, state: str, code: str | None, message: str) -> None:
+	"""Record that the DA Registry did not take an Approved change; the status stays Approved."""
 	message = (message or "").strip() or "no reason given"
 	doc.db_set(
 		{
 			"registry_sync_state": state,
 			"registry_error_code": code,
 			"registry_error": message[:500],
-			"status": states.REGISTRY_FAILED,
 		}
 	)
 	audit.record(
@@ -1265,114 +1050,26 @@ def _push_failed(doc, state: str, code: str | None, message: str) -> None:
 	)
 
 
-@_in_own_transaction
-def retry_registry_push(name: str) -> dict:
-	"""An Administrator sends a request the registry refused or could not take again."""
-	require_permission("DA Profile Change Request", "write")
-	doc = frappe.get_doc(DOCTYPE, name, for_update=True)
-	if doc.status != states.REGISTRY_FAILED:
-		raise AlreadyDecided(
-			_("Only a request the DA Registry did not apply can be retried ({0} is {1}).").format(
-				name, STATUS_LABELS.get(doc.status, doc.status)
-			)
-		)
-	audit.record(
-		"profile_change_retried",
-		entity_type=doc.doctype,
-		entity_name=doc.name,
-		details={"attempt": int(doc.push_attempts or 0) + 1, "previous_error": doc.registry_error},
-	)
-	if _registry_already_has(doc):
-		# The earlier attempt reached the registry although its answer was lost (timeout),
-		# or the record was corrected there: a second change request would be a duplicate.
-		doc.db_set({"registry_sync_state": "Accepted"}, update_modified=False)
-		_mark_applied(doc, outcome="already_applied")
-		_persist()
-	else:
-		doc.db_set({"registry_reference": None, "registry_approval": None}, update_modified=False)
-		_send_to_registry(doc)
-	doc.reload()
-	_tell_da_outcome(doc)
-	return serialize(doc)
-
-
-def _registry_already_has(doc) -> bool:
-	"""True when the DA's registry record already holds every value this request asks for."""
-	try:
-		ref = get_client().get_da(doc.da_id)
-	except DARegistryError:
-		return False
-	if doc.section in profile_lists.SECTIONS:
-		return profile_lists.already_applied(doc, ref)
-	return profile_fields.already_applied(doc.section, _changes(doc), ref)
-
-
-@_in_own_transaction
-def sync_local_after_transfer(name: str) -> dict:
-	"""An Administrator repeats the DA Services follow-up of an applied location change
-	(the move of the DA's DA RBAC grant) after it failed."""
-	require_permission("DA Profile Change Request", "write")
-	doc = frappe.get_doc(DOCTYPE, name, for_update=True)
-	if not _local_update_failed(doc):
-		raise AlreadyDecided(_("Change request {0} has no failed local update to repeat.").format(name))
-	_follow_transfer(doc)
-	doc.reload()
-	return serialize(doc)
-
-
-@_in_own_transaction
-def close_change_request(name: str, *, note: str | None = None) -> dict:
-	"""An Administrator closes a request the registry did not apply; the DA may send a new one."""
-	require_permission("DA Profile Change Request", "write")
-	note = (note or "").strip()
-	if len(note) < NOTE_MIN_LENGTH:
-		frappe.throw(
-			_("A note of at least {0} characters is required to close a request.").format(NOTE_MIN_LENGTH),
-			frappe.ValidationError,
-		)
-	doc = frappe.get_doc(DOCTYPE, name, for_update=True)
-	if doc.status != states.REGISTRY_FAILED:
-		raise AlreadyDecided(
-			_("Only a request the DA Registry did not apply can be closed ({0} is {1}).").format(
-				name, STATUS_LABELS.get(doc.status, doc.status)
-			)
-		)
-	doc.update(
-		{
-			"status": states.CLOSED,
-			"closed_by": frappe.session.user,
-			"closed_at": now_datetime(),
-			"close_note": note,
-		}
-	)
-	doc.flags.ignore_permissions = True
-	doc.save()
-	audit.record(
-		"profile_change_closed", entity_type=doc.doctype, entity_name=doc.name, details={"note": note}
-	)
-	_tell_da(
-		doc,
-		_("Your {0} change was closed; you can send a corrected request").format(doc.section.lower()),
-		body=note,
-		event="profile_change_closed",
-	)
-	return serialize(doc)
-
-
 # -- registry read-back ----------------------------------------------------------------
 
 
 def _refresh_registry_results(da_id: str) -> bool:
-	"""Read the registry's answer on this DA's sent changes with the caller's own token.
+	"""Read the registry's answer on this DA's Approved, synced-but-unapplied changes.
 
-	A change stays Sent until the registry decides, so each request is asked about at most
-	once in ``REGISTRY_CHECK_INTERVAL_SECONDS`` here (``last_checked_at``); opening the
-	request itself always asks. Returns True when a change was applied, so the caller can
-	read the profile again.
+	The push to the registry is recorded elsewhere (``registry_sync_state`` Accepted with a
+	reference); here we only read whether it has been applied. Each request is asked about at
+	most once in ``REGISTRY_CHECK_INTERVAL_SECONDS`` (``last_checked_at``); opening the request
+	itself always asks. Returns True when a change was applied, so the caller can read the
+	profile again.
 	"""
 	rows = frappe.get_all(
 		DOCTYPE,
-		filters={"da_id": da_id, "status": states.SENT_TO_REGISTRY, "registry_sync_state": "Accepted"},
+		filters={
+			"da_id": da_id,
+			"status": APPROVED,
+			"registry_sync_state": "Accepted",
+			"applied_at": ["is", "not set"],
+		},
 		fields=["name", "last_checked_at"],
 	)
 	now = now_datetime()
@@ -1390,10 +1087,11 @@ def _refresh_registry_results(da_id: str) -> bool:
 
 
 def _read_back(doc, client, *, notify_outcome: bool) -> str | None:
-	"""Record the registry's answer (approval_status) on one sent change, once.
+	"""Record the registry's answer (approval_status) on one synced change, once.
 
-	Returns "Approved" or "Rejected" once the registry has decided, or None while it is
-	still PENDING or cannot be asked right now.
+	Returns "Approved" once the registry has applied the change, or None while it is still
+	Pending, was rejected, or cannot be asked right now. The local status stays Approved;
+	what the registry did is kept in ``applied_at`` / ``registry_*``.
 
 	What is recorded is committed here, because the read-back mostly runs inside GET
 	requests, whose writes Frappe discards. A request another call has already recorded
@@ -1401,8 +1099,10 @@ def _read_back(doc, client, *, notify_outcome: bool) -> str | None:
 	"""
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	doc.reload()
-	if doc.status != states.SENT_TO_REGISTRY:
-		return "Approved" if doc.status == states.APPLIED else None  # recorded a moment ago
+	if doc.applied_at:
+		return "Approved"  # recorded a moment ago
+	if doc.registry_sync_state != "Accepted":
+		return None  # not synced yet, or already refused / rejected
 	doc.db_set("last_checked_at", now_datetime(), update_modified=False)
 	outcome = _record_registry_answer(doc, client, notify_outcome=notify_outcome)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
@@ -1433,23 +1133,15 @@ def _record_registry_answer(doc, client, *, notify_outcome: bool) -> str | None:
 	doc.reload()
 	if notify_outcome:
 		_tell_da_outcome(doc, event="profile_change_registry_decided")
-		if outcome != "Approved" and doc.l2_by:
-			_send(
-				doc.l2_by,
-				doc,
-				_("The DA Registry did not apply change {0} of DA {1}").format(doc.name, doc.da_id),
-				body=doc.registry_error,
-				event="profile_change_registry_decided",
-			)
 	return outcome
 
 
-def _mark_applied(doc, *, outcome: str = "applied") -> None:
+def _mark_applied(doc) -> None:
+	"""The registry applied an Approved change: record it and run the local follow-up."""
 	doc.db_set(
 		{
 			"registry_approval": "Approved",
 			"applied_at": now_datetime(),
-			"status": states.APPLIED,
 			"registry_error_code": None,
 			"registry_error": None,
 		}
@@ -1458,135 +1150,12 @@ def _mark_applied(doc, *, outcome: str = "applied") -> None:
 		"profile_change_registry_result",
 		entity_type=doc.doctype,
 		entity_name=doc.name,
-		details={"outcome": outcome, "change_request_id": doc.registry_reference},
+		details={"outcome": "applied", "change_request_id": doc.registry_reference},
 	)
 	profile_lists.after_applied(doc)
-	if doc.section == "Location":
-		_follow_transfer(doc)
-
-
-def _follow_transfer(doc) -> bool:
-	"""The registry moved the DA: move their DA RBAC grant, then tell the people concerned.
-
-	The move is all or nothing. If it fails the registry change still stands (the row
-	stays Applied): the failure is recorded on the row (``local_sync_state = Failed``),
-	the Administrator who approved is told, and it can be repeated
-	(``sync_local_after_transfer``). Kebele Assignments are left to an Administrator.
-	"""
-	diff = _changes(doc)
-	new = {level: (diff.get(level) or {}).get("to") for level in ("region", "zone", "woreda", "kebele")}
-	if not new["woreda"]:
-		return True
-	savepoint = "profile_transfer_followup"
-	frappe.db.savepoint(savepoint)
-	try:
-		_move_da_grant(doc, new)
-	except Exception as exc:
-		frappe.db.rollback(save_point=savepoint)
-		frappe.clear_messages()
-		frappe.log_error(title=f"{DOCTYPE} {doc.name}: local update after the location change failed")
-		doc.db_set(
-			{"local_sync_state": "Failed", "local_sync_error": f"{exc.__class__.__name__}: {exc}"[:500]},
-			update_modified=False,
-		)
-		if doc.l2_by:
-			_send(
-				doc.l2_by,
-				doc,
-				_("DA {0} moved in the registry, but their DA Services scope was not updated").format(
-					doc.da_id
-				),
-				body=str(exc)[:300],
-				event="profile_change_transfer",
-			)
-		return False
-	doc.db_set({"local_sync_state": "Done", "local_sync_error": None}, update_modified=False)
-
-	title = _("DA {0} has moved into your Woreda").format(doc.da_id)
-	for user in _woreda_supervisors(new["woreda"]):
-		_send(user, doc, title, event="profile_change_transfer")
-	old_kebele = (diff.get("kebele") or {}).get("from")
-	# The Administrator who approved the move reviews the Kebele Assignment (all of them
-	# only when the approver is unknown, as on rows from before the two levels).
-	for user in [doc.l2_by] if doc.l2_by else _administrators():
-		_send(
-			user,
-			doc,
-			_("DA {0} moved to Kebele {1}: check their Kebele Assignment").format(doc.da_id, new["kebele"]),
-			body=_("Previous Kebele: {0}").format(old_kebele or "-"),
-			event="profile_change_transfer",
-		)
-	return True
-
-
-def _move_da_grant(doc, new: dict) -> None:
-	"""End the DA's grant (kept as history) and start one with the new Region / Zone /
-	Woreda codes today, so the new Woreda's Supervisor sees the DA from now on.
-	Safe to repeat: a grant already on the new codes is left alone.
-
-	A grant takes its DA-ID from the User's ``username`` and its scope must name
-	DA Region / Zone / Woreda master rows: when either is missing the move fails, the
-	request is flagged and the Administrator repeats it once the data is in place.
-	"""
-	for name in frappe.get_all(
-		"DA RBAC Assignment", filters={"role": C.ROLE_DA, "da_id": doc.da_id, "active": 1}, pluck="name"
-	):
-		old = frappe.get_doc("DA RBAC Assignment", name)
-		if (old.region_scope, old.zone_scope, old.woreda_scope) == (
-			new["region"],
-			new["zone"],
-			new["woreda"],
-		):
-			continue
-		if frappe.db.get_value("User", old.user, "username") != doc.da_id:
-			frappe.throw(
-				_(
-					"User {0} is not bound to DA-ID {1} (User.username), so their new assignment "
-					"cannot be created. Set it, then repeat the local update."
-				).format(old.user, doc.da_id),
-				frappe.ValidationError,
-			)
-		moved = frappe.copy_doc(old)
-		moved.update(
-			{
-				"region_scope": new["region"],
-				"zone_scope": new["zone"],
-				"woreda_scope": new["woreda"],
-				"effective_from": today(),
-				"effective_to": None,
-				"active": 1,
-				"notes": f"Moved by profile change {doc.name}",
-			}
-		)
-		moved.insert(ignore_permissions=True)
-		if doc.l2_by:
-			moved.db_set("assigned_by", doc.l2_by, update_modified=False)
-		old.active = 0
-		old.effective_to = max(str(old.effective_from or today()), today())
-		old.notes = ((old.notes or "") + f"\nEnded by profile change {doc.name}").strip()
-		old.flags.ignore_permissions = True
-		old.save()
 
 
 # -- who is told -------------------------------------------------------------------------
-
-
-def _woreda_supervisors(woreda: str | None) -> list[str]:
-	"""Users with a live Supervisor grant on this Woreda."""
-	if not woreda:
-		return []
-	rows = frappe.get_all(
-		"DA RBAC Assignment",
-		filters={
-			"role": C.ROLE_SUPERVISOR,
-			"woreda_scope": woreda,
-			"active": 1,
-			"effective_from": ("<=", today()),
-		},
-		or_filters=[["effective_to", "is", "not set"], ["effective_to", ">=", today()]],
-		pluck="user",
-	)
-	return sorted({u for u in rows if u})
 
 
 def _administrators() -> list[str]:
@@ -1619,9 +1188,11 @@ def _send(user: str, doc, title: str, *, body: str | None = None, event: str) ->
 
 
 def _tell_administrators(doc) -> None:
-	title = _("Profile change of DA {0} ({1}) waits for your approval").format(doc.da_id, doc.section)
+	title = _("Profile change of DA {0} ({1}) waits for your approval").format(
+		doc.da_id, request_section(doc)
+	)
 	for user in _administrators():
-		if user not in (doc.l1_by, doc.requested_by):
+		if user != doc.owner:
 			_send(user, doc, title, event="profile_change_waiting")
 
 
@@ -1642,28 +1213,14 @@ def _tell_da(doc, title: str, *, body: str | None = None, event: str = "profile_
 		frappe.log_error(title=f"{DOCTYPE} {doc.name}: notification failed")
 
 
-def _tell_da_outcome(doc, *, event: str = "profile_change_decided") -> None:
-	"""What really happened to the DA's request, in one notification."""
-	section = (doc.section or "").lower()
-	body = doc.decision_note
-	if doc.status == states.PENDING_ADMINISTRATOR:
-		title = _("Your Supervisor approved your {0} change; it waits for the Administrator").format(section)
-	elif doc.status == states.SENT_TO_REGISTRY:
-		title = _("Your {0} change was approved; waiting for the DA Registry").format(section)
-	elif doc.status == states.APPLIED:
-		title = _("Your {0} change was approved and is now in the DA Registry").format(section)
-	elif doc.status == states.REGISTRY_FAILED and doc.registry_sync_state == "Unavailable":
-		title = _(
-			"Your {0} change was approved; the DA Registry is unavailable, the Administrator will retry"
-		).format(section)
-		body = None
-	elif doc.status == states.REGISTRY_FAILED:
-		title = _("Your {0} change was approved, but the DA Registry refused it").format(section)
-		body = doc.registry_error
-	elif doc.status == states.REJECTED:
-		title = _("Your {0} change was rejected").format(section)
-	elif doc.status == states.CHANGES_REQUESTED:
-		title = _("Changes requested on your {0} change").format(section)
-	else:
+def _tell_da_outcome(doc, *, event: str = "profile_change_decided", note: str | None = None) -> None:
+	"""Tell the DA what happened to their request, in one notification."""
+	section = (request_section(doc) or "").lower()
+	title = {
+		APPROVED: _("Your {0} change was approved").format(section),
+		REJECTED: _("Your {0} change was rejected").format(section),
+		CANCELLED: _("Your {0} change was cancelled").format(section),
+	}.get(doc.status)
+	if not title:
 		return
-	_tell_da(doc, title, body=body, event=event)
+	_tell_da(doc, title, body=note, event=event)

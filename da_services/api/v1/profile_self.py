@@ -3,40 +3,29 @@
 GET  /api/v1/da-services/profile/my_profile                     the signed-in DA's own profile
 GET  /api/v1/da-services/profile/agents/<da_id>                 Supervisor / Executive / Administrator
 GET  /api/v1/da-services/profile/documents/<document_id>         ?da_id= (none: own record) -> {url}
-POST /api/v1/da-services/profile/qualifications                 {action, record_id, values, reason, da_id}
-POST /api/v1/da-services/profile/family-members                 {action, member_id, values, reason, da_id}
+POST /api/v1/da-services/profile/uploads                        multipart file → registry document_id
 GET  /api/v1/da-services/profile/certificates                   ?da_id=
-POST /api/v1/da-services/profile/certificates                   multipart: file, record_id, title, issuer,
-                                                                issued_on, expires_on, replaces, reason, da_id
-POST /api/v1/da-services/profile/certificates/remove            {record_id, document_id, reason, da_id}
-POST /api/v1/da-services/profile/photo                          multipart: file, reason, da_id
-POST /api/v1/da-services/profile/photo/remove                   {reason, da_id}
-GET  /api/v1/da-services/profile/change-requests/<id>/file      the file a certificate / photo request carries
-POST /api/v1/da-services/profile/change-requests                {changes {field: value}, reason, client_op_id, da_id}
-GET  /api/v1/da-services/profile/change-requests                ?status=a,b&woreda=a,b&section=&da_id=&mine=1&no_supervisor_found=1&limit=&start=
-GET  /api/v1/da-services/profile/change-requests/<id>
-POST /api/v1/da-services/profile/change-requests/<id>/cancel
-POST /api/v1/da-services/profile/change-requests/<id>/decide    {decision: Approve | Reject | Request changes, note}
-POST /api/v1/da-services/profile/change-requests/bulk-decide    {ids: [...], decision, note}  (at most 20)
-POST /api/v1/da-services/profile/change-requests/<id>/sync-local Administrator (failed local update of a transfer)
-POST /api/v1/da-services/profile/change-requests/<id>/retry     Administrator
-POST /api/v1/da-services/profile/change-requests/<id>/close     Administrator {note}
+GET  /api/v1/da-services/profile/change-requests/<id>/file      legacy staged file (pre-upload API)
+POST /api/v1/da-services/profile/change-requests                section + action + changes[{property,old,new}]
+GET  /api/v1/da-services/profile/change-requests                ?status=a,b&user_id=&mine=1&limit=&start=
 
-A Supervisor asks for a change on a DA of their Woreda (``da_id``). Every section can be changed: Contact, Qualifications,
-Identity and Location (services/profile_fields.py). A change reaches the DA Registry only
-after the Woreda Supervisor (level 1) and then an OAN Administrator (level 2) approve it,
-and it is sent in the Administrator's request with the Administrator's token.
+``user_id`` (Frappe User.name of the DA) is required on submit and stored as PCR ``user``
+(``da_id`` via DocType ``fetch_from``). Never inferred from the session. One request =
+one section with parent ``action`` and FE-owned ``changes`` (``old`` / ``new``). Family
+update/delete use ``property: family`` with ``record_id`` in old/new. Certificate/photo
+files go through ``POST /profile/uploads`` first; submit carries ``document_id`` in
+``new``. Desk statuses: Pending, Approved, Rejected, Cancelled. Approvals / site Workflow
+move status; registry sync after Approved is owned separately.
 
-Every change request in an answer says what the caller may do with it (``can_decide``,
-``allowed_decisions``, ``can_cancel``, ``can_retry``, ``can_close``, ``can_sync_local``).
-Refusals a screen treats differently have their own ``code``: ``ALREADY_DECIDED`` (reload
-the request), ``OPEN_REQUEST_EXISTS``, ``NOTHING_TO_CHANGE``, and ``VALIDATION_ERROR``
-with ``details {field: message}`` when one field's value is not acceptable.
+Refusals a screen treats differently have their own ``code``: ``OPEN_REQUEST_EXISTS`` and
+``VALIDATION_ERROR`` with ``details {field: message}`` when one field's value is not
+acceptable.
 """
 
 from __future__ import annotations
 
 import functools
+import json
 
 import frappe
 from frappe import _
@@ -44,12 +33,10 @@ from frappe.utils.response import build_response
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 
 from da_services.api.router import route
-from da_services.api.v1.common import request_fields, truthy
+from da_services.api.v1.common import MAX_JSON_FIELD_CHARS, request_fields, truthy
 from da_services.integrations.da_registry.client import DARegistryNotConfigured
-from da_services.services import constants as C
 from da_services.services import profile as svc
 from da_services.services import profile_lists
-from da_services.utils.permissions import require_permission
 
 
 def coded_refusals(endpoint):
@@ -105,6 +92,30 @@ def registry_settings_required(endpoint):
 	return wrapper
 
 
+def _read_upload(field: str = "file") -> tuple[str | None, bytes | None, str | None]:
+	"""Multipart file part; at most a byte over the list/file size limit is read."""
+	request = getattr(frappe.local, "request", None)
+	upload = request.files.get(field) if request is not None and request.files else None
+	if upload is None:
+		return None, None, None
+	content_type = getattr(upload, "content_type", None) or getattr(upload, "mimetype", None)
+	return upload.filename or "", upload.read(profile_lists.MAX_FILE_BYTES + 1), content_type
+
+
+def _submit_body(**kwargs) -> dict:
+	"""JSON body or test kwargs for FE-owned change-request submit."""
+	b = request_fields(kwargs, "section", "action", "changes", "reason", "client_op_id", "user_id")
+	raw = b.get("changes")
+	if isinstance(raw, str):
+		if len(raw) > MAX_JSON_FIELD_CHARS:
+			frappe.throw(_("changes is too large."), frappe.ValidationError)
+		try:
+			b["changes"] = json.loads(raw)
+		except ValueError:
+			frappe.throw(_("changes must be JSON."), frappe.ValidationError)
+	return b
+
+
 @route(
 	"/profile/my_profile",
 	methods=("GET",),
@@ -137,187 +148,44 @@ def document(document_id: str, **kwargs):
 	return success_response(data=svc.document_link(document_id, da_id=q.get("da_id")))
 
 
-def _upload(field: str = "file") -> tuple[str, bytes]:
-	"""The multipart file of the request; at most a byte over the limit is read."""
-	request = getattr(frappe.local, "request", None)
-	upload = request.files.get(field) if request is not None and request.files else None
-	if upload is None:
-		frappe.throw(frappe._("file is required (multipart/form-data)."), frappe.ValidationError)
-	return upload.filename or "", upload.read(profile_lists.MAX_FILE_BYTES + 1)
-
-
-def _created(out: dict) -> dict:
-	frappe.response["http_status_code"] = 201
-	message = (
-		"Change request sent to an OAN Administrator"
-		if out["initiated_by_role"] == C.ROLE_SUPERVISOR
-		else "Change request sent to your Woreda supervisor"
-	)
-	return success_response(data=out, message=message)
-
-
 @route(
-	"/profile/qualifications",
+	"/profile/uploads",
 	methods=("POST",),
 	status=201,
-	summary="Add, change or remove an education record",
+	summary="Upload a certificate or photo file to the DA Registry document store",
 )
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
+@registry_settings_required
 @coded_refusals
-def qualification_change(**kwargs):
-	require_permission("DA Profile Change Request", "create")
-	b = request_fields(
-		kwargs, "action", "record_id", "values", "reason", "client_op_id", "da_id", json_keys=("values",)
-	)
-	return _created(
-		svc.submit_record_change(
-			action=b.get("action"),
-			record_id=b.get("record_id"),
-			values=b.get("values") or {},
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
-@route(
-	"/profile/family-members", methods=("POST",), status=201, summary="Add, change or remove a family member"
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def family_change(**kwargs):
-	require_permission("DA Profile Change Request", "create")
-	b = request_fields(
-		kwargs, "action", "member_id", "values", "reason", "client_op_id", "da_id", json_keys=("values",)
-	)
-	return _created(
-		svc.submit_family_change(
-			action=b.get("action"),
-			member_id=b.get("member_id"),
-			values=b.get("values") or {},
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
+def upload_document(**kwargs):
+	"""multipart ``file`` → ``{document_id, file_name, url?}`` for a later change request."""
+	filename, content, _content_type = _read_upload()
+	if filename is None and kwargs.get("filename") is not None:
+		filename, content = kwargs.get("filename"), kwargs.get("content")
+	if filename is None or content is None:
+		frappe.throw(_("file is required (multipart/form-data)."), frappe.ValidationError)
+	out = svc.upload_profile_document(filename=filename, content=content)
+	return success_response(data=out, message=_("Document uploaded."))
 
 
 @route("/profile/certificates", methods=("GET",), summary="A DA's certificates: verified, pending, rejected")
 @frappe.whitelist()
 @handle_api_errors
 def certificates(**kwargs):
-	require_permission("DA Certificate", "read")
 	q = request_fields(kwargs, "da_id")
 	return success_response(data=svc.list_certificates(q.get("da_id")))
 
 
 @route(
-	"/profile/certificates", methods=("POST",), status=201, summary="Upload a certificate for verification"
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def certificate_upload(**kwargs):
-	require_permission("DA Profile Change Request", "create")
-	filename, content = _upload()
-	b = request_fields(
-		kwargs,
-		"record_id",
-		"title",
-		"issuer",
-		"issued_on",
-		"expires_on",
-		"replaces",
-		"reason",
-		"client_op_id",
-		"da_id",
-	)
-	return _created(
-		svc.submit_certificate(
-			record_id=b.get("record_id"),
-			filename=filename,
-			content=content,
-			title=b.get("title"),
-			issuer=b.get("issuer"),
-			issued_on=b.get("issued_on"),
-			expires_on=b.get("expires_on"),
-			replaces=b.get("replaces"),
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
-@route(
-	"/profile/certificates/remove", methods=("POST",), status=201, summary="Take a certificate off a record"
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def certificate_remove(**kwargs):
-	require_permission("DA Profile Change Request", "create")
-	b = request_fields(kwargs, "record_id", "document_id", "reason", "client_op_id", "da_id")
-	return _created(
-		svc.submit_certificate_removal(
-			record_id=b.get("record_id"),
-			document_id=b.get("document_id"),
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
-@route("/profile/photo", methods=("POST",), status=201, summary="Ask for a new profile photo")
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def photo_upload(**kwargs):
-	require_permission("DA Profile Change Request", "create")
-	filename, content = _upload()
-	b = request_fields(kwargs, "reason", "client_op_id", "da_id")
-	return _created(
-		svc.submit_photo(
-			filename=filename,
-			content=content,
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
-@route("/profile/photo/remove", methods=("POST",), status=201, summary="Ask to remove the profile photo")
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def photo_remove(**kwargs):
-	require_permission("DA Profile Change Request", "create")
-	b = request_fields(kwargs, "reason", "client_op_id", "da_id")
-	return _created(
-		svc.submit_photo(
-			remove=True,
-			reason=b.get("reason"),
-			client_op_id=b.get("client_op_id"),
-			da_id=b.get("da_id"),
-		)
-	)
-
-
-@route(
 	"/profile/change-requests/<request_id>/file",
 	methods=("GET",),
-	summary="The file a certificate or photo request carries (to look at it before deciding)",
+	summary="Legacy staged certificate/photo file on a change request (pre-upload API rows)",
 )
 @frappe.whitelist()
 @handle_api_errors
 def request_file(request_id: str):
 	"""A raw download, not a JSON envelope (see api/v1/surveys.py export_responses)."""
-	require_permission("DA Profile Change Request", "read")
 	filename, content, content_type = svc.request_file(request_id)
 	frappe.response["type"] = "download"
 	frappe.response["filename"] = filename
@@ -331,130 +199,31 @@ def request_file(request_id: str):
 @handle_api_errors
 @coded_refusals
 def submit(**kwargs):
-	require_permission("DA Profile Change Request", "create")
-	b = request_fields(kwargs, "changes", "reason", "client_op_id", "da_id", json_keys=("changes",))
+	"""Parse FE-owned JSON body, then hand off to the profile service."""
+	b = _submit_body(**kwargs)
 	out = svc.submit_change_request(
-		changes=b.get("changes") or {},
+		section=b.get("section"),
+		action=b.get("action"),
+		changes=b.get("changes"),
 		reason=b.get("reason"),
 		client_op_id=b.get("client_op_id"),
-		da_id=b.get("da_id"),
+		user_id=b.get("user_id"),
 	)
-	message = (
-		"Change request sent to an OAN Administrator"
-		if out["initiated_by_role"] == C.ROLE_SUPERVISOR
-		else "Change request sent to your Woreda supervisor"
-	)
-	return success_response(data=out, message=message)
+	return success_response(data=out, message="Change request submitted")
 
 
 @route("/profile/change-requests", methods=("GET",), summary="Profile change requests in my scope")
 @frappe.whitelist()
 @handle_api_errors
 def list_requests(**kwargs):
-	require_permission("DA Profile Change Request", "read")
-	q = request_fields(
-		kwargs, "status", "da_id", "woreda", "section", "mine", "no_supervisor_found", "limit", "start"
-	)
+	q = request_fields(kwargs, "status", "user_id", "mine", "limit", "start")
 	limit = int(q.get("limit") or 50)
 	start = int(q.get("start") or 0)
 	rows, total = svc.list_change_requests(
 		status=q.get("status"),
-		da_id=q.get("da_id"),
-		woreda=q.get("woreda"),
-		section=q.get("section"),
+		user_id=q.get("user_id"),
 		mine=truthy(q.get("mine")),
-		no_supervisor_found=truthy(q.get("no_supervisor_found")),
 		limit=limit,
 		start=start,
 	)
 	return success_response(data=rows, meta={"total": total, "limit": limit, "start": start})
-
-
-@route("/profile/change-requests/<request_id>", methods=("GET",), summary="One profile change request")
-@frappe.whitelist()
-@handle_api_errors
-def get_request(request_id: str):
-	require_permission("DA Profile Change Request", "read")
-	return success_response(data=svc.get_change_request(request_id))
-
-
-@route("/profile/change-requests/<request_id>/cancel", methods=("POST",), summary="Cancel a waiting request")
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def cancel(request_id: str):
-	require_permission("DA Profile Change Request", "create")
-	return success_response(data=svc.cancel_change_request(request_id), message="Change request cancelled")
-
-
-@route(
-	"/profile/change-requests/<request_id>/decide",
-	methods=("POST",),
-	summary="Level 1 (Woreda Supervisor) or level 2 (OAN Administrator) decision",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def decide(request_id: str, **kwargs):
-	b = request_fields(kwargs, "decision", "note")
-	out = svc.decide(request_id, decision=(b.get("decision") or "").strip(), note=b.get("note"))
-	return success_response(data=out, message=svc.decision_message(out))
-
-
-@route(
-	"/profile/change-requests/bulk-decide",
-	methods=("POST",),
-	summary="The same decision on several change requests (Approvals screen)",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-def bulk_decide(**kwargs):
-	b = request_fields(kwargs, "ids", "decision", "note", json_keys=("ids",))
-	out = svc.decide_many(b.get("ids") or [], decision=(b.get("decision") or "").strip(), note=b.get("note"))
-	return success_response(data=out, message=f"{out['decided']} decided, {out['failed']} not decided")
-
-
-@route(
-	"/profile/change-requests/<request_id>/retry",
-	methods=("POST",),
-	summary="Administrator: send a request the DA Registry did not apply again",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def retry(request_id: str):
-	require_permission("DA Profile Change Request", "write")
-	out = svc.retry_registry_push(request_id)
-	return success_response(data=out, message=svc.decision_message(out))
-
-
-@route(
-	"/profile/change-requests/<request_id>/sync-local",
-	methods=("POST",),
-	summary="Administrator: repeat the DA Services update after an applied location change",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def sync_local(request_id: str):
-	require_permission("DA Profile Change Request", "write")
-	out = svc.sync_local_after_transfer(request_id)
-	done = out.get("local_sync_state") == "Done"
-	return success_response(
-		data=out, message="DA Services scope updated" if done else "The local update failed again"
-	)
-
-
-@route(
-	"/profile/change-requests/<request_id>/close",
-	methods=("POST",),
-	summary="Administrator: close a request the DA Registry did not apply",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-@coded_refusals
-def close(request_id: str, **kwargs):
-	require_permission("DA Profile Change Request", "write")
-	b = request_fields(kwargs, "note")
-	out = svc.close_change_request(request_id, note=b.get("note"))
-	return success_response(data=out, message=svc.decision_message(out))

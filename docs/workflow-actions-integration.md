@@ -23,7 +23,7 @@ own rules apply:
 | --- | --- | --- |
 | `status` | `Open` | `Open`, `Completed` or `all`. Anything else is `400 VALIDATION_ERROR`. `Completed` / `all` only add rows for Administrator. |
 | `reference_doctype` | | Multi-select (comma-separated, JSON array or repeated): e.g. `DA Profile Change Request`. |
-| `workflow_state` | | Multi-select: e.g. `Pending Supervisor`. |
+| `workflow_state` | | Multi-select: values from each doctype's Workflow (PCR: `Pending`, `Approved`, `Rejected`, `Cancelled`). |
 | `limit`, `start` | 50, 0 | `limit` at most 500. |
 
 ## Response
@@ -39,7 +39,7 @@ only the page.
       "name": "8f1c2a7d3e",
       "reference_doctype": "DA Profile Change Request",
       "reference_name": "DA-PCR-2026-0000012",
-      "workflow_state": "Pending Supervisor",
+      "workflow_state": "Pending",
       "status": "Open",
       "user": null,
       "completed_by": null,
@@ -151,7 +151,8 @@ Why not `frappe.model.workflow.bulk_workflow_approval`: it takes one doctype, re
 are desk pop-ups), takes no remark, and from 20 documents on runs in a background job, so the caller cannot
 learn the outcome. It calls `apply_workflow` for each document too, so it is not faster.
 
-**DA Profile Change Request:** its own decision logic (`POST /profile/change-requests/<id>/decide`) also
-records the level-1 / level-2 decision fields, notifies the DA and Administrators, and pushes an approved
-request to the DA Registry. `apply_workflow` only moves the state, so approving a profile change here at
-level 2 sets "Sent to registry" without sending it.
+**DA Profile Change Request:** Use Approvals / `apply_workflow` for Desk decisions. They only move
+Workflow status (`Pending` → `Approved` / `Rejected` / `Cancelled`). Registry sync after `Approved` is
+deferred and is not hooked here (`workflow_actions.py` unchanged). HTTP decide / cancel / retry /
+close / bulk-decide on `/profile/change-requests/…` are removed — status moves only through this
+Approvals API (or Desk Workflow).

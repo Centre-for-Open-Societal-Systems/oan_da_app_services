@@ -123,7 +123,7 @@ def _request_credentials() -> tuple[str, str]:
 
 
 class HttpDARegistryClient(DARegistryClient):
-	# The staff API holds no language or photo: the portal must not offer them.
+	# Full registry ProfileUpdate key set (deferred sync); PCR submit allow-list is narrower.
 	editable_profile_fields = frozenset(PROFILE_FIELDS)
 
 	def __init__(

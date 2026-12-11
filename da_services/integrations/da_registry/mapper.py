@@ -16,9 +16,10 @@ from da_services.services import constants as C
 from .schemas import DAReference
 
 # Staff API: the DA register's one profile tab and its four sections. DA Services
-# approves every change at two levels (Supervisor, then Administrator) before it is sent;
-# the registry checks formats and duplicates, never who asked, so the allow-list below
-# and the checks in services/profile_fields.py are the guard.
+# decides each change once via Desk Workflow / Approvals before it is sent; the registry
+# checks formats and duplicates, never who asked. PCR-submittable scalars are guarded in
+# services/profile_fields.FIELDS; this map is the full registry ProfileUpdate key set
+# (including assignment-owned geo / reports_to and deferred legacy fields).
 DA_TAB = "da_details_tab"
 SECTION_IDENTITY = "da_identity_section_01"
 SECTION_SERVICE = "da_service_section_02"

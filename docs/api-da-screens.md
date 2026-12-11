@@ -501,8 +501,9 @@ Coded fields of a DA record (`salutation`, `gender`, `marital_status`, `educatio
 `AGENT_PROFILE {name, role, agentId, location, email, phone, joinedOn, status}`; `AGENT_STATS {yearsOfService,
 serviceSince, kebelesAssigned, kebeles, certifications, certificationsPending}`; `LEARNING_SUMMARY {completed,
 assigned, certificationsCurrent, note, agrilearnUrl}` (read-only from Agrilearn). Demographics: locked
-(`firstName, lastName, dob, gender, idType, idNumber`, "verified via Fayda"), editable (`mobile`, `email`,
-`language`, `photo`) → "sent to your Woreda supervisor for approval". Dependents `{name, relationship (Spouse |
+(`firstName, lastName, dob, gender, idType, idNumber`, "verified via Fayda"), editable PCR scalars
+(`mobile`, `telegram`, `email`, `marital_status`, `specialisation`) plus list/file sections; geo /
+`reports_to` are assignment-owned. Dependents `{name, relationship (Spouse |
 Son | Daughter | Parent | Sibling | Other), dateOfBirth, status (Verified | Pending approval)}`. Certificates
 `{title, status (verified | auto | pending), issuer, fileMeta, url}`; upload `{source external/agrilearn, file,
 name, organisation, type (Professional certification | Academic qualification | Training completion | Licence /
@@ -514,18 +515,18 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 |---|---|---|
 | Header, stats, learning summary | `GET /profile/my_profile` | Registry projection + ours (certificates, kebeles) + Agrilearn mirror |
 | Photo, Education & Professional records (certificates), family members | `GET /profile/my_profile` (`photo`, `qualifications[]` with the `name` and `document_id` of each certificate, `family_members[]`); the link to a certificate, when the DA opens it: `GET /profile/documents/{document_id}` | DA Registry (#66) |
-| Change photo, education records, certificates, family members | `POST /profile/photo`, `/profile/photo/remove`, `/profile/qualifications`, `/profile/certificates`, `/profile/certificates/remove`, `/profile/family-members`; pending and verified certificates: `GET /profile/certificates` → same two approvals → DA Registry | ours: DA Profile Change Request, DA Certificate |
-| Edit profile (Contact incl. home address, Qualifications, Identity, Location) | `POST /profile/change-requests {changes, reason}` → Woreda Supervisor, then OAN Administrator → DA Registry (`docs/da-registry-integration.md`). | ours: DA Profile Change Request (data-model 4.4) |
+| Upload certificate / photo file | `POST /profile/uploads` multipart `file` → `{document_id, file_name, url?}` (DA Registry document store; not attached to the DA yet) | DA Registry |
+| Change photo, education records, certificates, family members | `POST /profile/change-requests` JSON `{section, action, changes[{property,old,new}], reason?, user_id}` (`user_id` required). Family update/delete: `property: family` + `record_id` in old/new. Cert/photo: put `document_id` from `/profile/uploads` in `new`. → `Pending` → Desk Workflow/Approvals. Preview: `GET /profile/documents/{document_id}`. Pending/verified list: `GET /profile/certificates` | ours: DA Profile Change Request, DA Certificate |
+| Edit profile (Contact: mobile/telegram/email; Qualifications: specialisation; Identity: marital_status) | Same `POST /profile/change-requests` with required `user_id` (DA User.name), `action: update`, FE-owned `changes[{property,old,new}]` → `Pending` → Desk Workflow/Approvals. No registry `get_da` on submit; no session-user fallback. Location / reports_to not editable here (assignments). Registry sync not on approve (`docs/da-registry-integration.md`). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
-| Certificates | `GET /profile/certificates`, `POST /profile/certificates` (multipart) → `pending`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
+| Certificates | `GET /profile/certificates`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
 | Leave | `GET /profile/leave` → balances + history; `POST /profile/leave-requests {leave_type, from_date, to_date, reason, coverage}` | ours: DA Leave Balance, DA Leave Request (6.3) |
 | Attendance punch | `GET /attendance-punches/today` → `{next_action, id, punched_date, punched_time}`; `POST /attendance-punches {action, punched_date, punched_time, region?, zone?, woreda?, kebele?, lat?, lng?}` message-only; `GET /attendance-punches?user=&from_date=&to_date=` → daily rows with `user_name`, `kebele`, `check_in`/`check_out`, `hours_logged` | ours: DA Attendance Punch |
 
-Supervisor-side approvals for all of the above are the `ApprovalRequest` queue (`/approvals`): `kind
-(Onboarding | Profile change | Assignment | Specialization)`, `data[] {label, value, verified}`, `trail[]`,
-decisions approve / changes / reject with a note (min 5 chars). Onboarding is Registry; the other three are
-ours → `GET /approvals?kind&status&kebele`, `POST /approvals/{id}/decide {decision, note}` using the approval
-workflow pattern (data-model 6.1).
+Use Desk **Workflow / Approvals** for profile change decisions (`GET /approvals`,
+`POST /approvals/action`, `docs/workflow-actions-integration.md`). PCR statuses are
+`Pending` / `Approved` / `Rejected` / `Cancelled` only. HTTP decide / cancel / retry /
+close / bulk-decide / sync-local are removed; approve does not sync to the DA Registry.
 
 ### Attendance punches
 
@@ -684,8 +685,8 @@ permission or an out-of-scope Link → 403.
 | 18 | `GET /performance/me`, goals, `GET /performance/agents`, tiers, KPI records + import | performance | Nikky |
 | 19 | `GET /surveys`, `GET /surveys/{id}`, `POST /surveys/{id}/responses`, `GET /surveys/{id}/responses`, `GET /surveys/{id}/results`, `POST/GET/PATCH /surveys/templates` | surveys | Nikky |
 | 20 | `POST /sync/operations`, `/attachments`, `GET /sync/status`, `/operations`, `/conflicts/{id}`, `POST /conflicts/{id}/resolve`, `POST /operations/{id}/retry` | sync | Pushkar |
-| 21 | `GET /profile/my_profile`, change-requests, dependents, certificates, leave, leave-requests | profile | Nikky |
-| 22 | `GET /approvals`, `POST /approvals/{id}/decide` | supervisor approvals | Nikky |
+| 21 | `GET /profile/my_profile`, `POST /profile/uploads`, `POST/GET /profile/change-requests` (section + action + changes old/new), certificates, dependents, leave | profile | Nikky |
+| 22 | `GET /approvals`, `POST /approvals/action` (Desk Workflow; PCR + Kebele Assignment) | supervisor / admin approvals | Nikky |
 | 23 | `POST /files` | uploads | Frappe built-in |
 | 24 | `POST /farmer-assignments`, `GET /farmer-assignments` | Assign Farmer (§2.2) | ours |
 
