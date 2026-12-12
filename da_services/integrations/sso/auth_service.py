@@ -15,12 +15,13 @@ from .errors import SSOLoginError
 def start_login(key: str, return_url: str) -> tuple[str, str]:
 	"""Start login option ``key`` and return ``(redirect_url, cookie_prefix)``."""
 	from oan_auth_service.api import iam_tokens
-	from oan_auth_service.api.v1.auth import _enabled_iam_service
+	from oan_auth_service.config import settings
 
-	try:
-		service = _enabled_iam_service(key)
-	except frappe.ValidationError as exc:
-		raise SSOLoginError("Unknown or disabled login key", kind="invalid_key") from exc
+	# The public lookup, not a private helper of oan_auth_service.api.v1.auth (they come and go):
+	# the enabled IAM option ``key``; with no key or "default", the only one; never ``local``.
+	service = settings.iam_service(key)
+	if service is None:
+		raise SSOLoginError("Unknown or disabled login key", kind="invalid_key")
 	if iam_tokens.origin_of(return_url) is None:
 		raise SSOLoginError("sso_return_url must be an absolute http(s) URL", kind="upstream")
 	try:

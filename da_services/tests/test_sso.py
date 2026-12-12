@@ -95,3 +95,28 @@ class TestCheckPassword(unittest.TestCase):
 		with self.assertRaises(SSOLoginError) as ctx:
 			self._check(_resp(200))
 		self.assertEqual(ctx.exception.kind, "invalid_credentials")
+
+
+class TestStartLogin(unittest.TestCase):
+	"""start_login finds the login option through oan_auth_service's public settings."""
+
+	def _start(self, service):
+		from da_services.integrations.sso import auth_service
+
+		with (
+			patch("oan_auth_service.config.settings.iam_service", return_value=service) as lookup,
+			patch("oan_auth_service.api.iam_tokens.start_login", return_value="https://kc.example/auth"),
+		):
+			return auth_service.start_login("keycloak", "https://app.example/"), lookup
+
+	def test_an_enabled_option_starts_the_login(self):
+		from frappe import _dict
+
+		(redirect_url, prefix), lookup = self._start(_dict(key="keycloak", cookie_prefix="oan_"))
+		lookup.assert_called_once_with("keycloak")
+		self.assertEqual((redirect_url, prefix), ("https://kc.example/auth", "oan_"))
+
+	def test_an_unknown_or_disabled_key_is_invalid_key(self):
+		with self.assertRaises(SSOLoginError) as ctx:
+			self._start(None)
+		self.assertEqual(ctx.exception.kind, "invalid_key")
