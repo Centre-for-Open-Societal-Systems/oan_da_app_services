@@ -154,6 +154,7 @@ class MasterDataClient:
 				"field_name": level,
 				"parent": r.get("parent_level_value_id"),
 				"sort_order": 0,
+				"attributes": None,  # geography has none; the key keeps one row shape
 			}
 			for r in rows
 		], pagination
@@ -171,6 +172,9 @@ class MasterDataClient:
 				"field_name": r.get("attribute_id") or attribute_id,
 				"parent": r.get("parent_value_id"),
 				"sort_order": r.get("sort_order") or 0,
+				# Master Data's own ``attributes`` of the value, as sent (an object or null): the
+				# extra columns a form's rules read, e.g. a vaccine's species and interval_days.
+				"attributes": r.get("attributes"),
 			}
 			for r in rows
 		], pagination

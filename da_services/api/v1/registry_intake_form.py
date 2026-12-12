@@ -7,7 +7,8 @@ POST /api/v1/da-services/registry_intake_form/finalize   {form_name, submission_
 
 Each call is one staff call with the host, ``register_id`` and ``form_id`` from
 DA Services Settings. Render returns the staff ``render_intake_form`` payload
-unchanged under ``intake_form``; save and finalize return the staff payload
+under ``intake_form``, with its code-list sources (``"service": "attributes"``)
+pointed at ``get_master_data``; save and finalize return the staff payload
 unchanged. The caller's ``Authorization`` and ``X-CSRF-Token`` are forwarded to
 the registry's staff host, which authorizes the user.
 """

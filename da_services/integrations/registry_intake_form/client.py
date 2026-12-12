@@ -10,8 +10,9 @@ discovery:
 - save:            ``POST {domain}/intake-form-data/save_intake_form_submission``
 - finalize:        ``POST {domain}/intake-form-data/finalize_intake_form_submission``
 
-Auth is the caller's SSO bearer and ``X-CSRF-Token``, forwarded as header and
-cookie (double submit) to the configured host only. CSRF is never generated.
+Auth is the caller's SSO bearer and ``X-CSRF-Token``, passed to ``post_staff_api`` as
+``tokens`` (``access_token`` and ``csrf_token``) and sent as header and cookie (double
+submit) to the configured host only. CSRF is never generated.
 The POST itself is ``services.utils.post_staff_api``, shared with the other
 staff calls.
 """
@@ -23,6 +24,7 @@ from typing import NamedTuple
 import frappe
 from frappe import _
 
+from da_services.integrations.sso import SSOLoginResult
 from da_services.services.utils import (
 	SETTINGS_DOCTYPE,
 	StaffAPIError,
@@ -34,6 +36,9 @@ from da_services.services.utils import (
 RENDER_PATH = "/intake-form-metadata/render_intake_form"
 SAVE_PATH = "/intake-form-data/save_intake_form_submission"
 FINALIZE_PATH = "/intake-form-data/finalize_intake_form_submission"
+# ``widget-data-source.service`` of a code list: the registry's name, and ours (get_master_data).
+ATTRIBUTES_SERVICE = "attributes"
+MASTER_DATA_SERVICE = "get_master_data"
 
 
 class RegistryForm(NamedTuple):
@@ -64,8 +69,10 @@ FORMS: dict[str, RegistryForm] = {
 
 
 def render_intake_form(form_name: str | None) -> dict:
-	"""The staff ``render_intake_form`` payload of one registry form, unchanged.
+	"""The staff ``render_intake_form`` payload of one registry form.
 
+	The payload is returned as it came, except that every ``"service": "attributes"`` data
+	source is pointed at ``get_master_data`` (see ``_use_master_data``).
 	Returns ``{form_name, register_id, form_id, intake_form}``. Raises
 	ValidationError for an unknown ``form_name`` and StaffAPIError otherwise:
 	``config`` (Settings blank), ``unauthorized`` (no caller token, or staff
@@ -74,6 +81,7 @@ def render_intake_form(form_name: str | None) -> dict:
 	"""
 	target = _target(form_name)
 	payload = _post_staff(target, RENDER_PATH, {"form_id": target.form_id}, "render_intake_form")
+	_use_master_data(payload)
 	return {
 		"form_name": target.name,
 		"register_id": target.register_id,
@@ -139,6 +147,29 @@ def finalize_intake_submission(form_name: str | None, *, submission_id) -> dict:
 	return _with_submission_id(finalized, target, "finalize_intake_form_submission")
 
 
+def _use_master_data(node) -> None:
+	"""Point every code list of the form at ``/get_master_data``, in place.
+
+	A data source ``{"service": "attributes", "params": {"attribute_id": X, ...}, ...}``
+	becomes ``{"service": "get_master_data", "params": {..., "data_type": "attribute",
+	"attribute_id": X}, "valueKey": "value_id", ...}``. Other keys and other services
+	(``master-data``, static options) are left as they are.
+	"""
+	if isinstance(node, dict):
+		if node.get("service") == ATTRIBUTES_SERVICE:
+			params = dict(node["params"]) if isinstance(node.get("params"), dict) else {}
+			attribute_id = params.pop("attribute_id", None)
+			params["data_type"] = "attribute"
+			if attribute_id is not None:
+				params["attribute_id"] = attribute_id
+			node.update(service=MASTER_DATA_SERVICE, params=params, valueKey="value_id")
+		for value in node.values():
+			_use_master_data(value)
+	elif isinstance(node, list):
+		for value in node:
+			_use_master_data(value)
+
+
 def _target(form_name) -> _Target:
 	name = form_name.strip().lower() if isinstance(form_name, str) else ""
 	form = FORMS.get(name)
@@ -171,14 +202,22 @@ def _with_submission_id(payload, target: _Target, action: str) -> dict:
 	return payload
 
 
+def _caller_tokens(action: str) -> SSOLoginResult:
+	"""The caller's own session as ``post_staff_api`` tokens: the bearer of ``Authorization``
+	and the ``X-CSRF-Token`` header. Raises StaffAPIError ``unauthorized`` when either is missing."""
+	scheme, _sep, access_token = (frappe.get_request_header("Authorization") or "").strip().partition(" ")
+	csrf_token = (frappe.get_request_header("X-CSRF-Token") or "").strip()
+	if scheme.lower() != "bearer" or not access_token.strip() or not csrf_token:
+		raise StaffAPIError(f"Missing Bearer Authorization or X-CSRF-Token ({action})", kind="unauthorized")
+	return SSOLoginResult(access_token=access_token.strip(), csrf_token=csrf_token, user={})
+
+
 def _post_staff(target: _Target, path: str, request_payload: dict, action: str):
 	"""One staff-envelope POST with the caller's session; returns ``response_payload``."""
+	action = f"{action} on {target.label}"
 	return post_staff_api(
 		f"{target.base_url}{path}",
 		request_payload,
-		headers={
-			"Authorization": frappe.get_request_header("Authorization"),
-			"X-CSRF-Token": frappe.get_request_header("X-CSRF-Token"),
-		},
-		action=f"{action} on {target.label}",
+		tokens=_caller_tokens(action),
+		action=action,
 	)
