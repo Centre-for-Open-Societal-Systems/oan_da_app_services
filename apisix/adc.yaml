@@ -482,7 +482,6 @@ services:
     - /v1/da-services/profile/change-requests/:request_id/file
     - /v1/da-services/profile/documents/:document_id
     - /v1/da-services/profile/my_profile
-    - /v1/da-services/profile/uploads
     - /v1/da-services/rbac-assignments
     - /v1/da-services/rbac-assignments/:assignment_id
     - /v1/da-services/registries/:registry/field-options
@@ -498,10 +497,10 @@ services:
     - /v1/da-services/surveys/templates
     - /v1/da-services/surveys/templates/:survey_id
     - /v1/da-services/visits
-    - /v1/da-services/visits/summary
     - /v1/da-services/visits/:visit_id
     - /v1/da-services/visits/:visit_id/attachments
     - /v1/da-services/visits/:visit_id/attachments/:attachment_name/view
+    - /v1/da-services/visits/summary
     methods:
     - GET
     plugins:
@@ -579,6 +578,7 @@ services:
     - /v1/da-services/gatherings
     - /v1/da-services/gatherings/:gathering_id/cancel
     - /v1/da-services/gatherings/:gathering_id/complete
+    - /v1/da-services/get_master_data
     - /v1/da-services/grievances
     - /v1/da-services/grievances/:ticket_id/attachments
     - /v1/da-services/grievances/sync/retry

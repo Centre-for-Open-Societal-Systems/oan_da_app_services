@@ -24,12 +24,26 @@ from **DA Services Settings**. Supported today: `livestock`.
    body.request_body.request_payload = {"form_id": "<form id from Settings>"}
    ```
 
-4. The staff `response_payload` is returned unchanged as `data.intake_form`.
+4. The staff `response_payload` is returned as `data.intake_form`, with one change:
+   every code-list source (`"service": "attributes"`) is pointed at `get_master_data`.
+
+   ```
+   registry sends                                   data.intake_form carries
+   "service": "attributes"                          "service": "get_master_data"
+   "params": {"page_size": 500,                     "params": {"page_size": 500,
+              "attribute_id": "LIVESTOCK_SEX"}                 "data_type": "attribute",
+                                                               "attribute_id": "LIVESTOCK_SEX"}
+   "valueKey": "value_code" or "value_id"           "valueKey": "value_id"
+   ```
+
+   `type`, `method`, `endpoint` and `labelKey` are left as sent. Other sources
+   (`"service": "master-data"` of the place picker, static options) are not changed.
 
 Dropdown values are not part of the form: each select widget names a Master Data
-attribute (`widget-data-source.params.attribute_id`), read with
-`GET /get_master_data?data_type=attribute&field_name=<attribute_id>`. The place
-picker reads `GET /get_master_data?data_type=geo`. See `docs/master-data-api.md`.
+attribute (`widget-data-source.params.attribute_id`). The rewritten `params` are the
+body of `POST /get_master_data` (`{"page_size", "data_type": "attribute", "attribute_id"}`);
+`GET /get_master_data?data_type=attribute&field_name=<attribute_id>` reads the same list.
+The place picker reads `GET /get_master_data?data_type=geo`. See `docs/master-data-api.md`.
 
 ## Settings (Desk → DA Services Settings)
 

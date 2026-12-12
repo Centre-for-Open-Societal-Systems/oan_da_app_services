@@ -76,6 +76,53 @@ class TestRenderIntakeForm(unittest.TestCase):
 		self.assertEqual(kwargs["cookies"], {"X-CSRF-Token": "caller-csrf"})
 		self.assertEqual(kwargs["json"]["request_header"]["sender_app_mnemonic"], "da-services")
 
+	def test_code_list_sources_are_pointed_at_get_master_data(self):
+		code_list = {
+			"type": "api",
+			"method": "POST",
+			"service": "attributes",
+			"endpoint": "values",
+			"params": {"page_size": 500, "attribute_id": "LIVESTOCK_SEX"},
+			"labelKey": "value_display",
+			"valueKey": "value_code",
+		}
+		geo = {
+			"type": "api",
+			"method": "POST",
+			"service": "master-data",
+			"valuesEndpoint": "geo-level-values",
+		}
+		static = {"type": "static", "options": [{"label": "Yes", "value": True}]}
+		form = {
+			"form_id": "form-livestock",
+			"tabs": [
+				{
+					"sections": [
+						{"widgets": [{"widget-data-source": geo}, {"widget-data-source": static}]},
+						{"widget-data-columns": [{"column-key": "gender", "widget-data-source": code_list}]},
+					]
+				}
+			],
+		}
+		result, _post = self._render(response=_success(form))
+
+		sections = result["intake_form"]["tabs"][0]["sections"]
+		self.assertEqual(
+			sections[1]["widget-data-columns"][0]["widget-data-source"],
+			{
+				"type": "api",
+				"method": "POST",
+				"service": "get_master_data",
+				"endpoint": "values",
+				"params": {"page_size": 500, "data_type": "attribute", "attribute_id": "LIVESTOCK_SEX"},
+				"labelKey": "value_display",
+				"valueKey": "value_id",
+			},
+		)
+		# Other sources are left as the registry sent them.
+		self.assertEqual(sections[0]["widgets"][0]["widget-data-source"]["service"], "master-data")
+		self.assertEqual(sections[0]["widgets"][1]["widget-data-source"], static)
+
 	def test_unknown_or_missing_form_name_is_rejected_before_any_call(self):
 		for form_name in (None, "", "crop"):
 			with self.subTest(form_name=form_name), patch(_POST) as post:

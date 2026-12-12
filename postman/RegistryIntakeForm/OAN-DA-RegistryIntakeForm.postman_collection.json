@@ -113,7 +113,7 @@
             }
           ]
         },
-        "description": "GET /registry_intake_form?form_name=livestock. One staff call: POST {livestock_registry_domain}/intake-form-metadata/render_intake_form with form_id = Settings livestock_registry_form_register_id. data.intake_form is the staff response_payload unchanged."
+        "description": "GET /registry_intake_form?form_name=livestock. One staff call: POST {livestock_registry_domain}/intake-form-metadata/render_intake_form with form_id = Settings livestock_registry_form_register_id. data.intake_form is the staff response_payload; every code-list source (\"service\": \"attributes\") is pointed at get_master_data: service get_master_data, params {page_size, data_type: attribute, attribute_id}, valueKey value_id."
       },
       "event": [
         {
