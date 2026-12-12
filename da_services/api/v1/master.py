@@ -1,9 +1,10 @@
 """v1 Master Data API: one call for geography lists and code lists.
 
 GET  /api/v1/da-services/get_master_data?data_type=&field_name=&parent=&search=&current_page=&page_size=
+POST /api/v1/da-services/get_master_data   the same fields as a JSON body
 
 data_type=geo        field_name = country | region | zone | woreda | kebele
-data_type=attribute  field_name = an attribute id, e.g. DOCUMENT_PURPOSE
+data_type=attribute  field_name (or attribute_id) = an attribute id, e.g. DOCUMENT_PURPOSE
 Both answer with the same row shape.
 
 The Master Data URL is ``master_data_domain`` of DA Services Settings. The caller's own
@@ -55,6 +56,11 @@ def _positive_int(value, name: str, *, default: int, maximum: int | None = None)
 	return number
 
 
+def _text(value) -> str:
+	"""A request value as trimmed text; a JSON body can send something else, which counts as blank."""
+	return value.strip() if isinstance(value, str) else ""
+
+
 def _forwarded_credentials() -> tuple[str, str]:
 	"""The caller's bearer token and CSRF token, from the request headers."""
 	authorization = (frappe.get_request_header("Authorization") or "").strip()
@@ -67,17 +73,27 @@ def _forwarded_credentials() -> tuple[str, str]:
 	return token.strip(), csrf
 
 
-@route("/get_master_data", methods=("GET",), summary="Country, region, zone, woreda or kebele list")
-@frappe.whitelist()
+@route(
+	"/get_master_data",
+	methods=("GET", "POST"),
+	summary="Country, region, zone, woreda or kebele list, or a code list",
+)
+@frappe.whitelist(methods=["GET", "POST"])
 @handle_api_errors
 def get_master_data(**kwargs):
-	"""Query: ``data_type`` (geo or attribute), ``field_name`` (a level for geo, an attribute id for
-	attribute), optional ``parent`` (the parent's code or id), ``search`` (search text),
-	``current_page`` (default 1) and ``page_size`` (default 100, at most 1000)."""
-	b = request_fields(kwargs, "data_type", "field_name", "parent", "search", "current_page", "page_size")
-	data_type = (b.get("data_type") or "").strip().lower()
-	field_name = (b.get("field_name") or "").strip()
-	parent = (b.get("parent") or "").strip() or None
+	"""Query (GET) or JSON body (POST): ``data_type`` (geo or attribute), ``field_name`` (a level
+	for geo, an attribute id for attribute; ``attribute_id`` is taken for an attribute too),
+	optional ``parent`` (the parent's code or id), ``search`` (search text), ``current_page``
+	(default 1) and ``page_size`` (default 100, at most 1000)."""
+	b = request_fields(
+		kwargs, "data_type", "field_name", "attribute_id", "parent", "search", "current_page", "page_size"
+	)
+	data_type = _text(b.get("data_type")).lower()
+	field_name = _text(b.get("field_name"))
+	if data_type == "attribute" and not field_name:
+		# The intake form's code-list sources name the list ``attribute_id``.
+		field_name = _text(b.get("attribute_id"))
+	parent = _text(b.get("parent")) or None
 	if data_type not in DATA_TYPES:
 		frappe.throw(
 			_("data_type must be one of: {0}.").format(", ".join(DATA_TYPES)), frappe.ValidationError
@@ -92,7 +108,7 @@ def get_master_data(**kwargs):
 			frappe.throw(_("A country has no parent."), frappe.ValidationError)
 	elif not _ATTRIBUTE_ID.fullmatch(field_name):
 		frappe.throw(_("field_name must be an attribute id for attribute."), frappe.ValidationError)
-	search = (b.get("search") or "").strip()[:80]
+	search = _text(b.get("search"))[:80]
 	current_page = _positive_int(b.get("current_page"), "current_page", default=1)
 	page_size = _positive_int(
 		b.get("page_size"), "page_size", default=DEFAULT_PAGE_SIZE, maximum=MAX_PAGE_SIZE

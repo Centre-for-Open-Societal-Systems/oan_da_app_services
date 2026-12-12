@@ -1,6 +1,6 @@
 # Master Data API
 
-`GET /api/v1/da-services/get_master_data` returns lists owned by the platform's Master Data
+`GET` or `POST /api/v1/da-services/get_master_data` returns lists owned by the platform's Master Data
 service: the geography (country, region, zone, woreda, kebele) and code lists such as
 `DOCUMENT_PURPOSE`. One endpoint, one set of parameters and one row shape serve both, so a
 frontend builds every dropdown from the same call.
@@ -20,6 +20,18 @@ GET /api/v1/da-services/get_master_data
 Authorization: Bearer <access_token>
 X-CSRF-Token: <csrf_token>
 ```
+
+`POST` takes the same fields as a JSON body and answers the same way:
+
+```
+POST /api/v1/da-services/get_master_data
+Content-Type: application/json
+{"data_type": "attribute", "attribute_id": "LIVESTOCK_SEX", "page_size": 500}
+```
+
+For `data_type=attribute` the list can be named `attribute_id` instead of `field_name`
+(the registry intake form's code-list sources use that name); `field_name` wins when both
+are sent.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -56,6 +68,13 @@ curl 'http://localhost:8000/api/v1/da-services/get_master_data?data_type=geo&fie
 curl 'http://localhost:8000/api/v1/da-services/get_master_data?data_type=attribute&field_name=DOCUMENT_PURPOSE' \
   -H 'Authorization: Bearer <access_token>' \
   -H 'X-CSRF-Token: <csrf_token>'
+
+# The same kind of list, by POST
+curl -X POST 'http://localhost:8000/api/v1/da-services/get_master_data' \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <access_token>' \
+  -H 'X-CSRF-Token: <csrf_token>' \
+  -d '{"data_type": "attribute", "attribute_id": "LIVESTOCK_SEX", "page_size": 500}'
 ```
 
 The tokens come from the SSO login (`POST /api/v1/da-services/sso/login`), which returns
@@ -75,7 +94,8 @@ The row keys are the same for `geo` and `attribute`.
       "name": "Identity verification",
       "field_name": "DOCUMENT_PURPOSE",
       "parent": null,
-      "sort_order": 1
+      "sort_order": 1,
+      "attributes": null
     }
   ],
   "meta": {
@@ -102,6 +122,12 @@ The row keys are the same for `geo` and `attribute`.
 | `field_name` | the level asked for | `attribute_id` |
 | `parent` | `parent_level_value_id` | `parent_value_id` |
 | `sort_order` | always `0` | `sort_order`; `null` is returned as `0` |
+| `attributes` | always `null` | `attributes`, as Master Data sends it: an object of the value's extra columns, or `null` |
+
+`attributes` differs per list. For example a `VACCINE_TYPE` row carries
+`{"mds_id": "VA-11", "species": "CATTLE", "interval_days": 365}` and a `LIVESTOCK_SEX` row carries
+`null`. The registry intake form's rules read these columns (which species a vaccine is for, how
+many days until the next dose).
 
 Attribute rows are sorted by `sort_order`; rows with the same value keep Master Data's order.
 

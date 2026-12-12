@@ -1,0 +1,583 @@
+{
+  "info": {
+    "_postman_id": "oan-da-registry-intake-form",
+    "name": "OAN DA Registry Intake Form",
+    "description": "Registry intake form by name: GET /api/v1/da-services/registry_intake_form?form_name=<name> (render), POST /registry_intake_form (save one section), POST /registry_intake_form/finalize. Supported: livestock. Prerequisites: Desk DA Services Settings must set Livestock Registry Domain, Livestock Registry Register ID and Livestock Registry Form Register ID (no get_all_registers / get_all_intake_forms discovery). Sign in with SSO Login first: every call sends Authorization: Bearer {{access_token}} and X-CSRF-Token: {{csrf_token}}, which DA Services forwards to the staff host. Save and Finalize write to the registry: they are skipped until farmer_id / submission_id are set. Errors: 400 bad input, 403 REGISTRY_ACCESS_DENIED missing or refused token/CSRF, 500 Settings not configured, 502 registry refused, 503 registry unavailable. Messages are fixed per status; the detail is in the Error Log. Guide: docs/registry-intake-form-integration.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "SSO Login",
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{usr}}\",\n  \"password\": \"{{pwd}}\",\n  \"key\": \"{{sso_key}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/da-services/sso/login",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "da-services",
+            "sso",
+            "login"
+          ]
+        },
+        "description": "Required. Stores access_token and csrf_token. The registry intake form route forwards both to the staff host (Authorization header, X-CSRF-Token header and cookie). On 401, run this again."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"SSO Login returns 200\", function () { pm.response.to.have.status(200); });",
+              "const data = (pm.response.json() || {}).data || {};",
+              "pm.test(\"SSO Login returns access_token and csrf_token\", function () {",
+              "    pm.expect(data.access_token, \"data.access_token\").to.be.a(\"string\").and.not.empty;",
+              "    pm.expect(data.csrf_token, \"data.csrf_token\").to.be.a(\"string\").and.not.empty;",
+              "});",
+              "function save(key, value) {",
+              "    if (!value) return;",
+              "    pm.collectionVariables.set(key, value);",
+              "    if (pm.environment.name) pm.environment.set(key, value);",
+              "}",
+              "save(\"access_token\", data.access_token);",
+              "save(\"csrf_token\", data.csrf_token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read Livestock intake form",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrf_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name={{form_name}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "da-services",
+            "registry_intake_form"
+          ],
+          "query": [
+            {
+              "key": "form_name",
+              "value": "{{form_name}}"
+            }
+          ]
+        },
+        "description": "GET /registry_intake_form?form_name=livestock. One staff call: POST {livestock_registry_domain}/intake-form-metadata/render_intake_form with form_id = Settings livestock_registry_form_register_id. data.intake_form is the staff response_payload; every code-list source (\"service\": \"attributes\") is pointed at get_master_data: service get_master_data, params {page_size, data_type: attribute, attribute_id}, valueKey value_id."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Intake form returns 200\", function () { pm.response.to.have.status(200); });",
+              "const data = (pm.response.json() || {}).data || {};",
+              "pm.test(\"Returns the Settings ids and the rendered form\", function () {",
+              "    pm.expect(data.form_name).to.eql(pm.variables.get(\"form_name\"));",
+              "    pm.expect(data.register_id, \"data.register_id\").to.be.a(\"string\").and.not.empty;",
+              "    pm.expect(data.form_id, \"data.form_id\").to.be.a(\"string\").and.not.empty;",
+              "    pm.expect(data.intake_form, \"data.intake_form\").to.be.an(\"object\");",
+              "    pm.expect(data.intake_form.tabs, \"data.intake_form.tabs\").to.be.an(\"array\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Livestock intake form (shortened)",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name={{form_name}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "registry_intake_form"
+              ],
+              "query": [
+                {
+                  "key": "form_name",
+                  "value": "{{form_name}}"
+                }
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"form_name\": \"livestock\",\n    \"register_id\": \"997676d3-7008-59f9-b23e-613ad79bbb08\",\n    \"form_id\": \"e92e8be1-207f-518e-99c2-8bc21cc1f112\",\n    \"intake_form\": {\n      \"form_id\": \"e92e8be1-207f-518e-99c2-8bc21cc1f112\",\n      \"tabs\": [\n        \"...\"\n      ]\n    }\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Unknown form_name is rejected",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrf_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name=unknown",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "da-services",
+            "registry_intake_form"
+          ],
+          "query": [
+            {
+              "key": "form_name",
+              "value": "unknown"
+            }
+          ]
+        },
+        "description": "A form_name that is not configured returns 400 without calling any registry."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Unknown form_name returns 400\", function () { pm.response.to.have.status(400); });",
+              "pm.test(\"Message lists the supported names\", function () {",
+              "    pm.expect(pm.response.json().message).to.include(\"livestock\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Unknown form_name",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name=unknown",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "registry_intake_form"
+              ],
+              "query": [
+                {
+                  "key": "form_name",
+                  "value": "unknown"
+                }
+              ]
+            }
+          },
+          "status": "Bad Request",
+          "code": 400,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"status\": \"error\",\n  \"message\": \"form_name is required and must be one of: livestock.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "Save farmer lookup (new draft)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrf_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"form_name\": \"{{form_name}}\",\n  \"submission_id\": null,\n  \"section_id\": \"livestock_farmer_lookup\",\n  \"section_register_id\": \"{{register_id}}\",\n  \"section_payload\": [\n    {\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"fayda_id\": \"{{fayda_id}}\"\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/da-services/registry_intake_form",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "da-services",
+            "registry_intake_form"
+          ]
+        },
+        "description": "POST /registry_intake_form: one section into a draft. One staff call: save_intake_form_submission with form_id and register_id from Settings. The first save sends submission_id null. Stores submission_id and subject_record_id (the internal_record_id of the form's own register row); a list section's rows send it as link_internal_record_id. Skipped when farmer_id is empty."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.variables.get(\"farmer_id\")) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Save returns 200\", function () { pm.response.to.have.status(200); });",
+              "const data = (pm.response.json() || {}).data || {};",
+              "pm.test(\"Save returns the draft\", function () {",
+              "    pm.expect(data.submission_id, \"data.submission_id\").to.be.a(\"string\").and.not.empty;",
+              "});",
+              "function save(key, value) {",
+              "    if (!value) return;",
+              "    pm.collectionVariables.set(key, value);",
+              "    if (pm.environment.name) pm.environment.set(key, value);",
+              "}",
+              "save(\"submission_id\", data.submission_id);",
+              "const own = (data.section_payloads || []).find(function (s) {",
+              "    return s.section_register_id === pm.variables.get(\"register_id\");",
+              "});",
+              "save(\"subject_record_id\", own && own.records && own.records[0] && own.records[0].internal_record_id);"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Section saved (shortened)",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/registry_intake_form",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "registry_intake_form"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"form_name\": \"{{form_name}}\",\n  \"submission_id\": null,\n  \"section_id\": \"livestock_farmer_lookup\",\n  \"section_register_id\": \"{{register_id}}\",\n  \"section_payload\": [\n    {\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"fayda_id\": \"{{fayda_id}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"submission_id\": \"SUBMISSION_ID\",\n    \"draft_status\": \"DRAFT\",\n    \"section_payloads\": [\n      {\n        \"section_id\": \"livestock_farmer_lookup\",\n        \"section_register_id\": \"997676d3-7008-59f9-b23e-613ad79bbb08\",\n        \"records\": [\n          {\n            \"internal_record_id\": \"INTERNAL_RECORD_ID\",\n            \"farmer_id\": \"FR-0000000000\"\n          }\n        ]\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Finalize submission",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrf_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"form_name\": \"{{form_name}}\",\n  \"submission_id\": \"{{submission_id}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/da-services/registry_intake_form/finalize",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "da-services",
+            "registry_intake_form",
+            "finalize"
+          ]
+        },
+        "description": "POST /registry_intake_form/finalize: sends the draft for approval (FINAL, PENDING). One staff call: finalize_intake_form_submission. Skipped when submission_id is empty."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.variables.get(\"submission_id\")) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Finalize returns 200\", function () { pm.response.to.have.status(200); });",
+              "pm.test(\"Finalize returns the submission\", function () {",
+              "    pm.expect((pm.response.json().data || {}).submission_id).to.eql(pm.variables.get(\"submission_id\"));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Submission finalized (shortened)",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/registry_intake_form/finalize",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "registry_intake_form",
+                "finalize"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"form_name\": \"{{form_name}}\",\n  \"submission_id\": \"{{submission_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"submission_id\": \"SUBMISSION_ID\",\n    \"draft_status\": \"FINAL\",\n    \"approval_status\": \"PENDING\"\n  }\n}"
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8200"
+    },
+    {
+      "key": "usr",
+      "value": ""
+    },
+    {
+      "key": "pwd",
+      "value": ""
+    },
+    {
+      "key": "sso_key",
+      "value": ""
+    },
+    {
+      "key": "access_token",
+      "value": ""
+    },
+    {
+      "key": "csrf_token",
+      "value": ""
+    },
+    {
+      "key": "form_name",
+      "value": "livestock"
+    },
+    {
+      "key": "register_id",
+      "value": "997676d3-7008-59f9-b23e-613ad79bbb08"
+    },
+    {
+      "key": "farmer_id",
+      "value": ""
+    },
+    {
+      "key": "fayda_id",
+      "value": ""
+    },
+    {
+      "key": "submission_id",
+      "value": ""
+    },
+    {
+      "key": "subject_record_id",
+      "value": ""
+    }
+  ]
+}

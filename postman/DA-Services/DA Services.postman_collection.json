@@ -131,6 +131,55 @@
           "response": []
         },
         {
+          "name": "Get Master Data (POST)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/get_master_data",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "get_master_data"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data_type\": \"attribute\",\n  \"attribute_id\": \"LIVESTOCK_SEX\",\n  \"page_size\": 500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "POST /get_master_data: the same fields as the GET query, as a JSON body. For data_type=attribute the list can be named attribute_id instead of field_name (the registry intake form's code-list sources send {page_size, data_type, attribute_id}). Each row also carries attributes: for data_type=attribute, the value's extra columns as Master Data sends them (an object or null); null for geo."
+          },
+          "response": []
+        },
+        {
           "name": "Get KB Category",
           "event": [
             {
