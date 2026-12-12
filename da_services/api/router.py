@@ -67,6 +67,7 @@ def register_endpoint_modules() -> None:
 		crop_sown,
 		da,
 		dashboard,
+		documents,
 		experts,
 		farmer_assignments,
 		farmer_links,

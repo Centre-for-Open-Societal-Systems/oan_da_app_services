@@ -15,6 +15,11 @@ current state allowed to one of the caller's roles (``get_transitions``, which a
 read permission and the caller's User Permissions). The transition's role is the approval
 right, so the save that moves the state does not also ask for write permission on the
 document (an approver often only reads it). A remark is added to the document's comments.
+
+DA Profile Change Request Approve syncs to the DA Registry inside document validate before
+Approved is saved (FE Bearer + CSRF from the request). Bulk Approve pre-syncs PCR rows in
+parallel (same credentials), persists Accepted on success, then runs sequential
+``apply_workflow`` only for sync-ok items; sync failures stay Pending in ``failed``.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from frappe import _
 from frappe.model.workflow import WorkflowStateError, apply_workflow, get_transitions, get_workflow_name
 
 DOCTYPE = "Workflow Action"
+PCR_DOCTYPE = "DA Profile Change Request"
 # update_action -> the workflow action it applies (matched to the transitions, ignoring case)
 UPDATE_ACTIONS = {"approve": "Approve", "reject": "Reject"}
 # Each document is a full save with its hooks: keep one request well under the gateway timeout.
@@ -221,47 +227,90 @@ def apply_bulk_action(documents: list, update_action: str, remark: str | None = 
 	"""The same action and remark on several documents, each with every rule of
 	``apply_action``. Each document is applied on its own: one that fails is rolled back and
 	reported, the others go on.
+
+	On Approve, PCR registry pushes run in parallel first; only sync-ok rows get
+	``apply_workflow``. Sync failures stay Pending and appear in ``failed``.
 	"""
-	_workflow_action(update_action)  # an unknown action refuses the whole call
+	action = _workflow_action(update_action)  # an unknown action refuses the whole call
 	if not isinstance(documents, list) or not documents:
 		frappe.throw(_("documents must list at least one document."), frappe.ValidationError)
 	if len(documents) > BULK_LIMIT:
 		frappe.throw(_("Update at most {0} documents at once.").format(BULK_LIMIT), frappe.ValidationError)
 
 	succeeded, failed, seen = [], [], set()
-	for item in documents:
-		item = item if isinstance(item, dict) else {}
+	keys: list[tuple[str, str]] = []
+	for raw in documents:
+		raw = raw if isinstance(raw, dict) else {}
 		key = (
-			str(item.get("reference_doctype") or "").strip(),
-			str(item.get("reference_name") or "").strip(),
+			str(raw.get("reference_doctype") or "").strip(),
+			str(raw.get("reference_name") or "").strip(),
 		)
-		if key in seen:
+		if not key[0] or not key[1] or key in seen:
 			continue
 		seen.add(key)
-		frappe.db.savepoint("approval_action")
-		try:
-			succeeded.append(apply_action(*key, update_action, remark))
-		except Exception as exc:
-			frappe.db.rollback(save_point="approval_action")
-			if not isinstance(
-				exc, frappe.ValidationError | frappe.PermissionError | frappe.DoesNotExistError
-			):
-				frappe.log_error(title=f"Approval {update_action} failed for {key[0]} {key[1]}")
-			failed.append(
-				{
-					"reference_doctype": key[0],
-					"reference_name": key[1],
-					"error": _error_message(exc),
-					"code": _error_code(exc),
-				}
-			)
-		finally:
-			frappe.clear_messages()  # one document's messages are not the next one's
+		keys.append(key)
+
+	sync_failed: set[str] = set()
+	if action == "Approve":
+		sync_failed = _bulk_presync_pcrs(keys, failed)
+
+	for key in keys:
+		if key[0] == PCR_DOCTYPE and key[1] in sync_failed:
+			continue
+		_bulk_one(key, update_action, remark, succeeded, failed)
+
 	return {
 		"succeeded": succeeded,
 		"failed": failed,
 		"summary": {"total": len(seen), "succeeded": len(succeeded), "failed": len(failed)},
+		"partial": bool(succeeded) and bool(failed),
 	}
+
+
+def _bulk_presync_pcrs(keys: list[tuple[str, str]], failed: list) -> set[str]:
+	"""Parallel PCR registry pre-sync for bulk Approve. Appends sync failures to ``failed``.
+
+	Returns the set of PCR ``reference_name`` values that must skip ``apply_workflow``.
+	"""
+	from da_services.services.profile import REGISTRY_SYNC_UNABLE, presync_pcr_approves
+
+	pcr_names = [name for doctype, name in keys if doctype == PCR_DOCTYPE]
+	if not pcr_names:
+		return set()
+	errors = presync_pcr_approves(pcr_names)
+	skip: set[str] = set()
+	unable = frappe.utils.strip_html(str(REGISTRY_SYNC_UNABLE)) or str(REGISTRY_SYNC_UNABLE)
+	for name in errors:
+		skip.add(name)
+		failed.append(
+			{
+				"reference_doctype": PCR_DOCTYPE,
+				"reference_name": name,
+				"error": unable,
+				"code": "VALIDATION_ERROR",
+			}
+		)
+	return skip
+
+
+def _bulk_one(key, update_action, remark, succeeded, failed) -> None:
+	frappe.db.savepoint("approval_action")
+	try:
+		succeeded.append(apply_action(*key, update_action, remark))
+	except Exception as exc:
+		frappe.db.rollback(save_point="approval_action")
+		if not isinstance(exc, frappe.ValidationError | frappe.PermissionError | frappe.DoesNotExistError):
+			frappe.log_error(title=f"Approval {update_action} failed for {key[0]} {key[1]}")
+		failed.append(
+			{
+				"reference_doctype": key[0],
+				"reference_name": key[1],
+				"error": _error_message(exc),
+				"code": _error_code(exc),
+			}
+		)
+	finally:
+		frappe.clear_messages()
 
 
 def _workflow_action(update_action: str) -> str:

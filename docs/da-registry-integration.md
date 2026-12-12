@@ -2,24 +2,25 @@
 
 DA Services does not own the DA register. A DA's own profile, the agent lists, profile changes and the bulk import go through the DA Registry staff host. Unlike Farmer and Crop Sown, the DA Registry is called **with the signed-in user's own staff IAM token**: DA Services checks its RBAC first, then forwards the user's bearer and CSRF value. The registry's own roles and audit apply to the real user.
 
-Code: `da_services/integrations/da_registry/` (`client.py` interface, `http.py`, `mapper.py` for every registry field name). Config: DA Services Settings only (the table under Identity). The envelope sender is `da-services` on every site (`constants.SENDER_APP`).
+Code: `da_services/integrations/da_registry/` (`client.py` interface, `http.py`, `mapper.py` for every registry field name). Host / register / tab / section ids: Desk **DA Registry Config**. Intake/import and Master Data: **DA Services Settings**. The envelope sender is `da-services` on every site (`constants.SENDER_APP`).
 
 ## Identity
 
-Where the registry is, and which register holds the DAs, is read from **DA Services Settings**: "DA Registry Domain" (a host name or a full URL), "DA Registry Form Register ID", and "DA Registry Tab ID" (the `tab_id` of `register-data/get_tab_records`: `da_details_tab`). All three are required: while one is empty every DA Registry call fails and names what to set ("DA Services Settings: set DA Registry Tab ID"). They are not read from `site_config.json`.
+Where the registry is, and which register holds the DAs, is read from Desk **DA Registry Config**: Domain, Form Register ID, Tab ID (`da_details_tab`), Document Bucket, Import Bucket, and a **Sections** child table (`section_key`, `section_id`, optional `section_register_id`). Required section keys today: `identity`, `service`, `contact`, `qualification`, `dependent` (operators may add further keys from Desk). Domain / register / tab may fall back to DA Services Settings during migration. They are not read from `site_config.json`.
 
-Everything else the client needs is in DA Services Settings too. `site_config.json` holds no DA Registry key.
-
-| DA Services Settings field | Used for | When empty |
+| Desk field | Used for | When empty |
 | --- | --- | --- |
-| DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID | every registry call | every DA Registry call fails and names the field |
-| Master Data Domain (`master_data_domain`, the field `GET /get_master_data` and the geo sync already use) | the code list a change request is checked against; the geo chain of a location change | those two calls fail with "DA Services Settings: set Master Data Domain"; reading DAs is not affected |
-| DA Registry Timeout (seconds) | the timeout of each call to the registry and to Master Data | 10 |
-| DA Registry Intake Form ID, DA Registry Import Data Model ID | `POST /agent-imports` (`enqueue_import_file`) | the import is refused before any upload and names the field |
+| DA Registry Config: Domain, Form Register ID, Tab ID | every registry call | every DA Registry call fails and names the field |
+| DA Registry Config: Document Bucket | `upload_documents` `bucket` for photos / certificates | upload refused and names the field |
+| DA Registry Config: Import Bucket | `upload_documents` `bucket` for agent import files | import refused and names the field |
+| DA Registry Config: Sections table | `create_change_request` section / list register ids | fail closed if a required `section_key` is missing |
+| DA Services Settings: Master Data Domain | code lists; geo chain of a location change | those calls fail with "DA Services Settings: set Master Data Domain"; reading DAs is not affected |
+| DA Registry Config: Timeout (or Settings fallback) | timeout of each call | 10 |
+| DA Services Settings: Intake Form ID, Import Data Model ID | `POST /agent-imports` | the import is refused before any upload and names the field |
 
-A site always calls that registry, and always with the signed-in user's own token. There is no setting that selects a mock or another identity.
+A site always calls that registry, and always with the signed-in user's own token (on Approve: the approving admin’s Bearer + CSRF). There is no client-credentials identity for PCR sync and no setting that selects a mock.
 
-`Authorization: Bearer …` and `X-CSRF-Token` (header or cookie) are read once per request and sent on as header plus cookie with the same value (the IAM's double-submit pair). A DA Services-issued JWT (`iss` = `jwt_issuer`) or a missing token is refused with 401 before any registry call. A registry 401 or 403 is answered with that status and the registry's message; `GET /me` still returns roles, scope and menu with `agent_error`. DA Services does not refresh the IAM token (5 minutes on dev); the frontend signs the user in again.
+`Authorization: Bearer …` and `X-CSRF-Token` (header **and** cookie, same value) are required from the request — never invented. A DA Services-issued JWT (`iss` = `jwt_issuer`) or a missing token/CSRF is refused with 401 before any registry call. A registry 401 or 403 is answered with that status and the registry's message; `GET /me` still returns roles, scope and menu with `agent_error`. DA Services does not refresh the IAM token (5 minutes on dev); the frontend signs the user in again.
 
 A scheduled job has no signed-in user and so no token, so nothing is read back from the registry on a schedule: the answer to a sent change request is read on the DA's, Supervisor's or Administrator's own calls. There is no service account: the client has no other identity than the signed-in user's, and no Keycloak secret is read.
 
@@ -68,11 +69,11 @@ Prefix: `/api/v1/da-services`
 | `POST /profile/uploads` | multipart `file` → DA Registry `documents/upload_documents` (+ optional `get_documents` for URL). Returns `{document_id, file_name, url?}`. Does **not** attach the file to the DA record |
 | `POST /profile/change-requests` | One section per request. JSON `{section, action, changes[{property, old, new}], reason?, client_op_id?, user_id}`. **`user_id` required** (Frappe User.name of the DA — never session fallback); `da_id` is DocType `fetch_from: user.username`. FE supplies `old`/`new`; BE does **not** `get_da` and does not re-check Woreda on submit (DocPerm / User Permissions / Workflow). Parent `action`: `update` (Contact / Qualifications / Identity — PCR scalars only), `add`/`update`/`delete` (Education / Family / Certificates), `set`/`delete` (Photo). Location / `reports_to` rejected. Certificate/photo `new` carries `document_id` from `/profile/uploads`. Inserts `DA Profile Change Request` with `user`, fetched `da_id`, parent `section`/`action`, child `change_items`. Status starts `Pending`. Success `data` echoes `{name, da_id, section, action, status, reason, client_op_id?, changes}` |
 | `GET /profile/change-requests?status=&user_id=&mine=&limit=&start=` | DA Services only (DocPerm + User Permissions on `user`). Filters: `status` (Pending / Approved / Rejected / Cancelled; one or comma-separated), `user_id` (Frappe User.name of the DA), `mine`, `limit`, `start`. Rows carry `user`, `da_id`, `section`, `action`, `changes` (FE shape), `registry_sync_state` |
-| Site Workflow / Approvals | Status moves on Desk (`Approve` → `Approved`; `Reject` → `Rejected`). Registry sync is **not** done on approve (deferred). HTTP decide / cancel / retry / close / bulk-decide / sync-local are removed |
-| `GET /profile/documents/{document_id}?da_id=` (a DA: own, without `da_id`) | Reads only: `documents/get_documents` for a short-lived link. Only a document on that DA's record (the photo, a certificate) opens |
+| Site Workflow / Approvals | Status moves on Desk / Approvals (`Approve` → `Approved`; `Reject` → `Rejected`). On Approve, registry `create_change_request` runs **before** `Approved` is saved (approver Bearer + CSRF from the request; reuse `document_id`; no re-upload). Failure keeps `Pending`. HTTP decide / cancel / retry / close / bulk-decide / sync-local are removed |
+| `GET /documents/{document_id}?registry=da` | Common pluggable document link (`get_documents`). ``registry`` query param is **required** (no default). Only `da` is implemented; unknown / missing registry fails closed |
+| `GET /profile/documents/{document_id}?da_id=` (a DA: own, without `da_id`) | DA-owned check then delegates to the common documents helper. Only a document on that DA's record (the photo, a certificate) opens |
 | `GET /profile/certificates?da_id=` | DA Services only: each certificate's title, issuer and dates with `status` (`Pending verification`, `Verified`, `Rejected`); the registry keeps the file and its name only |
 | `GET /profile/change-requests/{id}/file` | Legacy only: Garage/File staged bytes on older certificate/photo rows. New path uses `GET /profile/documents/{document_id}` |
-| Registry push of Certificates / Photo / list sections after `Approved` | Deferred (not done on approve). When wired: reuse `document_id` already stored in child `new` (no second upload / no Garage), then `create_change_request` on the list section (`edit_action` ADD / UPDATE / DELETE; a record's `certificates` as its whole list) or, for the photo, `record_image_document_id` on the identity section. `documents/delete_documents` is never called |
 
 What the portal gets with these answers, so it repeats none of the rules:
 
@@ -86,7 +87,7 @@ What the portal gets with these answers, so it repeats none of the rules:
   `internal_record_id`, `record_status`, `last_approved_at`, `last_approved_by` and `source` of the record.
   List/file edits use the same `POST /profile/change-requests` with parent `section` +
   `action` and FE-owned `changes[{property,old,new}]` (upload files via `POST /profile/uploads`
-  first); decide on Desk Workflow / Approvals. Registry sync after `Approved` is deferred.
+  first); decide on Desk Workflow / Approvals. Approve syncs to the registry before `Approved`.
   `profile.home_address` is read-only on the profile (not PCR-editable).
 
 - **`fields`** (`GET /profile/agents/{da_id}`): PCR-editable scalars only (`mobile`, `telegram`,
@@ -116,18 +117,22 @@ Scope is checked against the registry's own Region / Zone / Woreda codes on the 
 
 ## Profile changes
 
-Nobody edits the register from DA Services directly. A change to an existing DA is approved in DA Services via site **Workflow / Approvals** (`docs/workflow-actions-integration.md`). Registry sync after `Approved` is **deferred** (not run on approve). Registering a new DA is unchanged.
+Nobody edits the register from DA Services directly. A change to an existing DA is approved in DA Services via site **Workflow / Approvals** (`docs/workflow-actions-integration.md`). On Approve, DA Services **syncs to the registry before** status becomes `Approved` (reuse `document_id`; no re-upload). Registering a new DA is unchanged.
+
+Register / tab / document buckets come from Desk **DA Registry Config** parent fields; section ids live in the Config **Sections** child table (`section_key`, `section_id`, optional `section_register_id` for list sections). Operators can add new section keys from Desk. Required keys today: `identity`, `service`, `contact`, `qualification`, `dependent`. Kebele / geo use the **service** section (e.g. `da_service_section_02`). `document_bucket` and `import_bucket` are sent as the `bucket` form field on `upload_documents` (photos/certs vs agent import). Domain may fall back to DA Services Settings during migration; intake/import ids stay on Settings.
 
 1. **Upload (certificates / photo only).** `POST /profile/uploads` stores the file in the registry document store and returns `document_id` (+ optional URL). Nothing is attached to the DA record yet.
 2. **Request.** Caller always sends `user_id` (Frappe User.name of the DA whose profile changes — the DA sends their own User; an officer sends that DA's User). Body: `section`, parent `action`, and FE-owned `changes[{property, old, new}]`. BE validates shape/format of `new` only (no registry read to derive `old`). The row stores `user`, fetched `da_id`, parent `section`/`action`, and child `DA Profile Change Item` rows.
-3. **Pending.** Status starts `Pending`. Workflow / Approvals moves it to `Approved` or `Rejected`. Nobody decides a request they sent. Approve does **not** call the DA Registry or attach documents.
-4. **Approved.** Status stays `Approved`. Deferred sync reuses `document_id` from child `new` (no re-upload).
-5. **Read-back.** When a row already has `registry_sync_state = Accepted` and a `registry_reference`, the registry's decision is read (`approval_status`) when the DA's profile is viewed by an officer (at most once a minute per request: `last_checked_at`). On registry APPROVED, `registry_approval` and `applied_at` are set; status remains `Approved`.
+3. **Pending.** Status starts `Pending`. Workflow / Approvals moves it to `Approved` or `Rejected`. Nobody decides a request they sent.
+4. **Approve.** Before `Approved` is saved, `create_change_request` runs with the existing `document_id` / field payload. Success → `Approved` + `registry_sync_state=Accepted` + `registry_reference`. Failure → status stays `Pending`, Error Log entry, user message “Unable to save. Please try again.” Bulk Approve pre-syncs PCR pushes in parallel, then sequential workflow only for sync-ok rows. If the live registry already matches the edit (`already_applied`), mark `Accepted` + `applied_at` and do not invent a fake `registry_reference`.
+5. **Read-back.** When a row already has `registry_sync_state = Accepted` and a `registry_reference`, the registry's decision is read (`approval_status`) when the DA's profile is viewed by an officer (at most once a minute per request: `last_checked_at`). On registry APPROVED, `registry_approval` and `applied_at` are set; status remains `Approved`. Rows with `applied_at` set (including already-applied) are not polled.
+
+Fresh document links: `GET /documents/{document_id}?registry=da` (common pluggable route; `registry` required) or `GET /profile/documents/{document_id}` (DA-owned check).
 
 | Status | Meaning |
 | --- | --- |
-| `Pending` | Waiting for a decision |
-| `Approved` | Final approval in DA Services; registry sync deferred |
+| `Pending` | Waiting for a decision (also when Approve sync failed) |
+| `Approved` | Approved in DA Services and accepted by the registry create_change_request |
 | `Rejected`, `Cancelled` | Final |
 
 A field can be in one open request at a time (`Pending`, or `Approved` until `applied_at` / registry approval): a second request may change other fields of the same section, not the same field. Every step is in the audit log (`profile_change_requested`, `profile_change_decided`, `profile_change_registry_result`, `profile_change_cancelled`), and the DA is told what really happened.
@@ -192,6 +197,10 @@ The frontend resolves the labels:
 Removed from the answers: `qualifications[].education_level_label`, `family_members[].relationship_label`, `fields.<coded>.options`, `fields.<coded>.current_label`, and the `education_level` / `relationship` lists of `list_options`.
 
 A change request still checks each submitted code: one Master Data call per code list in the request, made when the request is sent. A label is accepted in place of its code.
+
+## End-to-end testing
+
+Live Postman / API checklist (SSO, PCR create → Approve sync, uploads, documents, Kebele Assignment, Desk assignment sync): [`docs/da-registry-e2e-testing.md`](da-registry-e2e-testing.md). DA-Registry collection folder **5** runs Approvals with staff Bearer + CSRF.
 
 ## Deployment
 

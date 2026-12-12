@@ -6,8 +6,8 @@ parent names the DA (``user``, with ``da_id`` fetched from the user) and whose c
 Supervisor asks for a change on a DA of their Woreda; an OAN Administrator approves or
 rejects it via Desk Workflow. The statuses are Pending, Approved, Rejected and Cancelled.
 
-Approving does not push to the DA Registry: that sync is owned by a separate layer and is
-not wired here, so a decision never reaches the registry.
+Approving syncs to the DA Registry before status becomes Approved (reuse document_id;
+failure keeps the row Pending).
 """
 
 from datetime import date
@@ -436,12 +436,128 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		self.assertEqual(r["changes"][0]["property"], "specialisation")
 		self.assertEqual(r["changes"][0]["new"], "LIVESTOCK")
 		self.assertTrue(any("requested" in t.lower() for t in self._notified(DA1)))
-		# An Administrator approves on Desk. Nothing is pushed to the registry on the decision.
+		# Approve syncs to the registry before Approved is saved (mock accepts the push).
 		d = self._set_status(ADMIN, r["name"], APPROVED)
-		self.assertEqual((d["status"], d["registry_sync_state"]), (APPROVED, "Not sent"))
-		self.assertIsNone(d["applied_at"])
-		self.assertEqual(MockDARegistryClient.shared().pushed, [])
+		self.assertEqual(d["status"], APPROVED)
+		self.assertEqual(d["registry_sync_state"], "Accepted")
+		self.assertTrue((d.get("registry_reference") or "").strip())
+		self.assertEqual(len(MockDARegistryClient.shared().pushed), 1)
 		self.assertEqual(MockDARegistryClient.shared().section_changes, [])
+
+	def test_approve_is_blocked_when_registry_refuses(self):
+		from da_services.integrations.da_registry.schemas import IntegrationResult
+
+		out = self._submit_as(
+			SUP,
+			section="Contact",
+			action="update",
+			changes=[_chg("mobile", "+251911000001", "+251911999888")],
+			user_id=DA1,
+		)
+		name = out["data"]["name"]
+		refuse = IntegrationResult(accepted=False, message="refused", error_code="REQ-VAL-001")
+		with patch.object(MockDARegistryClient, "push_profile_update", return_value=refuse):
+			frappe.set_user(ADMIN)
+			doc = frappe.get_doc("DA Profile Change Request", name)
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				svc.sync_approved_change(doc)
+			self.assertIn("Unable to save", str(ctx.exception))
+		row = frappe.get_doc("DA Profile Change Request", name)
+		self.assertEqual(row.status, PENDING)
+
+	def test_bulk_presync_partial_when_one_push_fails(self):
+		"""One PCR syncs, one refuses: Accepted only on the ok row; bulk reports partial."""
+		from frappe.model.workflow import get_workflow_name
+
+		from da_services.integrations.da_registry.schemas import IntegrationResult
+		from da_services.services import workflow_actions as wf
+
+		ok = self._submit_as(
+			SUP,
+			section="Contact",
+			action="update",
+			changes=[_chg("mobile", "+251911000001", "+251911111000")],
+			user_id=DA1,
+		)["data"]["name"]
+		bad = self._submit_as(
+			SUP,
+			section="Contact",
+			action="update",
+			changes=[_chg("telegram", None, "+251911222000")],
+			user_id=DA1,
+		)["data"]["name"]
+		refuse = IntegrationResult(accepted=False, message="refused", error_code="REQ-VAL-001")
+		real_push = MockDARegistryClient.push_profile_update
+
+		def push(self, update):
+			if update.reference == bad:
+				return refuse
+			return real_push(self, update)
+
+		frappe.set_user(ADMIN)
+		with patch.object(MockDARegistryClient, "push_profile_update", push):
+			errors = svc.presync_pcr_approves([ok, bad])
+			self.assertEqual(set(errors), {bad})
+			ok_doc = frappe.get_doc(PCR, ok)
+			self.assertEqual(ok_doc.registry_sync_state, "Accepted")
+			self.assertTrue((ok_doc.registry_reference or "").strip())
+			self.assertFalse((ok_doc.registry_reference or "").startswith("ALREADY-"))
+			bad_doc = frappe.get_doc(PCR, bad)
+			self.assertEqual(bad_doc.status, PENDING)
+			self.assertNotEqual(bad_doc.registry_sync_state, "Accepted")
+
+			if not get_workflow_name(PCR):
+				return
+			out = wf.apply_bulk_action(
+				[
+					{"reference_doctype": PCR, "reference_name": ok},
+					{"reference_doctype": PCR, "reference_name": bad},
+				],
+				"approve",
+			)
+		self.assertTrue(out["partial"], out)
+		self.assertEqual(out["summary"]["succeeded"], 1)
+		self.assertEqual(out["summary"]["failed"], 1)
+		self.assertEqual(out["failed"][0]["reference_name"], bad)
+		self.assertEqual(frappe.get_doc(PCR, ok).status, APPROVED)
+		self.assertEqual(frappe.get_doc(PCR, bad).status, PENDING)
+
+	def test_approve_certificate_push_includes_title(self):
+		frappe.set_user(SUP)
+		up = api.upload_document(filename="title-cert.png", content=_PNG)
+		self.assertEqual(up["status"], "success", up)
+		doc_id = up["data"]["document_id"]
+		cert = self._submit_as(
+			SUP,
+			section="Certificates",
+			action="add",
+			changes=[
+				_chg(
+					"certificates:qual-000001-1",
+					None,
+					{
+						"record_id": "qual-000001-1",
+						"title": "Certificate of training",
+						"issuer": "MoA",
+						"document_id": doc_id,
+						"file_name": "title-cert.png",
+						"url": up["data"]["url"],
+					},
+				)
+			],
+			reason="Title on push",
+			user_id=DA1,
+		)
+		self.assertEqual(cert["status"], "success", cert)
+		d = self._set_status(ADMIN, cert["data"]["name"], APPROVED)
+		self.assertEqual(d["status"], APPROVED)
+		self.assertEqual(d["registry_sync_state"], "Accepted")
+		pushed = MockDARegistryClient.shared().section_changes
+		self.assertTrue(pushed, "expected a section push for Certificates")
+		certs = (pushed[-1].rows[0] or {}).get("certificates") or []
+		match = next((c for c in certs if c.get("document_id") == doc_id), None)
+		self.assertIsNotNone(match, certs)
+		self.assertEqual(match.get("title"), "Certificate of training")
 
 	def test_the_owner_cancels_a_request_waiting_for_a_decision(self):
 		name = self._submit_as(

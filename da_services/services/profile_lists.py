@@ -24,11 +24,11 @@ from frappe import _
 from pypdf import PdfReader
 
 from da_services.integrations.da_registry.mapper import (
-	DEPENDENT_REGISTER,
-	QUALIFICATION_REGISTER,
-	SECTION_DEPENDENT,
-	SECTION_IDENTITY,
-	SECTION_QUALIFICATION,
+	dependent_register_id,
+	dependent_section_id,
+	identity_section_id,
+	qualification_register_id,
+	qualification_section_id,
 )
 from da_services.integrations.da_registry.schemas import DA_PLACEHOLDER, DAReference, SectionChange
 from da_services.services import profile_fields as pf
@@ -168,7 +168,7 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 				"record_image_document_id": document_id if action == "set" else None,
 			}
 		]
-		return SectionChange(doc.da_id, SECTION_IDENTITY, None, rows, approver, doc.name)
+		return SectionChange(doc.da_id, identity_section_id(), None, rows, approver, doc.name)
 	if request_section(doc) == SECTION_FAMILY:
 		row = {"link_internal_record_id": DA_PLACEHOLDER}
 		if action == "add":
@@ -185,7 +185,9 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 			):
 				if ours in values:
 					row[theirs] = values[ours]
-		return SectionChange(doc.da_id, SECTION_DEPENDENT, DEPENDENT_REGISTER, [row], approver, doc.name)
+		return SectionChange(
+			doc.da_id, dependent_section_id(), dependent_register_id(), [row], approver, doc.name
+		)
 	if request_section(doc) == SECTION_RECORDS:
 		row = {"link_internal_record_id": DA_PLACEHOLDER}
 		if action == "add":
@@ -196,17 +198,32 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 		if action != "delete":
 			row.update({f: v for f, v in (entry.get("to") or {}).items() if f in _RECORD_FIELDS})
 		return SectionChange(
-			doc.da_id, SECTION_QUALIFICATION, QUALIFICATION_REGISTER, [row], approver, doc.name
+			doc.da_id,
+			qualification_section_id(),
+			qualification_register_id(),
+			[row],
+			approver,
+			doc.name,
 		)
 	# Certificates: the record's whole list as the registry holds it now, changed.
 	record = _record(ref, entry["record_id"])
-	held = [
-		{"document_id": c["document_id"], "name": c.get("name")} for c in record.get("certificates") or []
-	]
+	held = []
+	for c in record.get("certificates") or []:
+		row_c = {"document_id": c["document_id"], "name": c.get("name")}
+		if c.get("title"):
+			row_c["title"] = c["title"]
+		held.append(row_c)
 	removed = (entry.get("from") or {}).get("document_id") if action in ("replace", "remove") else None
 	held = [c for c in held if c["document_id"] != removed]
 	if action in ("add", "replace") and document_id not in {c["document_id"] for c in held}:
-		held.append({"document_id": document_id, "name": entry["to"]["name"]})
+		to = entry.get("to") or {}
+		cert = {
+			"document_id": document_id,
+			"name": to.get("name") or to.get("file_name"),
+		}
+		if to.get("title"):
+			cert["title"] = to["title"]
+		held.append(cert)
 	if len(held) > MAX_CERTIFICATES:
 		pf._fail(
 			_("Record {0} would hold more than {1} certificates.").format(
@@ -219,7 +236,14 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 		"link_internal_record_id": DA_PLACEHOLDER,
 		"certificates": held,
 	}
-	return SectionChange(doc.da_id, SECTION_QUALIFICATION, QUALIFICATION_REGISTER, [row], approver, doc.name)
+	return SectionChange(
+		doc.da_id,
+		qualification_section_id(),
+		qualification_register_id(),
+		[row],
+		approver,
+		doc.name,
+	)
 
 
 def already_applied(doc, ref: DAReference) -> bool:

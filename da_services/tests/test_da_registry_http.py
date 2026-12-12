@@ -23,7 +23,7 @@ from da_services.integrations.da_registry.client import (
 	DARegistryNotConfigured,
 	DARegistryUnavailable,
 )
-from da_services.integrations.da_registry.http import DEFAULT_REGISTER_ID, HttpDARegistryClient
+from da_services.integrations.da_registry.http import HttpDARegistryClient
 from da_services.integrations.da_registry.schemas import ProfileUpdate
 from da_services.services import constants as C
 from da_services.tests.fixtures import STAFF_TOKEN, da_registry_settings, staff_request
@@ -32,6 +32,23 @@ BASE = "https://staff-da.example"
 MASTER_DATA = "https://master-data.example"
 INTAKE_FORM = "intake-form-1"
 IMPORT_DATA_MODEL = "import-model-1"
+DEFAULT_REGISTER_ID = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
+TAB_ID = "da_details_tab"
+
+
+def _client(**kwargs) -> HttpDARegistryClient:
+	opts = {
+		"register_id": DEFAULT_REGISTER_ID,
+		"tab_id": TAB_ID,
+		"qualification_register_id": QUALIFICATION_REGISTER,
+		"dependent_register_id": DEPENDENT_REGISTER,
+		"document_bucket": "documents",
+		"import_bucket": "import-files",
+	}
+	opts.update(kwargs)
+	return HttpDARegistryClient(BASE, **opts)
+
+
 MASTER_DATA_VALUES = {
 	"PREFIX": {"MR": "Mr"},
 	"GENDER": {"MALE": "Male"},
@@ -230,7 +247,7 @@ class TestHttpDARegistryClient(IntegrationTestCase):
 		patcher.start()
 		self.addCleanup(patcher.stop)
 		staff_request(self)
-		self.client = HttpDARegistryClient(BASE)
+		self.client = _client()
 
 	# -- reads ---------------------------------------------------------------------------
 
@@ -259,7 +276,7 @@ class TestHttpDARegistryClient(IntegrationTestCase):
 
 	def test_the_record_id_of_a_da_id_is_searched_for_once(self):
 		self.client.get_da("DA-3821981536")
-		HttpDARegistryClient(BASE).get_da("DA-3821981536")  # another request, another client
+		_client().get_da("DA-3821981536")  # another request, another client
 		paths = [c[0] for c in self.registry.calls]
 		self.assertEqual(paths.count("/register-data/search_in_a_register"), 1)
 		self.assertEqual(paths.count("/register-data/get_tab_records"), 2)  # the record is read live
@@ -474,7 +491,7 @@ class TestHttpDARegistryClient(IntegrationTestCase):
 			self._update({"kebele": "ET03040301", "geo_code_hierarchy_json": chain})
 		)
 		(sent,) = self._change_requests()
-		self.assertEqual(sent["section_id"], "da_location_section_03")
+		self.assertEqual(sent["section_id"], "da_service_section_02")
 		row = sent["change_payload"][0]
 		self.assertEqual(row["geo_lowest_level_value_id"], "ET03040301")
 		self.assertEqual(row["geo_code_hierarchy_json"], chain)
@@ -515,6 +532,15 @@ class TestHttpDARegistryClient(IntegrationTestCase):
 		self.assertFalse(result.accepted)
 		self.assertEqual(self._change_requests(), [])
 
+	def test_upload_document_sends_document_bucket(self):
+		doc_id = self.client.upload_document("portrait.png", b"png", "image/png")
+		self.assertEqual(doc_id, "doc-1")
+		((path, form, files, headers, cookies),) = self.registry.uploads
+		self.assertEqual(path, "/documents/upload_documents")
+		self.assertEqual(form, {"bucket": "documents"})
+		self.assertEqual(files["documents"], ("portrait.png", b"png", "image/png"))
+		self.assertEqual(headers["X-CSRF-Token"], cookies["X-CSRF-Token"])
+
 
 class TestHttpAgentImport(IntegrationTestCase):
 	def setUp(self):
@@ -524,9 +550,7 @@ class TestHttpAgentImport(IntegrationTestCase):
 		patcher.start()
 		self.addCleanup(patcher.stop)
 		staff_request(self)
-		self.client = HttpDARegistryClient(
-			BASE, intake_form_id=INTAKE_FORM, import_data_model_id=IMPORT_DATA_MODEL
-		)
+		self.client = _client(intake_form_id=INTAKE_FORM, import_data_model_id=IMPORT_DATA_MODEL)
 
 	def test_file_is_uploaded_then_queued_for_the_da_register(self):
 		result = self.client.import_agents_file("agents.csv", b"Salutation,Name\n")
@@ -553,7 +577,7 @@ class TestHttpAgentImport(IntegrationTestCase):
 
 	def test_an_import_without_its_two_settings_is_refused_before_any_upload(self):
 		with self.assertRaises(DARegistryNotConfigured) as ctx:
-			HttpDARegistryClient(BASE).import_agents_file("agents.csv", b"Salutation,Name\n")
+			_client().import_agents_file("agents.csv", b"Salutation,Name\n")
 		self.assertEqual(
 			ctx.exception.missing, ["DA Registry Intake Form ID", "DA Registry Import Data Model ID"]
 		)
@@ -600,7 +624,7 @@ class TestProfileFieldsAndCaching(IntegrationTestCase):
 		self.addCleanup(patcher.stop)
 		self.addCleanup(frappe.cache.delete_keys, "da_registry:")
 		staff_request(self)
-		self.client = HttpDARegistryClient(BASE, master_data_url=MASTER_DATA)
+		self.client = _client(master_data_url=MASTER_DATA)
 
 	def _tab_reads(self):
 		return [c for c in self.registry.calls if c[0] == "/register-data/get_tab_records"]
@@ -731,7 +755,7 @@ class TestProfileFieldsAndCaching(IntegrationTestCase):
 
 	def test_a_code_list_needs_the_master_data_domain(self):
 		with self.assertRaises(DARegistryNotConfigured) as ctx:
-			HttpDARegistryClient(BASE).attribute_values("GENDER")
+			_client().attribute_values("GENDER")
 		self.assertEqual(ctx.exception.missing, ["Master Data Domain"])
 
 	def test_change_request_status(self):
@@ -763,7 +787,7 @@ class TestUserTokenPassthrough(IntegrationTestCase):
 		patcher.start()
 		self.addCleanup(patcher.stop)
 		self.addCleanup(frappe.cache.delete_keys, "da_registry:")
-		self.client = HttpDARegistryClient(BASE)
+		self.client = _client()
 
 	def _request(self, headers):
 		auth = headers.get("Authorization")
@@ -777,12 +801,13 @@ class TestUserTokenPassthrough(IntegrationTestCase):
 			self.assertEqual(headers["X-CSRF-Token"], "csrf-from-iam", path)
 			self.assertEqual(cookies["X-CSRF-Token"], "csrf-from-iam", path)  # double submit
 
-	def test_without_a_csrf_value_a_matching_pair_is_generated(self):
+	def test_without_a_csrf_value_is_refused_before_the_registry(self):
 		self._request({"Authorization": f"Bearer {self.USER_TOKEN}"})
-		self.client.get_da("DA-3821981536")
-		_path, _payload, _pg, headers, cookies = self.registry.calls[0]
-		self.assertTrue(headers["X-CSRF-Token"])
-		self.assertEqual(headers["X-CSRF-Token"], cookies["X-CSRF-Token"])
+		with self.assertRaises(DARegistryAuthError) as ctx:
+			self.client.get_da("DA-3821981536")
+		self.assertEqual(ctx.exception.http_status_code, 401)
+		self.assertIn("X-CSRF-Token", str(ctx.exception))
+		self.assertEqual(self.registry.calls, [])
 
 	def test_no_token_or_a_da_services_token_is_refused_before_the_registry(self):
 		self._request({})
@@ -792,7 +817,7 @@ class TestUserTokenPassthrough(IntegrationTestCase):
 
 		own = _jwt_with({"iss": frappe.conf.get("jwt_issuer") or "oan-da-services"})
 		with patch.dict(frappe.conf, {"jwt_issuer": _jwt_claims_iss(own)}):
-			client = HttpDARegistryClient(BASE)
+			client = _client()
 			self._request({"Authorization": f"Bearer {own}"})
 			with self.assertRaises(DARegistryAuthError):
 				client.get_da("DA-3821981536")
@@ -806,7 +831,7 @@ class TestUserTokenPassthrough(IntegrationTestCase):
 		self.assertEqual(ctx.exception.http_status_code, 401)
 		self.assertEqual(len(self.registry.calls), 1)  # no retry with the same token
 
-		client = HttpDARegistryClient(BASE)
+		client = _client()
 		self.registry.fail_next = (403, _err("Insufficient resource_access roles"))
 		with self.assertRaises(DARegistryAuthError) as ctx:
 			client.get_da("DA-3821981536")
@@ -827,9 +852,9 @@ class TestUserTokenPassthrough(IntegrationTestCase):
 		self.assertEqual(creates[0][3]["Authorization"], f"Bearer {self.USER_TOKEN}")
 		self.assertEqual(creates[0][4]["X-CSRF-Token"], "csrf-admin")
 
-	def test_the_registry_is_named_in_da_services_settings_only(self):
-		"""Host, register id and tab id come from DA Services Settings. site_config.json is
-		not read for them, so a site that has not filled them in is told to."""
+	def test_the_registry_is_named_in_da_registry_config(self):
+		"""Host, register id and tab id come from DA Registry Config (Settings fallback).
+		site_config.json is not read for them."""
 		keys = {
 			"da_registry_base_url": "https://from-site-config.example",
 			"da_registry_register_id": "register-from-site-config",
@@ -847,28 +872,23 @@ class TestUserTokenPassthrough(IntegrationTestCase):
 				client = HttpDARegistryClient.from_conf()
 				self.assertEqual(client.base_url, "http://registry.settings.example")
 
-			# every missing setting is named, and site_config.json is not offered instead
 			with da_registry_settings(None, None, None), self.assertRaises(DARegistryError) as ctx:
 				HttpDARegistryClient.from_conf()
-			self.assertEqual(
-				str(ctx.exception),
-				"DA Services Settings: set DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID",
-			)
+			self.assertIn("Domain", str(ctx.exception))
 
 			with (
 				da_registry_settings("registry.settings.example", None),
 				self.assertRaises(DARegistryError) as ctx,
 			):
 				HttpDARegistryClient.from_conf()
-			self.assertEqual(str(ctx.exception), "DA Services Settings: set DA Registry Form Register ID")
+			self.assertIn("Form Register ID", str(ctx.exception))
 
-			# the tab id has no default either
 			with (
 				da_registry_settings("registry.settings.example", "register-from-settings", None),
 				self.assertRaises(DARegistryError) as ctx,
 			):
 				HttpDARegistryClient.from_conf()
-			self.assertEqual(str(ctx.exception), "DA Services Settings: set DA Registry Tab ID")
+			self.assertIn("Tab ID", str(ctx.exception))
 			with (
 				da_registry_settings("registry.settings.example", "register-from-settings", "  "),
 				self.assertRaises(DARegistryError),

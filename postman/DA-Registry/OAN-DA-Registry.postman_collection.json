@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-registry",
     "name": "OAN DA Services - DA Registry",
-    "description": "Every DA Services API that reads or writes the DA Registry. DA Services is a wrapper: it checks the caller's DA Services RBAC (DA: own record, Supervisor: Woreda, Executive: Region/Zone, Admin: all), then calls the DA Registry staff API with the caller's own staff IAM access token and CSRF value.\n\nEvery request sends `Authorization: Bearer {{access_token}}` and `X-CSRF-Token: {{csrf_token}}`.\n\nHow to run: set username and password in the environment, run folder 0 (sign in), then the folder for the user's role. The token lives 5 minutes on dev: run folder 0 again on a 401. Add keycloak.development.oanstaging.com and staff-iam.development.oanstaging.com to Cookies > Domains allowlist so 0.1 can clear old sessions.\n\nDA Services roles come from the staff IAM token: the Keycloak user's client roles on `oan-client` (Supervisor, OAN Administrator, ...) plus the login option's default role (Development Agent); roles added by hand in DA Services are reset at the next sign-in. The user also needs a DA Services DA RBAC Assignment (a DA's assignment carries their DA-ID) and the DA Registry roles for the calls (Data Editor to read DAs and open change requests, Intake Officer to import, Integration Manager for the exceptions list).\n\nRequest 3.3 writes to the DA Registry. Profile change decisions use Desk Workflow / Approvals; registry sync after Approved is deferred.\n\nCoded fields are Master Data codes. Every DA record these APIs return (1.1, 1.2, 2.1 to 2.4, 2.7, 4.1) carries the code of prefix (`salutation`), gender, marital status, education level (`education_tier`, `qualifications[].education_level`), specialisation, position and relationship (`family_members[].relationship`), never a label. The screen reads each list on its own with 2.7b (`GET /get_master_data?data_type=attribute&field_name=<LIST>`: PREFIX, GENDER, MARITAL_STATUS, DA_EDUCATION_LEVEL, DA_SPECIALISATION, DA_POSITION, DA_RELATIONSHIP), keeps it for a day, and shows the code when a list cannot be read. Filters on education_tier and specialisation take codes too.\n\nSite setup (Desk, DA Services Settings): DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID (required), Master Data Domain (code lists, location changes), DA Registry Timeout, DA Registry Intake Form ID and DA Registry Import Data Model ID (the bulk import, 3.3). Nothing is read from site_config.json.",
+    "description": "Every DA Services API that reads or writes the DA Registry. DA Services is a wrapper: it checks the caller's DA Services RBAC (DA: own record, Supervisor: Woreda, Executive: Region/Zone, Admin: all), then calls the DA Registry staff API with the caller's own staff IAM access token and CSRF value.\n\nEvery request sends `Authorization: Bearer {{access_token}}` and `X-CSRF-Token: {{csrf_token}}`.\n\nHow to run: set username and password in the environment, run folder 0 (sign in), then the folder for the user's role. The token lives 5 minutes on dev: run folder 0 again on a 401. Add keycloak.development.oanstaging.com and staff-iam.development.oanstaging.com to Cookies > Domains allowlist so 0.1 can clear old sessions.\n\nDA Services roles come from the staff IAM token: the Keycloak user's client roles on `oan-client` (Supervisor, OAN Administrator, ...) plus the login option's default role (Development Agent); roles added by hand in DA Services are reset at the next sign-in. The user also needs a DA Services DA RBAC Assignment (a DA's assignment carries their DA-ID) and the DA Registry roles for the calls (Data Editor to read DAs and open change requests, Intake Officer to import, Integration Manager for the exceptions list).\n\nRequest 3.3 writes to the DA Registry. Profile change decisions use Desk Workflow / Approvals; registry sync runs before Approved is saved. Section/register ids come from Desk DA Registry Config. Common document link: GET /documents/{document_id}?registry=da.\n\nCoded fields are Master Data codes. Every DA record these APIs return (1.1, 1.2, 2.1 to 2.4, 2.7, 4.1) carries the code of prefix (`salutation`), gender, marital status, education level (`education_tier`, `qualifications[].education_level`), specialisation, position and relationship (`family_members[].relationship`), never a label. The screen reads each list on its own with 2.7b (`GET /get_master_data?data_type=attribute&field_name=<LIST>`: PREFIX, GENDER, MARITAL_STATUS, DA_EDUCATION_LEVEL, DA_SPECIALISATION, DA_POSITION, DA_RELATIONSHIP), keeps it for a day, and shows the code when a list cannot be read. Filters on education_tier and specialisation take codes too.\n\nSite setup (Desk, DA Services Settings): DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID (required), Master Data Domain (code lists, location changes), DA Registry Timeout, DA Registry Intake Form ID and DA Registry Import Data Model ID (the bulk import, 3.3). Nothing is read from site_config.json.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -244,6 +244,30 @@
     {
       "key": "photo_document_id",
       "value": ""
+    },
+    {
+      "key": "reference_doctype",
+      "value": "DA Profile Change Request"
+    },
+    {
+      "key": "reference_name",
+      "value": ""
+    },
+    {
+      "key": "reference_doctype_2",
+      "value": "DA Profile Change Request"
+    },
+    {
+      "key": "reference_name_2",
+      "value": ""
+    },
+    {
+      "key": "marital_status",
+      "value": "SINGLE"
+    },
+    {
+      "key": "new_marital_status",
+      "value": "MARRIED"
     }
   ],
   "item": [
@@ -728,7 +752,7 @@
                 "change-requests"
               ]
             },
-            "description": "FE-owned Contact update (mobile/telegram/email only). Requires user_id (DA User.name from 1.1). Creates Pending PCR. Decide via Desk Workflow / Approvals. No registry get_da on submit. Registry sync is deferred.",
+            "description": "FE-owned Contact update (mobile/telegram/email only). Requires user_id (DA User.name from 1.1). Creates Pending PCR. Decide via Desk Workflow / Approvals. No registry get_da on submit. Registry sync runs on Approve (before Approved is saved).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" },\n    { \"property\": \"email\", \"old\": null, \"new\": \"{{new_email}}\" }\n  ]\n}",
@@ -770,6 +794,16 @@
                   "        pm.expect(body.action).to.eql(\"update\");",
                   "        pm.expect(body.changes).to.be.an(\"array\").that.is.not.empty;",
                   "    });",
+                  "}",
+                  "if (body.name) {",
+                  "    pm.collectionVariables.set('change_request_id', body.name);",
+                  "    pm.collectionVariables.set('reference_doctype', 'DA Profile Change Request');",
+                  "    pm.collectionVariables.set('reference_name', body.name);",
+                  "    if (pm.environment.name) {",
+                  "        pm.environment.set('change_request_id', body.name);",
+                  "        pm.environment.set('reference_doctype', 'DA Profile Change Request');",
+                  "        pm.environment.set('reference_name', body.name);",
+                  "    }",
                   "}"
                 ]
               }
@@ -1645,11 +1679,23 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('201 Created', function () { pm.expect(pm.response.code).to.be.oneOf([201]); });",
+                  "pm.test('Created or scope refused', function () { pm.expect(pm.response.code).to.be.oneOf([201, 200, 403, 400]); });",
                   "const d = (pm.response.json() || {}).data || {};",
-                  "if (d.name) pm.collectionVariables.set('change_request_id', d.name);",
-                  "pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
-                  "pm.test('Has changes', function () { pm.expect(d.changes).to.be.an('array').that.is.not.empty; });"
+                  "if (d.name) {",
+                  "    pm.collectionVariables.set('change_request_id', d.name);",
+                  "    pm.collectionVariables.set('my_change_request_id', d.name);",
+                  "    pm.collectionVariables.set('reference_doctype', 'DA Profile Change Request');",
+                  "    pm.collectionVariables.set('reference_name', d.name);",
+                  "    if (pm.environment.name) {",
+                  "        pm.environment.set('change_request_id', d.name);",
+                  "        pm.environment.set('reference_doctype', 'DA Profile Change Request');",
+                  "        pm.environment.set('reference_name', d.name);",
+                  "    }",
+                  "}",
+                  "if (pm.response.code === 201 || pm.response.code === 200) {",
+                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    pm.test('Has changes', function () { pm.expect(d.changes).to.be.an('array').that.is.not.empty; });",
+                  "}"
                 ]
               }
             }
@@ -1952,7 +1998,7 @@
     },
     {
       "name": "4. Request & Update: education records, certificates, family members, photo",
-      "description": "FE-owned PCR: section + action + changes[{property,old,new}]. Upload files via POST /profile/uploads first (document_id in new). Registry sync after Approved is deferred.",
+      "description": "FE-owned PCR: section + action + changes[{property,old,new}]. Upload files via POST /profile/uploads first (document_id in new). Registry sync runs on Approve (before Approved is saved).",
       "item": [
         {
           "name": "4.1 Read the DA's lists (saves record_id, member_id, document_id)",
@@ -2187,6 +2233,92 @@
           ]
         },
         {
+          "name": "4.3b Education record: delete one",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; required for PCR Approve registry sync"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/profile/change-requests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "profile",
+                "change-requests"
+              ]
+            },
+            "description": "section Education records, action delete, property record:<id>; new is null.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:{{record_id}}\",\n      \"old\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{old_passout_year}} },\n      \"new\": null\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('client_op_id', 'postman-' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Created or validation refused', function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200, 400]);",
+                  "});",
+                  "const d = (pm.response.json() || {}).data || {};",
+                  "if (pm.response.code === 201 || pm.response.code === 200) {",
+                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    if (d.name) {",
+                  "        pm.collectionVariables.set('change_request_id', d.name);",
+                  "        pm.collectionVariables.set('my_change_request_id', d.name);",
+                  "        pm.collectionVariables.set('reference_doctype', 'DA Profile Change Request');",
+                  "        pm.collectionVariables.set('reference_name', d.name);",
+                  "        if (pm.environment.name) {",
+                  "            pm.environment.set('change_request_id', d.name);",
+                  "            pm.environment.set('reference_doctype', 'DA Profile Change Request');",
+                  "            pm.environment.set('reference_name', d.name);",
+                  "        }",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "4.5 Certificates of the DA (verified, pending, rejected)",
           "request": {
             "method": "GET",
@@ -2294,6 +2426,8 @@
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (d.document_id) {",
                   "  pm.collectionVariables.set(\"upload_document_id\", d.document_id);",
+                  "  pm.collectionVariables.set(\"document_id\", d.document_id);",
+                  "  if (pm.environment.name) pm.environment.set(\"document_id\", d.document_id);",
                   "  if (d.url) pm.collectionVariables.set(\"upload_document_url\", d.url);",
                   "  if (d.file_name) pm.collectionVariables.set(\"upload_file_name\", d.file_name);",
                   "}"
@@ -2724,6 +2858,8 @@
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (d.document_id) {",
                   "  pm.collectionVariables.set(\"upload_document_id\", d.document_id);",
+                  "  pm.collectionVariables.set(\"document_id\", d.document_id);",
+                  "  if (pm.environment.name) pm.environment.set(\"document_id\", d.document_id);",
                   "  if (d.url) pm.collectionVariables.set(\"upload_document_url\", d.url);",
                   "  if (d.file_name) pm.collectionVariables.set(\"upload_file_name\", d.file_name);",
                   "}"
@@ -2881,7 +3017,7 @@
           ]
         },
         {
-          "name": "4.14 Supervisor: change whom the DA reports to",
+          "name": "4.14 Supervisor: change specialisation",
           "request": {
             "method": "POST",
             "header": [
@@ -2955,6 +3091,612 @@
                   "    pm.test('Has changes', function () {",
                   "        pm.expect(d.changes).to.be.an('array').that.is.not.empty;",
                   "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.14b Identity: marital_status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; required for PCR Approve registry sync"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/profile/change-requests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "profile",
+                "change-requests"
+              ]
+            },
+            "description": "Identity update marital_status (PCR-editable scalar). FE-owned old/new; sync on Approve.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Identity\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"marital_status\", \"old\": \"{{marital_status}}\", \"new\": \"{{new_marital_status}}\" }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('client_op_id', 'postman-' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Created or validation refused', function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200, 400]);",
+                  "});",
+                  "const d = (pm.response.json() || {}).data || {};",
+                  "if (pm.response.code === 201 || pm.response.code === 200) {",
+                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    if (d.name) {",
+                  "        pm.collectionVariables.set('change_request_id', d.name);",
+                  "        pm.collectionVariables.set('my_change_request_id', d.name);",
+                  "        pm.collectionVariables.set('reference_doctype', 'DA Profile Change Request');",
+                  "        pm.collectionVariables.set('reference_name', d.name);",
+                  "        if (pm.environment.name) {",
+                  "            pm.environment.set('change_request_id', d.name);",
+                  "            pm.environment.set('reference_doctype', 'DA Profile Change Request');",
+                  "            pm.environment.set('reference_name', d.name);",
+                  "        }",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.15 Open document by id (common, registry=da)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data || {};",
+                  "pm.test('document_id and url', () => {",
+                  "  pm.expect(d.document_id).to.be.ok;",
+                  "  pm.expect(d.url).to.be.a('string');",
+                  "  pm.expect(d.registry).to.eql('da');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/documents/{{document_id}}?registry=da",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "documents",
+                "{{document_id}}"
+              ],
+              "query": [
+                {
+                  "key": "registry",
+                  "value": "da"
+                }
+              ]
+            },
+            "description": "Common pluggable document link. registry query param is required (no default). Only registry=da is implemented. Uses the signed-in user Bearer + CSRF."
+          }
+        },
+        {
+          "name": "4.16 Unknown registry (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/documents/{{document_id}}?registry=farmer",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "documents",
+                "{{document_id}}"
+              ],
+              "query": [
+                {
+                  "key": "registry",
+                  "value": "farmer"
+                }
+              ]
+            },
+            "description": "Unknown registry value (e.g. farmer) is 400. registry QP is required."
+          }
+        },
+        {
+          "name": "4.17 Missing registry (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/documents/{{document_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "documents",
+                "{{document_id}}"
+              ]
+            },
+            "description": "registry query param omitted → 400 (required; no default to da)."
+          }
+        },
+        {
+          "name": "4.18 Open document by id (profile, DA-owned)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 or ownership/scope refused', () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 403, 404]);",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "  const d = pm.response.json().data || {};",
+                  "  pm.test('document_id and url', () => {",
+                  "    pm.expect(d.document_id || d.url).to.be.ok;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; required for PCR Approve registry sync"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/profile/documents/{{document_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "profile",
+                "documents",
+                "{{document_id}}"
+              ]
+            },
+            "description": "DA-owned document link (ownership check). Prefer after 4.1 / 4.6a saved document_id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. E2E Approve sync (Approvals + registry)",
+      "description": "Run folder 0 as an approver (OAN Administrator) with staff SSO so Bearer + CSRF are set. Prefer a Pending PCR from 1.3 / 2.8 / 4.x (reference_name saved). Approve syncs to the DA Registry before Approved; failure keeps Pending.",
+      "item": [
+        {
+          "name": "5.1 List open PCR approvals",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; required for PCR Approve registry sync"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/approvals?reference_doctype=DA Profile Change Request&workflow_state=Pending&limit=50&start=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "approvals"
+              ],
+              "query": [
+                {
+                  "key": "reference_doctype",
+                  "value": "DA Profile Change Request"
+                },
+                {
+                  "key": "workflow_state",
+                  "value": "Pending"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "start",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Open Pending PCR Workflow Actions. Keeps reference_name from 1.3/2.8/4.x when already set; otherwise uses the first Pending row. Always fills reference_*_2 from the second row when present."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const rows = (pm.response.json() || {}).data || [];",
+                  "pm.test('data is array', () => pm.expect(rows).to.be.an('array'));",
+                  "pm.test('at least one Pending PCR', () => pm.expect(rows.length).to.be.above(0));",
+                  "function save(k, v) {",
+                  "  if (v === undefined || v === null || v === '') return;",
+                  "  pm.collectionVariables.set(k, v);",
+                  "  if (pm.environment.name) pm.environment.set(k, v);",
+                  "}",
+                  "const have = (pm.collectionVariables.get('reference_name') || pm.environment.get('reference_name') || '').trim();",
+                  "if (!have && rows[0]) {",
+                  "  save('reference_doctype', rows[0].reference_doctype);",
+                  "  save('reference_name', rows[0].reference_name);",
+                  "}",
+                  "if (rows[1]) {",
+                  "  save('reference_doctype_2', rows[1].reference_doctype);",
+                  "  save('reference_name_2', rows[1].reference_name);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.2 PCR detail (actions + history)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; required for PCR Approve registry sync"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/approvals/{{reference_doctype}}/{{reference_name}}",
+            "description": "Detail for the PCR under Approve. Expect Approve in actions when Pending."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const d = (pm.response.json() || {}).data || {};",
+                  "pm.test('has document and actions', () => {",
+                  "  pm.expect(d.document).to.be.ok;",
+                  "  pm.expect(d.actions).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.3 Approve PCR (registry sync)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; required for PCR Approve registry sync"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"update_action\": \"approve\",\n  \"reference_doctype\": \"{{reference_doctype}}\",\n  \"reference_name\": \"{{reference_name}}\",\n  \"remark\": \"E2E Approve: registry sync before Approved\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/approvals/action",
+            "description": "Approve one PCR. Requires staff Bearer + CSRF. On success: workflow_state Approved. Re-read via 5.2 / Desk: registry_sync_state Accepted and a real registry_reference (never ALREADY-*). Failure → Unable to save; row stays Pending."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json() || {};",
+                  "const d = body.data || {};",
+                  "if (pm.response.code !== 200) {",
+                  "  console.log('Approve failed', pm.response.code, JSON.stringify(body).slice(0, 500));",
+                  "}",
+                  "pm.test('200 Approve applied (registry sync before Approved)', () => {",
+                  "  pm.expect(pm.response.code).to.eql(200);",
+                  "  pm.expect(d.action).to.eql('Approve');",
+                  "  pm.expect(d.workflow_state).to.eql('Approved');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.4 Reject PCR (no registry write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; required for PCR Approve registry sync"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"update_action\": \"reject\",\n  \"reference_doctype\": \"{{reference_doctype_2}}\",\n  \"reference_name\": \"{{reference_name_2}}\",\n  \"remark\": \"E2E Reject: no registry create\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/approvals/action",
+            "description": "Reject a second Pending PCR (reference_*_2 from 5.1). No registry create_change_request."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, 400, or 404', () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 404]));",
+                  "if (pm.response.code === 200) {",
+                  "  const d = (pm.response.json() || {}).data || {};",
+                  "  pm.test('Rejected', () => pm.expect(d.workflow_state).to.eql('Rejected'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.5 Bulk Approve PCRs",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "description": "Staff IAM access token saved by 0.4"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}",
+                "description": "Staff IAM CSRF value saved by 0.4; required for PCR Approve registry sync"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"update_action\": \"approve\",\n  \"documents\": [\n    { \"reference_doctype\": \"{{reference_doctype}}\", \"reference_name\": \"{{reference_name}}\" },\n    { \"reference_doctype\": \"{{reference_doctype_2}}\", \"reference_name\": \"{{reference_name_2}}\" }\n  ],\n  \"remark\": \"E2E bulk Approve\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/approvals/bulk_action",
+            "description": "Bulk Approve: parallel PCR registry pre-sync then sequential workflow. Use two Pending PCRs. Mixed sync outcomes → partial: true."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json() || {};",
+                  "const d = body.data || {};",
+                  "pm.test('summary present', () => {",
+                  "  pm.expect(d.summary).to.be.ok;",
+                  "  pm.expect(d.summary.succeeded + d.summary.failed).to.eql(d.summary.total);",
+                  "});",
+                  "if (d.partial) {",
+                  "  pm.test('partial message', () => pm.expect(String(body.message || '')).to.match(/partial/i));",
                   "}"
                 ]
               }

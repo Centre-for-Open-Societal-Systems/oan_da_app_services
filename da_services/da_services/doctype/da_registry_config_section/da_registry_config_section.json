@@ -1,0 +1,57 @@
+{
+ "actions": [],
+ "creation": "2026-05-12 14:30:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "section_key",
+  "section_id",
+  "section_register_id",
+  "label"
+ ],
+ "fields": [
+  {
+   "description": "Logical key used by DA Services (identity, service, contact, qualification, dependent, or a new key).",
+   "fieldname": "section_key",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Section Key",
+   "reqd": 1
+  },
+  {
+   "description": "Registry section_id string, e.g. da_service_section_02.",
+   "fieldname": "section_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Section ID",
+   "reqd": 1
+  },
+  {
+   "description": "Child register UUID for list sections (qualification / dependent). Leave blank for scalar sections.",
+   "fieldname": "section_register_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Section Register ID"
+  },
+  {
+   "description": "Optional Desk note.",
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Label"
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-05-12 14:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "DA Registry Config Section",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -15,9 +15,9 @@ from datetime import UTC, datetime
 
 from da_services.integrations.da_registry.client import DANotFound, DARegistryClient
 from da_services.integrations.da_registry.mapper import (
-	DEPENDENT_REGISTER,
-	QUALIFICATION_REGISTER,
+	dependent_register_id,
 	dependent_rows,
+	qualification_register_id,
 	qualification_rows,
 )
 from da_services.integrations.da_registry.schemas import (
@@ -418,12 +418,12 @@ class MockDARegistryClient(DARegistryClient):
 					payload["photo_document_id"] = row["record_image_document_id"]
 					payload["photo_url"] = None
 			return None
-		if change.section_register_id == QUALIFICATION_REGISTER:
+		if change.section_register_id == qualification_register_id():
 			key, fields = (
 				"qualifications",
 				("education_level", "passout_year", "certificates"),
 			)
-		elif change.section_register_id == DEPENDENT_REGISTER:
+		elif change.section_register_id == dependent_register_id():
 			key, fields = "dependents", ("member_name", "relationship", "date_of_birth")
 		else:
 			return f"Unknown section register {change.section_register_id}"

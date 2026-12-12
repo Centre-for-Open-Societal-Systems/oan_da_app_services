@@ -138,21 +138,26 @@ Response `data`: `{"reference_doctype", "reference_name", "action", "workflow_st
 - At most 50 documents; doctypes may be mixed; a repeated document is applied once.
 - Each document goes through `apply_workflow` with every rule of `/approvals/action`, and gets the same
   remark. A document that fails is rolled back (its remark too) and listed in `failed`; the others go on.
+- For **Approve** of `DA Profile Change Request`, registry HTTP pushes run **in parallel** first
+  (FE Bearer + CSRF from the request), then sequential `apply_workflow` only for sync-ok rows
+  (validate no-ops when `registry_sync_state` is already `Accepted`). A sync failure keeps that
+  row `Pending` and lists it in `failed`; other documents continue. Mixed outcomes return
+  `partial: true` and message “Partially successful”.
 - Always 200 once the request itself is valid:
 
 ```json
-{"data": {"succeeded": [{"reference_doctype": "...", "reference_name": "...", "action": "Reject",
-                         "workflow_state": "Rejected", "remark": "..."}],
+{"data": {"succeeded": [{"reference_doctype": "...", "reference_name": "...", "action": "Approve",
+                         "workflow_state": "Approved", "remark": "..."}],
           "failed": [{"reference_doctype": "...", "reference_name": "...", "error": "...", "code": "VALIDATION_ERROR"}],
-          "summary": {"total": 2, "succeeded": 1, "failed": 1}}}
+          "summary": {"total": 2, "succeeded": 1, "failed": 1},
+          "partial": true}}
 ```
 
 Why not `frappe.model.workflow.bulk_workflow_approval`: it takes one doctype, returns nothing (its results
 are desk pop-ups), takes no remark, and from 20 documents on runs in a background job, so the caller cannot
 learn the outcome. It calls `apply_workflow` for each document too, so it is not faster.
 
-**DA Profile Change Request:** Use Approvals / `apply_workflow` for Desk decisions. They only move
-Workflow status (`Pending` → `Approved` / `Rejected` / `Cancelled`). Registry sync after `Approved` is
-deferred and is not hooked here (`workflow_actions.py` unchanged). HTTP decide / cancel / retry /
-close / bulk-decide on `/profile/change-requests/…` are removed — status moves only through this
-Approvals API (or Desk Workflow).
+**DA Profile Change Request:** Use Approvals / `apply_workflow` for Desk decisions. On Approve (single,
+bulk, or Desk), registry `create_change_request` runs **before** status becomes `Approved`. Sync failure
+blocks Approved (row stays `Pending`). HTTP decide / cancel / retry / close / bulk-decide on
+`/profile/change-requests/…` remain removed — status moves only through this Approvals API (or Desk Workflow).

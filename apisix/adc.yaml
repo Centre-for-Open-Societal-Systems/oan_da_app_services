@@ -482,6 +482,7 @@ services:
     - /v1/da-services/profile/change-requests
     - /v1/da-services/profile/change-requests/:request_id/file
     - /v1/da-services/profile/documents/:document_id
+    - /v1/da-services/documents/:document_id
     - /v1/da-services/profile/my_profile
     - /v1/da-services/rbac-assignments
     - /v1/da-services/rbac-assignments/:assignment_id

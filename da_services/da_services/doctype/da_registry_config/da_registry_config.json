@@ -1,0 +1,129 @@
+{
+ "actions": [],
+ "creation": "2026-05-12 14:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sec_host",
+  "domain",
+  "timeout_seconds",
+  "col_host",
+  "form_register_id",
+  "tab_id",
+  "sec_buckets",
+  "document_bucket",
+  "col_buckets",
+  "import_bucket",
+  "sec_sections",
+  "sections"
+ ],
+ "fields": [
+  {
+   "fieldname": "sec_host",
+   "fieldtype": "Section Break",
+   "label": "Host and Register"
+  },
+  {
+   "description": "DA Registry staff host (e.g. staff-da-registry.development.oanstaging.com). Required.",
+   "fieldname": "domain",
+   "fieldtype": "Data",
+   "label": "Domain",
+   "reqd": 1
+  },
+  {
+   "default": "10",
+   "description": "Seconds a call to the DA Registry may take before it is given up.",
+   "fieldname": "timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Timeout (seconds)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "col_host",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "DA register UUID (register_id) for create_change_request and get_tab_records.",
+   "fieldname": "form_register_id",
+   "fieldtype": "Data",
+   "label": "Form Register ID",
+   "reqd": 1
+  },
+  {
+   "description": "Tab of the DA register (tab_id), e.g. da_details_tab.",
+   "fieldname": "tab_id",
+   "fieldtype": "Data",
+   "label": "Tab ID",
+   "reqd": 1
+  },
+  {
+   "fieldname": "sec_buckets",
+   "fieldtype": "Section Break",
+   "label": "Document Buckets"
+  },
+  {
+   "default": "documents",
+   "description": "bucket form field for POST /documents/upload_documents (photos, certificates).",
+   "fieldname": "document_bucket",
+   "fieldtype": "Data",
+   "label": "Document Bucket",
+   "reqd": 1
+  },
+  {
+   "fieldname": "col_buckets",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "import-files",
+   "description": "bucket form field for agent-import uploads via the same upload_documents API.",
+   "fieldname": "import_bucket",
+   "fieldtype": "Data",
+   "label": "Import Bucket",
+   "reqd": 1
+  },
+  {
+   "fieldname": "sec_sections",
+   "fieldtype": "Section Break",
+   "label": "Sections"
+  },
+  {
+   "description": "Registry section ids by logical key. Required keys today: identity, service, contact, qualification, dependent. Add rows for new sections from Desk.",
+   "fieldname": "sections",
+   "fieldtype": "Table",
+   "label": "Sections",
+   "options": "DA Registry Config Section",
+   "reqd": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-05-12 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "DA Registry Config",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "OAN Administrator",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

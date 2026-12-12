@@ -8,10 +8,11 @@ property (``section``, ``property``, ``original_value``, ``new_value``).
 A request starts ``Pending`` and moves to ``Approved``, ``Rejected`` or ``Cancelled``
 via the site Workflow / Approvals. Nobody decides a request they sent.
 
-Syncing an ``Approved`` change to the DA Registry is deferred and is not done here: this
-module makes no registry write on a decision. When a separate layer has already sent a
-change (``registry_sync_state = Accepted``), the registry's answer is read back at most
-once a minute per request when an officer views the DA's profile.
+On Pending→Approved (Desk Workflow / Approvals), ``sync_approved_change`` pushes the
+change to the DA Registry **before** the Approved save commits (reuse ``document_id``;
+no re-upload). Failure blocks Approved. When ``registry_sync_state = Accepted``, the
+registry's answer is read back at most once a minute per request when an officer views
+the DA's profile.
 
 Who may do what:
 - Supervisor / Development Agent: send a request (a Supervisor, for a DA of their Woreda).
@@ -38,13 +39,15 @@ from da_services.integrations.da_registry.client import (
 	DARegistryUnavailable,
 	get_client,
 )
-from da_services.integrations.da_registry.schemas import DAReference
+from da_services.integrations.da_registry.schemas import DAReference, ProfileUpdate
 from da_services.services import constants as C
-from da_services.services import profile_fields, profile_lists
+from da_services.services import profile_fields, profile_lists, registry_documents
 from da_services.services.da_lookup import get_da_reference
 from da_services.services.notifications import notify, notify_da
 from da_services.services.profile_lists import diff_from_doc, request_section
 from da_services.utils import audit
+
+REGISTRY_SYNC_UNABLE = _("Unable to save. Please try again.")
 
 DOCTYPE = "DA Profile Change Request"
 # A profile view asks the registry about a sent change at most this often (per request).
@@ -159,13 +162,11 @@ def change_items_from_fe(section: str, changes: list[dict]) -> list[dict]:
 
 def _fe_changes(items) -> list[dict]:
 	"""API ``changes`` array from child rows."""
-	from da_services.services.profile_lists import _read_cell
-
 	return [
 		{
 			"property": it.get("property"),
-			"old": _read_cell(it.get("original_value")),
-			"new": _read_cell(it.get("new_value")),
+			"old": profile_lists._read_cell(it.get("original_value")),
+			"new": profile_lists._read_cell(it.get("new_value")),
 		}
 		for it in items
 	]
@@ -424,13 +425,13 @@ def document_link(document_id: str, *, da_id: str | None = None) -> dict:
 	names = _documents_of(ref)
 	if document_id not in names:
 		raise frappe.DoesNotExistError(_("DA {0} has no document {1}.").format(ref.da_id, document_id))
-	try:
-		url = get_client().document_links([document_id]).get(document_id)
-	except DARegistryUnavailable:
-		frappe.throw(_("The DA Registry is unavailable. Try again shortly."), frappe.ValidationError)
-	if not url:
-		frappe.throw(_("The document cannot be opened right now. Try again shortly."), frappe.ValidationError)
-	return {"da_id": ref.da_id, "document_id": document_id, "name": names[document_id], "url": url}
+	linked = registry_documents.document_link(document_id=document_id, registry="da")
+	return {
+		"da_id": ref.da_id,
+		"document_id": document_id,
+		"name": names[document_id],
+		"url": linked["url"],
+	}
 
 
 def _supervises(woreda: str | None) -> bool:
@@ -711,8 +712,11 @@ def _validate_certificate_change(action: str, prop: str, old, new) -> None:
 		frappe.throw(_("Certificate add/update needs a new object."), frappe.ValidationError)
 	if not profile_fields._text(new.get("document_id")):
 		frappe.throw(_("document_id is required (upload the file first)."), frappe.ValidationError)
-	if action == "add" and not profile_fields._text(new.get("title")):
+	title = profile_fields._text(new.get("title"))
+	if action == "add" and not title:
 		frappe.throw(_("title is required."), frappe.ValidationError)
+	if title and len(title) > 100:
+		frappe.throw(_("title must be at most 100 characters."), frappe.ValidationError)
 
 
 def _validate_photo_change(action: str, prop: str, old, new) -> None:
@@ -903,11 +907,15 @@ def _create_request(
 ) -> dict:
 	# One open request per property (or family member): a new request may change other
 	# properties, never one that is already in an open request (Pending, or Approved until
-	# the registry applies it).
+	# the registry applies it — ``applied_at`` set releases the lock).
 	props = _lock_keys(section, changes)
 	for name in frappe.get_all(
 		DOCTYPE,
-		filters={"user": user, "status": ("in", list(OPEN_STATES))},
+		filters={
+			"user": user,
+			"status": ("in", list(OPEN_STATES)),
+			"applied_at": ["is", "not set"],
+		},
 		pluck="name",
 		order_by="creation asc",
 	):
@@ -1026,11 +1034,234 @@ def list_change_requests(
 	return serialize_many(rows), total
 
 
-# -- registry sync answer --------------------------------------------------------------
+# -- registry sync on Approve ----------------------------------------------------------
+
+
+def _document_id_from_doc(doc) -> str | None:
+	"""Reuse an existing registry document_id from the PCR (no re-upload on approve)."""
+	uploaded = (doc.get("uploaded_document_id") or "").strip()
+	if uploaded:
+		return uploaded
+	for entry in diff_from_doc(doc).values():
+		to = entry.get("to")
+		if isinstance(to, dict):
+			doc_id = profile_fields._text(to.get("document_id"))
+			if doc_id:
+				return doc_id
+	return None
+
+
+def _mark_sync_accepted(
+	doc,
+	reference: str | None = None,
+	document_id: str | None = None,
+	*,
+	already_applied: bool = False,
+) -> None:
+	"""Mark registry sync Accepted. Empty ``reference`` leaves ``registry_reference`` unchanged.
+
+	``already_applied`` means the live registry already reflects this edit: no change-request
+	id to poll, so set ``applied_at`` and skip inventing a fake reference.
+	"""
+	doc.registry_sync_state = "Accepted"
+	if reference is not None:
+		doc.registry_reference = reference
+	doc.registry_error = None
+	doc.registry_error_code = None
+	if document_id and not doc.get("uploaded_document_id"):
+		doc.uploaded_document_id = document_id
+	if already_applied and not doc.get("applied_at"):
+		doc.applied_at = now_datetime()
+	audit.record(
+		"profile_change_registry_result",
+		entity_type=doc.doctype,
+		entity_name=doc.name,
+		details={
+			"outcome": "accepted",
+			"change_request_id": doc.get("registry_reference"),
+			"already_applied": already_applied,
+		},
+	)
+
+
+def _persist_sync_fields(doc) -> None:
+	"""Write approve-sync fields without changing modified (bulk pre-sync before workflow)."""
+	doc.db_set(
+		{
+			"registry_sync_state": doc.registry_sync_state,
+			"registry_reference": doc.registry_reference,
+			"registry_error": doc.registry_error,
+			"registry_error_code": doc.registry_error_code,
+			"push_attempts": doc.push_attempts,
+			"last_push_at": doc.last_push_at,
+			"uploaded_document_id": doc.uploaded_document_id,
+			"applied_at": doc.applied_at,
+		},
+		update_modified=False,
+	)
+
+
+def sync_approved_change(doc, *, client=None) -> None:
+	"""Push this PCR to the DA Registry. Call only on Pending→Approved before save.
+
+	Uses the approving admin's FE Bearer + CSRF from the request (via ``get_client``).
+	Reuses ``document_id`` already on the request. On failure logs and raises ValidationError
+	with a stable unable-to-save message so Approved is not persisted.
+	"""
+	if (doc.get("registry_sync_state") or "") == "Accepted":
+		return
+
+	client = client or get_client()
+	try:
+		_run_approve_sync(doc, client)
+	except Exception as exc:
+		_block_approve_on_sync_error(doc, exc)
+
+
+def presync_pcr_approves(names: list[str], *, client=None) -> dict[str, Exception]:
+	"""Parallel registry HTTP push for bulk PCR Approve; persist Accepted before workflow.
+
+	Builds payloads on this thread (DB / session), pushes over HTTP in a pool (credentials
+	resolved here first), then persists Accepted + reference on success. Failures are not
+	written; the PCR stays Pending for ``apply_bulk_action`` to list in ``failed``.
+
+	Returns ``{name: exception}`` for rows that did not sync. Already-Accepted names are skipped.
+	"""
+	from concurrent.futures import ThreadPoolExecutor
+
+	names = [n for n in names if n]
+	if not names:
+		return {}
+
+	client = client or get_client()
+	# Resolve FE Bearer + CSRF on this request thread; workers reuse the cached pair.
+	creds = getattr(client, "_credentials", None)
+	if callable(creds):
+		creds()
+
+	pending: list[tuple[str, object]] = []
+	failed: dict[str, Exception] = {}
+	for name in names:
+		doc = frappe.get_doc(DOCTYPE, name)
+		if (doc.get("registry_sync_state") or "") == "Accepted":
+			continue
+		try:
+			job = _prepare_approve_push(doc, client)
+		except Exception as exc:
+			failed[name] = exc
+			continue
+		if job is None:
+			_persist_sync_fields(doc)
+			continue
+		pending.append((name, job))
+
+	if not pending:
+		return failed
+
+	workers = min(8, len(pending))
+
+	def _push(item: tuple[str, object]):
+		name, job = item
+		kind, payload = job
+		try:
+			if kind == "profile":
+				return name, client.push_profile_update(payload), None
+			return name, client.push_section_change(payload), None
+		except Exception as exc:
+			return name, None, exc
+
+	with ThreadPoolExecutor(max_workers=workers) as pool:
+		outcomes = list(pool.map(_push, pending))
+
+	for name, result, exc in outcomes:
+		if exc is not None:
+			failed[name] = exc
+			continue
+		doc = frappe.get_doc(DOCTYPE, name)
+		document_id = _document_id_from_doc(doc)
+		if not result.accepted:
+			failed[name] = DARegistryError(
+				result.message or str(REGISTRY_SYNC_UNABLE), code=result.error_code
+			)
+			continue
+		doc.push_attempts = int(doc.push_attempts or 0) + 1
+		doc.last_push_at = now_datetime()
+		_mark_sync_accepted(doc, result.external_reference or "", document_id)
+		_persist_sync_fields(doc)
+	return failed
+
+
+def _prepare_approve_push(doc, client):
+	"""Build the registry push for one PCR, or mark already-applied and return None.
+
+	Returns ``(\"profile\"|\"section\", payload)`` when an HTTP push is needed.
+	"""
+	section = request_section(doc) or ""
+	approver = frappe.session.user
+	document_id = _document_id_from_doc(doc)
+	ref = get_da_reference(doc.da_id)
+	diff = diff_from_doc(doc)
+	if section in profile_fields.SECTIONS or section == "Location":
+		if profile_fields.already_applied(section, diff, ref):
+			_mark_sync_accepted(doc, document_id=document_id, already_applied=True)
+			return None
+		changes = profile_fields.registry_changes(section, diff, client)
+		return (
+			"profile",
+			ProfileUpdate(da_id=doc.da_id, changes=changes, approver=approver, reference=doc.name),
+		)
+	if profile_lists.already_applied(doc, ref):
+		_mark_sync_accepted(doc, document_id=document_id, already_applied=True)
+		return None
+	change = profile_lists.registry_change(doc, ref, document_id=document_id, approver=approver)
+	return ("section", change)
+
+
+def _run_approve_sync(doc, client) -> None:
+	"""Build payload and push; mark Accepted or raise. No exception mapping here."""
+	job = _prepare_approve_push(doc, client)
+	if job is None:
+		return
+	kind, payload = job
+	result = client.push_profile_update(payload) if kind == "profile" else client.push_section_change(payload)
+	if not result.accepted:
+		_fail_approve_sync(doc, result.error_code, result.message or str(REGISTRY_SYNC_UNABLE))
+
+	doc.push_attempts = int(doc.push_attempts or 0) + 1
+	doc.last_push_at = now_datetime()
+	_mark_sync_accepted(doc, result.external_reference or "", _document_id_from_doc(doc))
+
+
+def _block_approve_on_sync_error(doc, exc: Exception) -> None:
+	"""One path: any sync failure blocks Approve with the stable unable-to-save message."""
+	if isinstance(exc, frappe.ValidationError) and REGISTRY_SYNC_UNABLE in str(exc):
+		raise
+	code = getattr(exc, "code", None) if isinstance(exc, DARegistryError) else None
+	message = frappe.utils.strip_html(str(exc)) or str(exc)
+	_fail_approve_sync(doc, code, message)
+
+
+def _fail_approve_sync(doc, code: str | None, message: str) -> None:
+	"""Log, stash error fields on the in-memory doc, and block Approved."""
+	message = (message or "").strip() or "no reason given"
+	doc.registry_sync_state = "Refused" if code else "Unavailable"
+	doc.registry_error_code = code
+	doc.registry_error = message[:500]
+	frappe.log_error(
+		title=f"{DOCTYPE} {doc.name}: unable to sync to DA Registry",
+		message=f"{code or 'no code'}: {message}",
+	)
+	audit.record(
+		"profile_change_registry_result",
+		entity_type=doc.doctype,
+		entity_name=doc.name,
+		details={"outcome": "blocked", "error_code": code, "error": message[:200]},
+	)
+	frappe.throw(REGISTRY_SYNC_UNABLE, frappe.ValidationError)
 
 
 def _push_failed(doc, state: str, code: str | None, message: str) -> None:
-	"""Record that the DA Registry did not take an Approved change; the status stays Approved."""
+	"""Record that the DA Registry did not take an already-Approved change."""
 	message = (message or "").strip() or "no reason given"
 	doc.db_set(
 		{

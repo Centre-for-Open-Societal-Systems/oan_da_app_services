@@ -6,8 +6,13 @@ deploy and must never duplicate or clobber operator changes.
 """
 
 import frappe
+from frappe.core.doctype.user import user as user_module
 
+from da_services.integrations.da_registry import client as da_registry
 from da_services.services import constants as C
+from da_services.services.constants import NOT_ASSIGNED_KEBELE
+from da_services.services.da_registry_config import DEFAULT_SECTION_SEED
+from da_services.tests.da_registry_mock import MockDARegistryClient
 
 # (role name, desk_access). The DA works from the mobile app and the v1 API, so Desk is
 # off for that role; widening it later is a one-line change but should be a deliberate
@@ -89,8 +94,6 @@ def seed_not_assigned_kebele():
 	the geo master sync only deactivates active rows Master Data does not list, so an
 	inactive row is left alone, and active-only pickers do not offer it.
 	"""
-	from da_services.services.constants import NOT_ASSIGNED_KEBELE
-
 	if frappe.db.exists("DA Kebele", NOT_ASSIGNED_KEBELE):
 		return
 	frappe.get_doc(
@@ -116,14 +119,49 @@ def before_tests():
 	``frappe.conf.throttle_user_limit`` does not survive the first test. Replace
 	the checker itself for the rest of the process.
 	"""
-	from frappe.core.doctype.user import user as user_module
-
-	from da_services.integrations.da_registry import client as da_registry
-	from da_services.tests.da_registry_mock import MockDARegistryClient
-
 	user_module.throttle_user_creation = lambda: None
 	# The suite calls no DA Registry: get_client() answers with the tests' in-memory one.
 	da_registry.test_double = MockDARegistryClient.shared
+	seed_da_registry_config_for_tests()
+
+
+def seed_da_registry_config_for_tests():
+	"""Fill Desk DA Registry Config so mapper/http resolvers work under tests."""
+	if not frappe.db.exists("DocType", "DA Registry Config"):
+		return
+
+	doc = frappe.get_single("DA Registry Config")
+	changed = False
+	defaults = {
+		"domain": "https://staff-da-registry.development.oanstaging.com",
+		"timeout_seconds": 10,
+		"form_register_id": "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90",
+		"tab_id": "da_details_tab",
+		"document_bucket": "documents",
+		"import_bucket": "import-files",
+	}
+	for field, value in defaults.items():
+		current = doc.get(field)
+		empty = not str(current or "").strip() if isinstance(value, str) else current in (None, "")
+		# Replace the unreachable unit-test placeholder host with the live staging domain.
+		stale_test_host = field == "domain" and "staff-da-registry.test.local" in str(current or "")
+		if empty or stale_test_host:
+			doc.set(field, value)
+			changed = True
+	if not doc.get("sections"):
+		for key, section_id, register_id in DEFAULT_SECTION_SEED:
+			doc.append(
+				"sections",
+				{
+					"section_key": key,
+					"section_id": section_id,
+					"section_register_id": register_id or "",
+				},
+			)
+		changed = True
+	if changed:
+		doc.save(ignore_permissions=True)
+		frappe.db.commit()
 
 
 def seed_roles():

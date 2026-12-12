@@ -11,6 +11,7 @@ from __future__ import annotations
 from urllib.parse import unquote
 
 import frappe
+from frappe import _
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
@@ -103,6 +104,10 @@ def apply_bulk_action(**kwargs):
 	"""
 	b = request_fields(kwargs, "update_action", "documents", "remark", json_keys=("documents",))
 	data = svc.apply_bulk_action(b.get("documents"), b.get("update_action"), b.get("remark"))
+	if data.get("partial"):
+		return success_response(data=data, message=_("Partially successful"))
+	if data["summary"]["failed"] and not data["summary"]["succeeded"]:
+		return success_response(data=data, message=_("Unable to save. Please try again."))
 	return success_response(data=data)
 
 

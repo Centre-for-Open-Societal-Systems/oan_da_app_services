@@ -6,10 +6,9 @@ of it: ``HttpDARegistryClient`` (http.py), the DA Registry staff API (OpenG2P), 
 the signed-in user's own staff IAM token (a wrapper around the registry). There is no
 switch to another backend and none for whose token is sent.
 
-Everything the client needs comes from DA Services Settings: "DA Registry Domain", "DA
-Registry Form Register ID" and "DA Registry Tab ID" (e.g. ``da_details_tab``) are required;
-"Master Data Domain", the timeout and the two import ids are there too. Nothing is read
-from ``site_config.json``.
+Host, register, tab, buckets and section rows come from Desk **DA Registry Config**.
+Master Data Domain, timeout fallback and the two import ids stay on DA Services Settings.
+Nothing is read from ``site_config.json``.
 
 The test suite does not call a registry: it puts its own in-memory one in place
 (``tests/da_registry_mock.py``, through ``setup.install.before_tests``).
@@ -45,16 +44,20 @@ class DARegistryUnavailable(DARegistryError):
 
 
 class DARegistryNotConfigured(DARegistryError):
-	"""DA Services Settings does not name the registry yet.
+	"""Desk Config / Settings does not name the registry yet.
 
-	``missing`` holds the labels of the settings that are empty ("DA Registry Domain",
-	"DA Registry Form Register ID", "DA Registry Tab ID", or the one a single call needs,
-	such as "Master Data Domain").
+	``missing`` holds full fail-closed messages (e.g. from ``StaffAPIError``) or bare
+	labels ("DA Registry Domain", …) which are prefixed with Settings wording.
 	"""
 
 	def __init__(self, missing: list[str]):
-		super().__init__(f"DA Services Settings: set {', '.join(missing)}")
-		self.missing = list(missing)
+		parts = list(missing)
+		text = ", ".join(parts)
+		if text.startswith(("DA Registry Config:", "DA Services Settings:")):
+			super().__init__(text)
+		else:
+			super().__init__(f"DA Services Settings: set {text}")
+		self.missing = parts
 
 
 class DARegistryContractPending(DARegistryError):
@@ -187,10 +190,13 @@ test_double = None
 
 
 def get_client() -> DARegistryClient:
-	"""The client of the DA Registry named in DA Services Settings, sending the signed-in
-	user's own token."""
+	"""The client of the DA Registry named in Desk DA Registry Config.
+
+	Sends the signed-in user's FE Bearer + CSRF from the current request headers.
+	"""
 	if test_double is not None:
 		return test_double()
+	# Lazy: http.py imports this module's exception types at load time.
 	from .http import HttpDARegistryClient
 
 	return HttpDARegistryClient.from_conf()

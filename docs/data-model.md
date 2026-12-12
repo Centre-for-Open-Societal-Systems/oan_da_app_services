@@ -174,9 +174,9 @@ mock values until the registry contract lands); `supervisor` *(UI)* is still to 
 
 ### 4.4 DA Profile Change Request
 
-DA self-service / Supervisor-requested profile edits that need approval in DA Services before
-any registry push (FSD 3.7). Prefer Desk Workflow / Approvals; registry sync after `Approved`
-is deferred.
+DA self-service / Supervisor-requested profile edits that need approval in DA Services (FSD 3.7).
+Prefer Desk Workflow / Approvals; registry sync runs on the Pending→Approved transition
+(approver's Bearer + CSRF) and must succeed before the row can become Approved.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -188,7 +188,7 @@ is deferred.
 | `action` | Select: add / update / delete / set | Required parent action (Photo uses `set`) |
 | `change_items` | Table **DA Profile Change Item** | Required; one row per property (`old`→`original_value`, `new`→`new_value`) |
 | `registry_sync_state` | Select: Not sent / Queued / Accepted / Refused / Unavailable | Read-only outcome fields |
-| `registry_reference`, `registry_approval`, `registry_error*`, `uploaded_document_id`, `staging_file_*`, `push_attempts`, `last_push_at`, `last_checked_at`, `applied_at` | | Set when / after a registry push (deferred); `staging_file_*` legacy only |
+| `registry_reference`, `registry_approval`, `registry_error*`, `uploaded_document_id`, `staging_file_*`, `push_attempts`, `last_push_at`, `last_checked_at`, `applied_at` | | Set on Approve sync (or failure); `staging_file_*` legacy only |
 | `local_sync_state`, `local_sync_error` | | Location follow-up (DA RBAC grant move) |
 | `client_op_id` | Data, unique | Mobile idempotency |
 
