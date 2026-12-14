@@ -141,6 +141,22 @@ Cancelled), and tasks for `date` (default today) via scoped `get_list` (no query
 Executive / Admin / Comms roll-up dashboards (`WOREDA_ROLLUPS`, `REGION_SUMMARY`, `ADMIN_STATS`, …)
 remain out of scope here.
 
+### 2.1c Geography breakdown (`/dashboard`) — codes-only area counts
+
+Fixed UI tables (not Programme Health). Contract: [dashboard-comparison.md](dashboard-comparison.md).
+FE sends required `level=woreda|kebele`; API returns geo **codes only** (client resolves names).
+Scope: DocPerm + User Permissions via `frappe.get_list` on geography / hierarchy (page + COUNT;
+no role→view branching). Page size is FE `limit` (route default 50). No visits/status/dates/grievances.
+
+| `level` | Rows |
+|---|---|
+| `woreda` | `woreda`, `zone`, farmers, kebeles, agents |
+| `kebele` | `kebele`, `woreda`, farmers, agents |
+
+| Element | API | Source |
+|---|---|---|
+| Woreda / Kebele comparison table | `GET /dashboard/geography-breakdown?level=woreda\|kebele[&region&zone&woreda&search&sort_by&sort_order&limit&start]` | DA Kebele.farmer_count (`get_list`), DA Hierarchy (`list_hierarchy_da_geo`) |
+
 ### 2.2 My Farmers (`/farmers`, tabs My Farmers · Visits · Assignments)
 
 Frontend `Farmer`: `id, name, email, phone, avatar?, kebele, woreda, region, crop, landHa, registeredAt,
@@ -668,7 +684,7 @@ permission or an out-of-scope Link → 403.
 | 1 | `GET /me` (+ role, menu hrefs, agent fields) | shell | Nikky (small change) |
 | 2 | `GET /notifications`, `POST /notifications/{id}/read`, `/read-all` | shell | Nikky |
 | 3 | `GET /master/regions|zones|woredas|kebeles`, `GET /master/reference-values` | forms, filters | Pushkar |
-| 4 | `GET /dashboard/summary` (role-aware), `GET /dashboard/today` | DA + Supervisor dashboard | Nikky / DA-373 |
+| 4 | `GET /dashboard/summary` (role-aware), `GET /dashboard/today`, `GET /dashboard/geography-breakdown?level=` | DA + Supervisor + Admin dashboard | Nikky / DA-373 |
 | 5 | `GET /farmers`, `GET /farmers/{id}`, `/plots`, `/crops`, `/documents`, `/check-duplicate`, `GET /farmers/priority` | farmers, planner | Nikky (Farmer Registry adapter) |
 | 6 | `POST /farmers` | register farmer | Nikky |
 | 7 | `GET/POST /farmers/{id}/advisory-notes`, `POST /farmers/{id}/change-requests`, `GET /farmers/{id}/consents`, `POST .../withdraw` | farmer profile | Nikky |

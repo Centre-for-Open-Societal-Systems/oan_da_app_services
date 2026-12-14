@@ -432,6 +432,7 @@ services:
     - /v1/da-services/beneficiary-segments
     - /v1/da-services/crop-sown/intake-form
     - /v1/da-services/dashboard/summary
+    - /v1/da-services/dashboard/geography-breakdown
     - /v1/da-services/dashboard/today
     - /v1/da-services/experts
     - /v1/da-services/farmer-assignments
