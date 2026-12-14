@@ -216,3 +216,31 @@ class TestGetMasterDataRoute(unittest.TestCase):
 
 		routes = [r for r in declared_routes("da_services") if r["path"].endswith("/get_master_data")]
 		self.assertEqual({method for r in routes for method in r["methods"]}, {"GET", "POST"})
+
+
+class TestCallerTokens(unittest.TestCase):
+	"""services.utils.caller_tokens: the caller's bearer and CSRF, or StaffAPIError unauthorized."""
+
+	def _read(self, headers):
+		import frappe
+
+		from da_services.services.utils import caller_tokens
+
+		with patch.object(frappe, "get_request_header", side_effect=lambda k, d=None: headers.get(k, d)):
+			return caller_tokens("test")
+
+	def test_bearer_and_csrf_are_returned_trimmed(self):
+		tokens = self._read({"Authorization": " Bearer tok ", "X-CSRF-Token": " csrf "})
+		self.assertEqual((tokens.access_token, tokens.csrf_token), ("tok", "csrf"))
+
+	def test_a_missing_bearer_or_csrf_is_unauthorized(self):
+		from da_services.services.utils import StaffAPIError
+
+		for headers in (
+			{"X-CSRF-Token": "c"},
+			{"Authorization": "token k:s", "X-CSRF-Token": "c"},
+			{"Authorization": "Bearer tok"},
+		):
+			with self.subTest(headers=headers), self.assertRaises(StaffAPIError) as ctx:
+				self._read(headers)
+			self.assertEqual(ctx.exception.kind, "unauthorized")

@@ -38,6 +38,7 @@ from frappe import _
 
 from da_services.integrations.staff_api.auth import auth_and_csrf_headers
 from da_services.integrations.staff_api.transport import http_failure, staff_envelope
+from da_services.services.utils import caller_credentials
 
 from .client import (
 	FarmerRegistryClient,
@@ -201,22 +202,15 @@ class HTTPFarmerRegistryClient(FarmerRegistryClient):
 		Raises FarmerRegistryClientError if called outside a request context or
 		if the required headers are missing.
 		"""
-		try:
-			token = frappe.get_request_header("Authorization")
-			csrf = frappe.get_request_header("X-CSRF-Token")
-		except RuntimeError:
-			# No bound WSGI request (unit/integration tests, background jobs).
-			raise FarmerRegistryClientError(
-				"Missing Authorization or X-CSRF-Token header", status_code=401
-			) from None
-
+		# Outside a request (tests, background jobs) both are None.
+		token, csrf = caller_credentials()
 		if not token or not csrf:
 			raise FarmerRegistryClientError("Missing Authorization or X-CSRF-Token header", status_code=401)
 
 		headers = {
 			"Content-Type": "application/json",
 			"Accept": "application/json",
-			"Authorization": token,
+			"Authorization": f"Bearer {token}",
 			"X-CSRF-Token": csrf,
 		}
 		# Verify the real cookie name the Staff API expects

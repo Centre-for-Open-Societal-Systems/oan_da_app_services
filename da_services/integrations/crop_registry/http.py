@@ -13,6 +13,7 @@ import frappe
 import requests
 
 from da_services.integrations.staff_api.transport import http_failure, staff_envelope
+from da_services.services.utils import caller_credentials
 
 from .client import (
 	CropRegistryClient,
@@ -89,11 +90,11 @@ class HTTPCropRegistryClient(CropRegistryClient):
 		otherwise Authorization is also forwarded from the request.
 		"""
 		headers = dict(self.headers)
-		csrf = frappe.get_request_header("X-CSRF-Token")
+		token, csrf = caller_credentials()
 		if self._tokens is not None:
 			auth = f"Bearer {self._tokens.get_token()}"
 		else:
-			auth = frappe.get_request_header("Authorization")
+			auth = f"Bearer {token}" if token else None
 		if not auth or not csrf:
 			raise CropRegistryClientError("Missing Authorization or X-CSRF-Token header", status_code=401)
 

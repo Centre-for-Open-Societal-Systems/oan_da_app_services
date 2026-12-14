@@ -19,6 +19,7 @@ from frappe import _
 from jwt import PyJWKClient
 
 from da_services.services import constants as C
+from da_services.services.utils import caller_credentials
 
 SETTINGS = "DA Services Settings"
 _JWKS_CLIENTS: dict[str, PyJWKClient] = {}
@@ -46,14 +47,7 @@ def _charts_config() -> dict[str, str]:
 
 
 def _bearer_token() -> str | None:
-	request = getattr(frappe.local, "request", None)
-	if not request:
-		return None
-	auth = request.headers.get("Authorization") or ""
-	if not auth.lower().startswith("bearer "):
-		return None
-	token = auth[7:].strip()
-	return token or None
+	return caller_credentials()[0]
 
 
 def _audience_matches(claims: dict[str, Any], audience: str) -> bool:

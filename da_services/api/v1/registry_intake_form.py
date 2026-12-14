@@ -1,12 +1,13 @@
 """v1: Registry intake form by name: render, save one section, finalize.
 
-GET  /api/v1/da-services/registry_intake_form?form_name=livestock
+GET  /api/v1/da-services/registry_intake_form?form_name=livestock|cropsown&form_id=<uuid>
 POST /api/v1/da-services/registry_intake_form
-     {form_name, submission_id?, section_id, section_register_id, section_payload: [...]}
+     {form_name, form_id, submission_id?, section_id, section_register_id, section_payload: [...]}
 POST /api/v1/da-services/registry_intake_form/finalize   {form_name, submission_id}
+GET  /api/v1/da-services/get_all_intake_forms?form_name=livestock|cropsown
 
-Each call is one staff call with the host, ``register_id`` and ``form_id`` from
-DA Services Settings. Render returns the staff ``render_intake_form`` payload
+Each call is one staff call with the host and ``register_id`` from DA Services Settings
+and the ``form_id`` the caller sends. Render returns the staff ``render_intake_form`` payload
 under ``intake_form``, with its code-list sources (``"service": "attributes"``)
 pointed at ``get_master_data``; save and finalize return the staff payload
 unchanged. The caller's ``Authorization`` and ``X-CSRF-Token`` are forwarded to
@@ -23,6 +24,7 @@ from da_services.api.router import route
 from da_services.api.v1.common import request_fields
 from da_services.integrations.registry_intake_form import (
 	finalize_intake_submission,
+	list_intake_forms,
 	render_intake_form,
 	save_intake_section,
 )
@@ -54,14 +56,33 @@ def _registry_error(exc: StaffAPIError):
 	return error_response(str(_(_MESSAGES[kind])), code)
 
 
+@route(
+	"/get_all_intake_forms",
+	methods=("GET",),
+	summary="Intake forms of a registry (livestock or cropsown)",
+)
+@frappe.whitelist()
+@handle_api_errors
+def get_all_intake_forms(**kwargs):
+	"""Query ``form_name`` (``livestock`` or ``cropsown``). Returns the registry's
+	``get_all_intake_forms`` payload for the Settings ``register_id``, unchanged."""
+	query = request_fields(kwargs, "form_name")
+	try:
+		data = list_intake_forms(query.get("form_name"))
+	except StaffAPIError as exc:
+		return _registry_error(exc)
+	return success_response(data=data)
+
+
 @route("/registry_intake_form", methods=("GET",), summary="Registry intake form by form_name")
 @frappe.whitelist()
 @handle_api_errors
 def get_registry_intake_form(**kwargs):
-	"""Query ``form_name`` (``livestock``) selects the registry form configured in Settings."""
-	query = request_fields(kwargs, "form_name")
+	"""Query ``form_name`` (``livestock`` or ``cropsown``) picks the registry configured in Settings;
+	``form_id`` is the registry's intake form to render."""
+	query = request_fields(kwargs, "form_name", "form_id")
 	try:
-		data = render_intake_form(query.get("form_name"))
+		data = render_intake_form(query.get("form_name"), query.get("form_id"))
 	except StaffAPIError as exc:
 		return _registry_error(exc)
 	return success_response(data=data)
@@ -79,6 +100,7 @@ def save_registry_intake_section(**kwargs):
 	body = request_fields(
 		kwargs,
 		"form_name",
+		"form_id",
 		"submission_id",
 		"section_id",
 		"section_register_id",
@@ -88,6 +110,7 @@ def save_registry_intake_section(**kwargs):
 	try:
 		data = save_intake_section(
 			body.get("form_name"),
+			form_id=body.get("form_id"),
 			submission_id=body.get("submission_id") or None,
 			section_id=body.get("section_id"),
 			section_register_id=body.get("section_register_id"),

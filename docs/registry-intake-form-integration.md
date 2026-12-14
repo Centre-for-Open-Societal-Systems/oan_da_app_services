@@ -2,16 +2,20 @@
 
 | Call | What it does | Staff call (one per request) |
 | --- | --- | --- |
-| `GET /api/v1/da-services/registry_intake_form?form_name=<name>` | The form, exactly as the staff host renders it | `intake-form-metadata/render_intake_form` |
+| `GET /api/v1/da-services/get_all_intake_forms?form_name=<name>` | The registry's intake forms, to pick a `form_id` from | `intake-form-metadata/get_all_intake_forms` with the Settings `register_id`, `page_size` 100 |
+| `GET /api/v1/da-services/registry_intake_form?form_name=<name>&form_id=<uuid>` | The form, exactly as the staff host renders it | `intake-form-metadata/render_intake_form` |
 | `POST /api/v1/da-services/registry_intake_form` | Save one section into a draft | `intake-form-data/save_intake_form_submission` |
 | `POST /api/v1/da-services/registry_intake_form/finalize` | Send the draft for approval | `intake-form-data/finalize_intake_form_submission` |
 
-The form is picked by `form_name`; its host, `register_id` and `form_id` come
-from **DA Services Settings**. Supported today: `livestock`.
+The registry is picked by `form_name`; its host and `register_id` come
+from **DA Services Settings**. The caller sends the intake form's `form_id`
+with each render and save (it is not a Setting). Supported today: `livestock` and `cropsown`.
 
 ## Flow
 
-1. The frontend sends `form_name` with the SSO session it already holds:
+1. The frontend lists the registry's forms with `GET /get_all_intake_forms?form_name=<name>`
+   and takes the `form_id` of the form to fill.
+2. The frontend sends `form_name` and `form_id` with the SSO session it already holds:
    `Authorization: Bearer <access_token>` and `X-CSRF-Token: <csrf_token>`
    (both from `POST /sso/login`).
 2. DA Services reads that form's Settings fields (below). A blank field → 500 (the Error Log names it).
@@ -21,11 +25,12 @@ from **DA Services Settings**. Supported today: `livestock`.
    POST https://<domain>/intake-form-metadata/render_intake_form
    Authorization: <caller's bearer>
    X-CSRF-Token: <caller's csrf>          (also sent as cookie X-CSRF-Token)
-   body.request_body.request_payload = {"form_id": "<form id from Settings>"}
+   body.request_body.request_payload = {"form_id": "<form_id the caller sent>"}
    ```
 
-4. The staff `response_payload` is returned as `data.intake_form`, with one change:
-   every code-list source (`"service": "attributes"`) is pointed at `get_master_data`.
+4. The staff `response_payload` is returned as `data.intake_form`, with two changes:
+   every code-list source (`"service": "attributes"`) and every place-list source
+   (`"service": "master-data"` with `params.level_id`) is pointed at `get_master_data`.
 
    ```
    registry sends                                   data.intake_form carries
@@ -36,8 +41,26 @@ from **DA Services Settings**. Supported today: `livestock`.
    "valueKey": "value_code" or "value_id"           "valueKey": "value_id"
    ```
 
-   `type`, `method`, `endpoint` and `labelKey` are left as sent. Other sources
-   (`"service": "master-data"` of the place picker, static options) are not changed.
+   `type`, `method`, `endpoint` and `labelKey` are left as sent.
+
+   ```
+   registry sends                                   data.intake_form carries
+   "service": "master-data"                         "service": "get_master_data"
+   "params": {"level_id": "l3"}                     "params": {"data_type": "geo",
+   (column "oan-parent-column": "cluster_zone")                "field_name": "woreda",
+                                                               "parent": "cluster_zone"}
+   "labelKey": "level_value_mnemonic"               "labelKey": "name"
+   "valueKey": "level_value_id"                     "valueKey": "id"
+   ```
+
+   `level_id` gives `field_name`: `l1` region, `l2` zone, `l3` woreda, `l4` kebele.
+   `parent` is the `oan-parent-column` of the widget or column that owns the data source:
+   the column whose chosen value the frontend sends as the `parent` of `get_master_data`.
+   Without an `oan-parent-column`, a region gets `"parent": "ET"` and the other levels get
+   no `parent`. `type`, `method`, `endpoint` and other keys such as `dependsOn` are left as sent.
+
+   A `master-data` source without a `level_id` (the place picker and map widgets) and
+   static options are not changed.
 
 Dropdown values are not part of the form: each select widget names a Master Data
 attribute (`widget-data-source.params.attribute_id`). The rewritten `params` are the
@@ -51,7 +74,12 @@ The place picker reads `GET /get_master_data?data_type=geo`. See `docs/master-da
 | --- | --- | --- | --- |
 | `livestock` | `livestock_registry_domain` | Livestock Registry Domain | `staff-livestock.development.oanstaging.com` |
 | `livestock` | `livestock_registry_register_id` | Livestock Registry Register ID | `997676d3-7008-59f9-b23e-613ad79bbb08` |
-| `livestock` | `livestock_registry_form_register_id` | Livestock Registry Form Register ID (the `form_id`) | `e92e8be1-207f-518e-99c2-8bc21cc1f112` |
+| `cropsown` | `crop_registry_domain` | Crop Registry Domain | `staff-crop.development.oanstaging.com` |
+| `cropsown` | `crop_registry_register_id` | Crop Registry Register ID | the Crop Sown register UUID |
+
+The Livestock `form_id` (development: `e92e8be1-207f-518e-99c2-8bc21cc1f112`) and the Crop Sown
+one are sent by the frontend. `crop_registry_form_register_id` stays in Settings for the
+`/crop-sown/...` routes, which read it as the Crop Sown `register_id`.
 
 ## Render response
 
@@ -73,6 +101,7 @@ The place picker reads `GET /get_master_data?data_type=geo`. See `docs/master-da
 POST /api/v1/da-services/registry_intake_form
 {
   "form_name": "livestock",
+  "form_id": "e92e8be1-207f-518e-99c2-8bc21cc1f112",
   "submission_id": null,
   "section_id": "livestock_farmer_lookup",
   "section_register_id": "997676d3-7008-59f9-b23e-613ad79bbb08",
@@ -80,7 +109,7 @@ POST /api/v1/da-services/registry_intake_form
 }
 ```
 
-- `form_id` and `register_id` are added from Settings; the body does not send them.
+- `form_id` is required in the body; `register_id` is added from Settings.
 - The first save sends `submission_id: null`. The response carries the draft's
   `submission_id`; every later section sends it.
 - `section_id` and `section_register_id` come from the rendered form
@@ -116,7 +145,7 @@ pickers of the later sections offer the animals entered in the same form.
 
 | HTTP | `error_code` | When |
 | --- | --- | --- |
-| 400 | — | `form_name` missing or not supported; save without `section_id`, `section_register_id` or a non-empty list of row objects; finalize without `submission_id` (no registry call) |
+| 400 | — | `form_name` missing or not supported; render or save without `form_id`; save without `section_id`, `section_register_id` or a non-empty list of row objects; finalize without `submission_id` (no registry call) |
 | 403 | `REGISTRY_ACCESS_DENIED` | `Authorization` or `X-CSRF-Token` missing, or the staff host refused them (401/403). It is 403, not 401: the user has no access to that registry, the portal session itself is not over. |
 | 500 | `REGISTRY_NOT_CONFIGURED` | A Settings field for that form is blank |
 | 502 | `BAD_GATEWAY` | Staff answered another 4xx, something that is not JSON, or a non-SUCCESS envelope, or a save/finalize returned no `submission_id` |

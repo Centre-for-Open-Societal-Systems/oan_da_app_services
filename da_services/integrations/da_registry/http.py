@@ -33,6 +33,7 @@ import requests
 from frappe.utils import cint
 
 from da_services.services import constants as C
+from da_services.services.utils import caller_credentials
 
 from .client import (
 	DANotFound,
@@ -105,9 +106,7 @@ def _request_credentials() -> tuple[str, str]:
 	itself (password sign-in) means nothing to the registry, so it is refused here.
 	"""
 	request = getattr(frappe.local, "request", None)
-	headers = request.headers if request is not None else {}
-	auth = headers.get("Authorization") or ""
-	token = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+	token, csrf = caller_credentials()
 	if not token:
 		raise DARegistryAuthError("Sign in through the staff IAM to use the DA Registry")
 	issuer = (_jwt_claims(token) or {}).get("iss")
@@ -115,9 +114,7 @@ def _request_credentials() -> tuple[str, str]:
 		raise DARegistryAuthError(
 			"The DA Registry needs the staff IAM (Keycloak) sign-in, not a DA Services password sign-in"
 		)
-	csrf = headers.get("X-CSRF-Token") or (
-		request.cookies.get("X-CSRF-Token") if request is not None else None
-	)
+	csrf = csrf or (request.cookies.get("X-CSRF-Token") if request is not None else None)
 	# The registry only checks that the header and the cookie carry the same value.
 	return token, csrf or secrets.token_urlsafe(24)
 
