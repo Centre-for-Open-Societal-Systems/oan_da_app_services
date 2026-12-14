@@ -182,8 +182,8 @@ Errors use the standard envelope (`status`, `message`, `code`, `request_id`).
 
 | HTTP | `code` | Cause |
 |---|---|---|
-| 400 | `VALIDATION_ERROR` | `data_type` missing or unknown; `field_name` not a level for `geo` or not a valid attribute id; `parent` given for `country`; `current_page` or `page_size` out of range; no `X-CSRF-Token` header |
-| 401 | `AUTHENTICATION_ERROR` | No Bearer `Authorization` header, or Master Data refused the token (401 or 403) |
+| 400 | `VALIDATION_ERROR` | `data_type` missing or unknown; `field_name` not a level for `geo` or not a valid attribute id; `parent` given for `country`; `current_page` or `page_size` out of range |
+| 401 | `AUTHENTICATION_ERROR` | No Bearer `Authorization` or no `X-CSRF-Token` header (no Master Data call), or Master Data refused the token (401 or 403) |
 | 403 | `PERMISSION_DENIED` | The caller holds no DA Services role |
 | 500 | `MASTER_DATA_NOT_CONFIGURED` | `master_data_domain` is empty |
 | 502 | `BAD_GATEWAY` | Master Data answered with an error or a body that is not usable |

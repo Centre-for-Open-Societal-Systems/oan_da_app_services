@@ -1,14 +1,15 @@
 """Registry intake form by ``form_name``: render, save one section, finalize.
 
 ``FORMS`` maps a ``form_name`` to the DA Services Settings fields that hold its
-staff host, register id and form id. Adding a registry is one entry here plus
-those three Settings fields; the endpoints stay the same. Each call is one
-staff call with the Settings ids, no get_all_registers / get_all_intake_forms
-discovery:
+staff host and register id; the caller sends the ``form_id`` with each render and
+save. Adding a registry is one entry here plus those two Settings fields; the
+endpoints stay the same. Each call is one staff call, no get_all_registers /
+get_all_intake_forms discovery:
 
 - render:          ``POST {domain}/intake-form-metadata/render_intake_form``
 - save:            ``POST {domain}/intake-form-data/save_intake_form_submission``
 - finalize:        ``POST {domain}/intake-form-data/finalize_intake_form_submission``
+- list forms:      ``POST {domain}/intake-form-metadata/get_all_intake_forms``
 
 Auth is the caller's SSO bearer and ``X-CSRF-Token``, passed to ``post_staff_api`` as
 ``tokens`` (``access_token`` and ``csrf_token``) and sent as header and cookie (double
@@ -24,11 +25,12 @@ from typing import NamedTuple
 import frappe
 from frappe import _
 
-from da_services.integrations.sso import SSOLoginResult
+from da_services.integrations.master import LEVELS
 from da_services.services.utils import (
 	SETTINGS_DOCTYPE,
 	StaffAPIError,
 	base_url_from_domain,
+	caller_tokens,
 	post_staff_api,
 	required_setting_value,
 )
@@ -36,18 +38,25 @@ from da_services.services.utils import (
 RENDER_PATH = "/intake-form-metadata/render_intake_form"
 SAVE_PATH = "/intake-form-data/save_intake_form_submission"
 FINALIZE_PATH = "/intake-form-data/finalize_intake_form_submission"
-# ``widget-data-source.service`` of a code list: the registry's name, and ours (get_master_data).
+LIST_FORMS_PATH = "/intake-form-metadata/get_all_intake_forms"
+LIST_FORMS_PAGE_SIZE = 100
+# ``widget-data-source.service`` of a code list or a place list: the registry's names, and ours.
 ATTRIBUTES_SERVICE = "attributes"
+GEO_SERVICE = "master-data"
 MASTER_DATA_SERVICE = "get_master_data"
+# The parent of the top geo level asked for (region), the country.
+COUNTRY_CODE = "ET"
 
 
 class RegistryForm(NamedTuple):
-	"""Settings fields of one registry intake form. ``label`` prefixes the Settings labels."""
+	"""Settings fields of one registry intake form. ``label`` prefixes the Settings labels.
+
+	The form's ``form_id`` is not a Setting: the caller sends it with each render and save.
+	"""
 
 	label: str
 	domain_field: str
 	register_id_field: str
-	form_id_field: str
 
 
 class _Target(NamedTuple):
@@ -55,7 +64,6 @@ class _Target(NamedTuple):
 	label: str
 	base_url: str
 	register_id: str
-	form_id: str
 
 
 FORMS: dict[str, RegistryForm] = {
@@ -63,29 +71,51 @@ FORMS: dict[str, RegistryForm] = {
 		label="Livestock Registry",
 		domain_field="livestock_registry_domain",
 		register_id_field="livestock_registry_register_id",
-		form_id_field="livestock_registry_form_register_id",
+	),
+	"cropsown": RegistryForm(
+		label="Crop Sown Registry",
+		domain_field="crop_registry_domain",
+		register_id_field="crop_registry_register_id",
 	),
 }
 
 
-def render_intake_form(form_name: str | None) -> dict:
-	"""The staff ``render_intake_form`` payload of one registry form.
+def list_intake_forms(form_name: str | None) -> list | dict:
+	"""The staff ``get_all_intake_forms`` payload of registry ``form_name``, unchanged.
+
+	Sends the Settings ``register_id`` with ``page_size`` 100 and ``filter_by`` ``{}``. The caller
+	picks a form's ``form_id`` from it for render and save. Errors as ``render_intake_form``.
+	"""
+	target = _target(form_name)
+	return _post_staff(
+		target,
+		LIST_FORMS_PATH,
+		{"register_id": target.register_id},
+		"get_all_intake_forms",
+		page_size=LIST_FORMS_PAGE_SIZE,
+		filter_by={},
+	)
+
+
+def render_intake_form(form_name: str | None, form_id=None) -> dict:
+	"""The staff ``render_intake_form`` payload of form ``form_id`` of registry ``form_name``.
 
 	The payload is returned as it came, except that every ``"service": "attributes"`` data
 	source is pointed at ``get_master_data`` (see ``_use_master_data``).
 	Returns ``{form_name, register_id, form_id, intake_form}``. Raises
-	ValidationError for an unknown ``form_name`` and StaffAPIError otherwise:
+	ValidationError for an unknown ``form_name`` or a missing ``form_id``, and StaffAPIError otherwise:
 	``config`` (Settings blank), ``unauthorized`` (no caller token, or staff
 	refused it), ``unavailable`` (unreachable / 5xx), ``rejected`` (other 4xx,
 	not JSON, or a non-SUCCESS envelope).
 	"""
+	form_id = _form_id(form_id)
 	target = _target(form_name)
-	payload = _post_staff(target, RENDER_PATH, {"form_id": target.form_id}, "render_intake_form")
+	payload = _post_staff(target, RENDER_PATH, {"form_id": form_id}, "render_intake_form")
 	_use_master_data(payload)
 	return {
 		"form_name": target.name,
 		"register_id": target.register_id,
-		"form_id": target.form_id,
+		"form_id": form_id,
 		"intake_form": payload,
 	}
 
@@ -93,6 +123,7 @@ def render_intake_form(form_name: str | None) -> dict:
 def save_intake_section(
 	form_name: str | None,
 	*,
+	form_id,
 	section_id,
 	section_register_id,
 	section_payload,
@@ -100,10 +131,11 @@ def save_intake_section(
 ) -> dict:
 	"""Save one section of the form into a draft; the first save has no ``submission_id``.
 
-	``form_id`` and ``register_id`` come from Settings. Returns the staff save
+	``form_id`` is the caller's; ``register_id`` comes from Settings. Returns the staff save
 	payload unchanged (``submission_id``, ``section_payloads`` with each row's
 	``internal_record_id``, ...). Errors as ``render_intake_form``.
 	"""
+	form_id = _form_id(form_id)
 	if not isinstance(section_id, str) or not section_id.strip():
 		frappe.throw(_("section_id is required."), frappe.ValidationError)
 	if not isinstance(section_register_id, str) or not section_register_id.strip():
@@ -122,7 +154,7 @@ def save_intake_section(
 		SAVE_PATH,
 		{
 			"submission_id": submission_id.strip() if submission_id else None,
-			"form_id": target.form_id,
+			"form_id": form_id,
 			"register_id": target.register_id,
 			"section_id": section_id.strip(),
 			"section_register_id": section_register_id.strip(),
@@ -147,13 +179,19 @@ def finalize_intake_submission(form_name: str | None, *, submission_id) -> dict:
 	return _with_submission_id(finalized, target, "finalize_intake_form_submission")
 
 
-def _use_master_data(node) -> None:
-	"""Point every code list of the form at ``/get_master_data``, in place.
+def _use_master_data(node, parent_column: str | None = None) -> None:
+	"""Point every code list and place list of the form at ``/get_master_data``, in place.
 
-	A data source ``{"service": "attributes", "params": {"attribute_id": X, ...}, ...}``
-	becomes ``{"service": "get_master_data", "params": {..., "data_type": "attribute",
-	"attribute_id": X}, "valueKey": "value_id", ...}``. Other keys and other services
-	(``master-data``, static options) are left as they are.
+	A code list ``{"service": "attributes", "params": {"attribute_id": X, ...}, ...}`` becomes
+	``{"service": "get_master_data", "params": {..., "data_type": "attribute", "attribute_id": X},
+	"valueKey": "value_id", ...}``.
+
+	A place list ``{"service": "master-data", "params": {"level_id": "l3"}, ...}`` becomes
+	``{"service": "get_master_data", "params": {"data_type": "geo", "field_name": "woreda",
+	"parent": <oan-parent-column>}, "labelKey": "name", "valueKey": "id", ...}`` (see
+	``_geo_params``). ``parent_column`` is the ``oan-parent-column`` of the widget or column
+	whose ``widget-data-source`` this is. A ``master-data`` source without a known ``level_id``
+	(the place picker and map widgets), static options and every other key are left as they are.
 	"""
 	if isinstance(node, dict):
 		if node.get("service") == ATTRIBUTES_SERVICE:
@@ -163,11 +201,46 @@ def _use_master_data(node) -> None:
 			if attribute_id is not None:
 				params["attribute_id"] = attribute_id
 			node.update(service=MASTER_DATA_SERVICE, params=params, valueKey="value_id")
-		for value in node.values():
-			_use_master_data(value)
+		elif node.get("service") == GEO_SERVICE and (
+			params := _geo_params(node.get("params"), parent_column)
+		):
+			node.update(service=MASTER_DATA_SERVICE, params=params, labelKey="name", valueKey="id")
+		for key, value in node.items():
+			# Only a widget's own data source gets its oan-parent-column.
+			_use_master_data(value, node.get("oan-parent-column") if key == "widget-data-source" else None)
 	elif isinstance(node, list):
 		for value in node:
 			_use_master_data(value)
+
+
+def _geo_params(params, parent_column: str | None) -> dict | None:
+	"""``get_master_data`` params for a registry ``{"level_id": "lN", ...}``; None when it has none.
+
+	``lN`` is Master Data's level N: l1 region, l2 zone, l3 woreda, l4 kebele, and gives
+	``field_name``. ``parent`` is ``parent_column``, the ``oan-parent-column`` of the widget (the
+	column whose chosen value the frontend sends as the parent); without one, ``ET`` for a
+	region and no ``parent`` for the other levels. The other params are kept.
+	"""
+	if not isinstance(params, dict):
+		return None
+	level_id = str(params.get("level_id") or "")
+	depth = int(level_id[1:]) if level_id[:1] == "l" and level_id[1:].isdigit() else 0
+	if not 0 < depth < len(LEVELS):
+		return None
+	geo = {key: value for key, value in params.items() if key not in ("level_id", "parent")}
+	geo.update(data_type="geo", field_name=LEVELS[depth])
+	parent = parent_column.strip() if isinstance(parent_column, str) else ""
+	if parent or depth == 1:
+		geo["parent"] = parent or COUNTRY_CODE
+	return geo
+
+
+def _form_id(form_id) -> str:
+	"""The caller's ``form_id`` (the registry's intake form UUID), trimmed. ValidationError when missing."""
+	value = form_id.strip() if isinstance(form_id, str) else ""
+	if not value or len(value) > 140:
+		frappe.throw(_("form_id is required."), frappe.ValidationError)
+	return value
 
 
 def _target(form_name) -> _Target:
@@ -182,7 +255,7 @@ def _target(form_name) -> _Target:
 		frappe.db.get_value(
 			SETTINGS_DOCTYPE,
 			SETTINGS_DOCTYPE,
-			[form.domain_field, form.register_id_field, form.form_id_field],
+			[form.domain_field, form.register_id_field],
 			as_dict=True,
 		)
 		or frappe._dict()
@@ -192,7 +265,6 @@ def _target(form_name) -> _Target:
 		label=form.label,
 		base_url=base_url_from_domain(settings.get(form.domain_field), f"{form.label} Domain"),
 		register_id=required_setting_value(settings.get(form.register_id_field), f"{form.label} Register ID"),
-		form_id=required_setting_value(settings.get(form.form_id_field), f"{form.label} Form Register ID"),
 	)
 
 
@@ -202,22 +274,16 @@ def _with_submission_id(payload, target: _Target, action: str) -> dict:
 	return payload
 
 
-def _caller_tokens(action: str) -> SSOLoginResult:
-	"""The caller's own session as ``post_staff_api`` tokens: the bearer of ``Authorization``
-	and the ``X-CSRF-Token`` header. Raises StaffAPIError ``unauthorized`` when either is missing."""
-	scheme, _sep, access_token = (frappe.get_request_header("Authorization") or "").strip().partition(" ")
-	csrf_token = (frappe.get_request_header("X-CSRF-Token") or "").strip()
-	if scheme.lower() != "bearer" or not access_token.strip() or not csrf_token:
-		raise StaffAPIError(f"Missing Bearer Authorization or X-CSRF-Token ({action})", kind="unauthorized")
-	return SSOLoginResult(access_token=access_token.strip(), csrf_token=csrf_token, user={})
+def _post_staff(target: _Target, path: str, request_payload: dict, action: str, **pagination):
+	"""One staff-envelope POST with the caller's session; returns ``response_payload``.
 
-
-def _post_staff(target: _Target, path: str, request_payload: dict, action: str):
-	"""One staff-envelope POST with the caller's session; returns ``response_payload``."""
+	``pagination`` (``page_size``, ``filter_by``) is passed to ``post_staff_api``.
+	"""
 	action = f"{action} on {target.label}"
 	return post_staff_api(
 		f"{target.base_url}{path}",
 		request_payload,
-		tokens=_caller_tokens(action),
+		tokens=caller_tokens(action),
 		action=action,
+		**pagination,
 	)
