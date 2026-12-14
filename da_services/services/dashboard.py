@@ -26,7 +26,7 @@ from frappe import _
 from frappe.utils import add_days, cint, get_datetime, getdate, now_datetime
 
 from da_services.da_services.doctype.da_visit.da_visit import COMPLETE, PLANNED_STATES
-from da_services.services import assignments, da_service, gatherings, tasks, visits
+from da_services.services import assignments, da_service, gatherings, geo, tasks, visits
 from da_services.services import constants as C
 from da_services.services.da_lookup import get_da_reference
 
@@ -217,7 +217,7 @@ def resolve_supervisor_woreda(woreda: str | None = None) -> str:
 
 def _area_name(code: str) -> str:
 	name = frappe.db.get_value("DA Administrative Area", code, "name_en")
-	return name or code
+	return name or geo.display_name("DA Woreda", code) or code
 
 
 def _parse_range(from_date, to_date) -> tuple:
@@ -445,7 +445,7 @@ def woreda_health(
 	from_d, to_d = _parse_range(from_date, to_date)
 	page_limit, page_start = _parse_page(limit, start)
 
-	kebeles = assignments.areas(level="Kebele", parent=woreda_code)
+	kebeles = assignments.kebeles_of(woreda_code)
 	kebele_codes = [k["code"] for k in kebeles]
 	allowed = set(kebele_codes)
 	if kebele:

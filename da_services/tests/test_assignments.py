@@ -172,6 +172,23 @@ class TestAssignments(IntegrationTestCase):
 			{"kebeles": 3, "full": 1, "uncovered": 1, "flagged": 0, "agent_on_leave": 1},
 		)
 
+	def test_coverage_of_a_woreda_known_only_to_the_geo_masters(self):
+		"""ET04-W09 is in DA Woreda (geo_master_sync) but not in DA Administrative Area."""
+		self.assertFalse(frappe.db.exists("DA Administrative Area", "ET04-W09"))
+		frappe.set_user(EXEC)
+		out = api.coverage(woreda="ET04-W09")
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(
+			[(k["kebele"], k["kebele_name"]) for k in out["data"]["kebeles"]],
+			[("ET04-W09-K01", "Kebele 09-01")],
+		)
+		self.assertEqual(out["data"]["summary"]["kebeles"], 1)
+
+	def test_coverage_rejects_a_woreda_no_master_knows(self):
+		frappe.set_user(EXEC)
+		out = api.coverage(woreda="ET99-W99")
+		self.assertEqual((out["status"], out["code"]), ("error", "VALIDATION_ERROR"), out)
+
 	# -- assign (service, used by seed_demo) ------------------------------------------------
 
 	def test_coordinates_are_validated(self):

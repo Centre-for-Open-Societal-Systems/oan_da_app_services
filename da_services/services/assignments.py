@@ -40,6 +40,7 @@ from da_services.integrations.da_registry.client import (
 )
 from da_services.integrations.da_registry.schemas import DAReference
 from da_services.services import constants as C
+from da_services.services import geo
 from da_services.utils import geofence
 from da_services.utils.permissions import require_permission
 
@@ -90,6 +91,15 @@ def areas(*, level: str | None = None, parent: str | None = None, q: str | None 
 	)
 
 
+def kebeles_of(woreda: str) -> list[dict]:
+	"""Active Kebeles of a Woreda, in the shape `areas` returns.
+
+	DA Administrative Area is filled only where it was seeded; a Woreda that reached this
+	site through geo_master_sync has its Kebeles in DA Kebele, so fall back to that.
+	"""
+	return areas(level="Kebele", parent=woreda) or geo.list_masters(level="kebele", parent=woreda)
+
+
 def _area_names(codes: set[str]) -> dict[str, str]:
 	codes = {c for c in codes if c}
 	if not codes:
@@ -97,7 +107,12 @@ def _area_names(codes: set[str]) -> dict[str, str]:
 	rows = frappe.get_all(
 		"DA Administrative Area", filters={"name": ("in", list(codes))}, fields=["name", "name_en"]
 	)
-	return {r.name: r.name_en for r in rows}
+	names = {r.name: r.name_en for r in rows if r.name_en}
+	missing = codes - set(names)
+	if missing:
+		# Kebeles that exist only in the synced geo masters.
+		names.update(geo.display_names("DA Kebele", missing))
+	return names
 
 
 # -- rows ---------------------------------------------------------------------------
@@ -184,8 +199,9 @@ def _resolve_officer_scope(woreda: str | None) -> tuple[str | None, str | None]:
 	"""(woreda, region) to list: the Woreda asked for. Required."""
 	if not woreda:
 		frappe.throw(_("woreda is required."), frappe.ValidationError)
-	tree = ancestors_of(woreda)
-	if tree["woreda"] != woreda:
+	# A Woreda is known when either store has it: DA Administrative Area (seeded) or the
+	# DA Woreda master that geo_master_sync fills and that User scopes link to.
+	if ancestors_of(woreda)["woreda"] != woreda and not geo.link_if_exists("DA Woreda", woreda):
 		frappe.throw(_("{0} is not a Woreda in the administrative area master.").format(woreda))
 	return woreda, None
 
@@ -248,7 +264,7 @@ def coverage(*, woreda: str | None = None) -> dict:
 	if not woreda:
 		frappe.throw(_("woreda is required for coverage."), frappe.ValidationError)
 	rows, _total, _summary = list_assignments(woreda=woreda, limit=500)
-	kebeles = areas(level="Kebele", parent=woreda)
+	kebeles = kebeles_of(woreda)
 	by_kebele: dict[str, list[dict]] = {}
 	flagged_targets: set[str] = set()
 	for r in rows:
