@@ -70,6 +70,36 @@ def required_setting_value(value: str | None, label: str) -> str:
 	return value
 
 
+def caller_credentials() -> tuple[str | None, str | None]:
+	"""The caller's ``(bearer_token, csrf_token)`` from the request headers, ``None`` for each one missing.
+
+	``bearer_token`` is the token of an ``Authorization: Bearer <token>`` header, without the
+	scheme; any other scheme counts as missing. ``csrf_token`` is the ``X-CSRF-Token`` header.
+	Outside a request (a job, a test) both are ``None``. It only reads: each caller decides how
+	a missing value is answered.
+	"""
+	try:
+		auth = frappe.get_request_header("Authorization") or ""
+		csrf = frappe.get_request_header("X-CSRF-Token") or ""
+	except AttributeError, RuntimeError:  # no bound request
+		return None, None
+	scheme, _sep, token = str(auth).strip().partition(" ")
+	token = token.strip() if scheme.lower() == "bearer" else ""
+	return token or None, str(csrf).strip() or None
+
+
+def caller_tokens(action: str) -> SSOLoginResult:
+	"""The caller's own session (``access_token``, ``csrf_token``), for forwarding to another service.
+
+	Raises StaffAPIError ``unauthorized`` when the Bearer token or the CSRF token is missing, before
+	any outside call. Callers map it with the rest of their StaffAPIError kinds.
+	"""
+	access_token, csrf_token = caller_credentials()
+	if not access_token or not csrf_token:
+		raise StaffAPIError(f"Missing Bearer Authorization or X-CSRF-Token ({action})", kind="unauthorized")
+	return SSOLoginResult(access_token=access_token, csrf_token=csrf_token, user={})
+
+
 def sync_account_login(*, also_required: dict[str, str | None] | None = None, login=None) -> SSOLoginResult:
 	"""Sign in the Master Data Sync account of DA Services Settings; returns its tokens.
 
@@ -102,9 +132,13 @@ def post_staff_api(
 	tokens: SSOLoginResult,
 	action: str,
 	page_size: int = 5,
+	filter_by: dict | str = "",
 	timeout: int = 20,
 ):
 	"""One staff-envelope POST to ``url``; returns ``response_body.response_payload``.
+
+	``page_size`` and ``filter_by`` go into ``pagination_request`` (``filter_by`` is ``""`` unless
+	a call needs an object).
 
 	Raises StaffAPIError: ``unauthorized`` for HTTP 401/403, ``unavailable`` when the
 	server cannot be reached or answers 5xx, ``rejected`` for anything else that is not a
@@ -124,7 +158,7 @@ def post_staff_api(
 				"page_size": page_size,
 				"search_text": "",
 				"sort_by": "",
-				"filter_by": "",
+				"filter_by": filter_by,
 			},
 		},
 	}

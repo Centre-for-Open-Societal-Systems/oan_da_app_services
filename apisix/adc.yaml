@@ -460,6 +460,7 @@ services:
     - /v1/da-services/farmers/registrations/:submission_id
     - /v1/da-services/gatherings
     - /v1/da-services/gatherings/:gathering_id
+    - /v1/da-services/get_all_intake_forms
     - /v1/da-services/get_master_data
     - /v1/da-services/grievances
     - /v1/da-services/grievances/:ticket_id
