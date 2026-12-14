@@ -11,7 +11,12 @@ from urllib.parse import quote
 import frappe
 import requests
 
-from da_services.services.utils import SETTINGS_DOCTYPE, StaffAPIError, base_url_from_domain
+from da_services.services.utils import (
+	SETTINGS_DOCTYPE,
+	StaffAPIError,
+	base_url_from_domain,
+	caller_credentials,
+)
 
 DEFAULT_TIMEOUT = 20
 LOAN_APPLICATIONS_PATH = "/v1/loan-applications"
@@ -52,9 +57,10 @@ class HttpA2CClient:
 		return self.get(path)
 
 	def get(self, path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
-		auth = (frappe.get_request_header("Authorization") or "").strip()
-		if not auth:
+		token = caller_credentials()[0]
+		if not token:
 			raise A2CError("Missing Authorization header", status_code=401)
+		auth = f"Bearer {token}"
 
 		try:
 			response = requests.get(

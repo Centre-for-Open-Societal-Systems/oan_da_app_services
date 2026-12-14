@@ -38,7 +38,7 @@ from werkzeug.wrappers import Response
 
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields
-from da_services.api.v1.master import _forwarded_credentials, _positive_int
+from da_services.api.v1.master import _positive_int
 from da_services.integrations import da_farmer_registry
 from da_services.integrations.farmer_registry import get_farmer_registry_client
 from da_services.integrations.farmer_registry.client import (
@@ -49,7 +49,7 @@ from da_services.integrations.farmer_registry.schemas import FarmerRegistrationF
 from da_services.services import constants as C
 from da_services.services import farmers
 from da_services.services import visits as visit_svc
-from da_services.services.utils import apply_geo_user_permissions
+from da_services.services.utils import StaffAPIError, apply_geo_user_permissions, caller_tokens
 
 _REGISTRY_UNAVAILABLE = _("Farmer Registry is unavailable. Try again shortly.")
 
@@ -88,14 +88,13 @@ def list_farmers(**kwargs):
 		frappe.throw(_("filter_by must be an object."), frappe.ValidationError)
 	filter_by = apply_geo_user_permissions(filter_by)
 	search_text = str(b.get("search_text") or "").strip()
-	token, csrf = _forwarded_credentials()
-
 	try:
-		client = da_farmer_registry.client_from_settings(token, csrf)
+		tokens = caller_tokens("search the Farmer Registry")
+		client = da_farmer_registry.client_from_settings(tokens.access_token, tokens.csrf_token)
 		payload, pagination = client.search_in_a_register(
 			current_page=current_page, page_size=page_size, filter_by=filter_by, search_text=search_text
 		)
-	except da_farmer_registry.FarmerRegistryError as exc:
+	except (da_farmer_registry.FarmerRegistryError, StaffAPIError) as exc:
 		return _registry_failure(exc, "Farmer Registry search failed")
 
 	return success_response(data=payload, meta=pagination)
@@ -118,10 +117,12 @@ def get_farmer_details(internal_id: str):
 	404 when the registry has no such record.
 	"""
 	internal_id = _internal_id(internal_id)
-	token, csrf = _forwarded_credentials()
 	try:
-		payload = da_farmer_registry.client_from_settings(token, csrf).get_subject_record(internal_id)
-	except da_farmer_registry.FarmerRegistryError as exc:
+		tokens = caller_tokens("read a farmer")
+		payload = da_farmer_registry.client_from_settings(
+			tokens.access_token, tokens.csrf_token
+		).get_subject_record(internal_id)
+	except (da_farmer_registry.FarmerRegistryError, StaffAPIError) as exc:
 		return _registry_failure(exc, "Farmer Registry get_subject_record failed")
 	if not payload:
 		frappe.throw(_("Farmer {0} not found.").format(internal_id), frappe.DoesNotExistError)
@@ -146,12 +147,12 @@ def get_farmer_land_details(internal_id: str):
 	as ``meta``, both with the registry's own keys. A farmer with no land has no records.
 	"""
 	internal_id = _internal_id(internal_id)
-	token, csrf = _forwarded_credentials()
 	try:
-		payload, pagination = da_farmer_registry.client_from_settings(token, csrf).get_tab_records(
-			internal_id, da_farmer_registry.LAND_TAB_ID
-		)
-	except da_farmer_registry.FarmerRegistryError as exc:
+		tokens = caller_tokens("read a farmer's land")
+		payload, pagination = da_farmer_registry.client_from_settings(
+			tokens.access_token, tokens.csrf_token
+		).get_tab_records(internal_id, da_farmer_registry.LAND_TAB_ID)
+	except (da_farmer_registry.FarmerRegistryError, StaffAPIError) as exc:
 		return _registry_failure(exc, "Farmer Registry get_tab_records failed")
 	return success_response(data=payload or [], meta=pagination)
 
@@ -163,7 +164,7 @@ def _internal_id(internal_id: str) -> str:
 	return internal_id
 
 
-def _registry_failure(exc: da_farmer_registry.FarmerRegistryError, title: str):
+def _registry_failure(exc: da_farmer_registry.FarmerRegistryError | StaffAPIError, title: str):
 	"""The error answer for a failed registry call: a stable message and status per kind."""
 	status, code = _SEARCH_ERRORS.get(exc.kind, _SEARCH_ERRORS["rejected"])
 	# The message can name internal hosts; log it, return a stable one.

@@ -82,6 +82,99 @@
       ]
     },
     {
+      "name": "List intake forms of the registry",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrf_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/da-services/get_all_intake_forms?form_name={{form_name}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "da-services",
+            "get_all_intake_forms"
+          ],
+          "query": [
+            {
+              "key": "form_name",
+              "value": "{{form_name}}"
+            }
+          ]
+        },
+        "description": "GET /get_all_intake_forms?form_name=livestock|cropsown. One staff call: POST {domain}/intake-form-metadata/get_all_intake_forms with register_id = Settings livestock_registry_register_id or crop_registry_register_id, page_size 100. data is the staff response_payload unchanged; take a form_id from it."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Intake forms return 200\", function () { pm.response.to.have.status(200); });",
+              "pm.test(\"Returns the registry forms\", function () { pm.expect((pm.response.json() || {}).data).to.exist; });"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Livestock intake form (shortened)",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name={{form_name}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "registry_intake_form"
+              ],
+              "query": [
+                {
+                  "key": "form_name",
+                  "value": "{{form_name}}"
+                }
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"form_name\": \"livestock\",\n    \"register_id\": \"997676d3-7008-59f9-b23e-613ad79bbb08\",\n    \"form_id\": \"e92e8be1-207f-518e-99c2-8bc21cc1f112\",\n    \"intake_form\": {\n      \"form_id\": \"e92e8be1-207f-518e-99c2-8bc21cc1f112\",\n      \"tabs\": [\n        \"...\"\n      ]\n    }\n  }\n}"
+        }
+      ]
+    },
+    {
       "name": "Read Livestock intake form",
       "request": {
         "method": "GET",
@@ -96,7 +189,7 @@
           }
         ],
         "url": {
-          "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name={{form_name}}",
+          "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name={{form_name}}&form_id={{form_id}}",
           "host": [
             "{{base_url}}"
           ],
@@ -110,10 +203,14 @@
             {
               "key": "form_name",
               "value": "{{form_name}}"
+            },
+            {
+              "key": "form_id",
+              "value": "{{form_id}}"
             }
           ]
         },
-        "description": "GET /registry_intake_form?form_name=livestock. One staff call: POST {livestock_registry_domain}/intake-form-metadata/render_intake_form with form_id = Settings livestock_registry_form_register_id. data.intake_form is the staff response_payload; every code-list source (\"service\": \"attributes\") is pointed at get_master_data: service get_master_data, params {page_size, data_type: attribute, attribute_id}, valueKey value_id."
+        "description": "GET /registry_intake_form?form_name=livestock. One staff call: POST {livestock_registry_domain}/intake-form-metadata/render_intake_form with the form_id sent in the query. data.intake_form is the staff response_payload; every code-list source (\"service\": \"attributes\") is pointed at get_master_data: service get_master_data, params {page_size, data_type: attribute, attribute_id}, valueKey value_id."
       },
       "event": [
         {
@@ -125,6 +222,110 @@
               "const data = (pm.response.json() || {}).data || {};",
               "pm.test(\"Returns the Settings ids and the rendered form\", function () {",
               "    pm.expect(data.form_name).to.eql(pm.variables.get(\"form_name\"));",
+              "    pm.expect(data.register_id, \"data.register_id\").to.be.a(\"string\").and.not.empty;",
+              "    pm.expect(data.form_id, \"data.form_id\").to.be.a(\"string\").and.not.empty;",
+              "    pm.expect(data.intake_form, \"data.intake_form\").to.be.an(\"object\");",
+              "    pm.expect(data.intake_form.tabs, \"data.intake_form.tabs\").to.be.an(\"array\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Livestock intake form (shortened)",
+          "originalRequest": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name={{form_name}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "registry_intake_form"
+              ],
+              "query": [
+                {
+                  "key": "form_name",
+                  "value": "{{form_name}}"
+                }
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"form_name\": \"livestock\",\n    \"register_id\": \"997676d3-7008-59f9-b23e-613ad79bbb08\",\n    \"form_id\": \"e92e8be1-207f-518e-99c2-8bc21cc1f112\",\n    \"intake_form\": {\n      \"form_id\": \"e92e8be1-207f-518e-99c2-8bc21cc1f112\",\n      \"tabs\": [\n        \"...\"\n      ]\n    }\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Read Crop Sown intake form",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrf_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name=cropsown&form_id={{crop_form_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "da-services",
+            "registry_intake_form"
+          ],
+          "query": [
+            {
+              "key": "form_name",
+              "value": "cropsown"
+            },
+            {
+              "key": "form_id",
+              "value": "{{crop_form_id}}"
+            }
+          ]
+        },
+        "description": "GET /registry_intake_form?form_name=cropsown. One staff call: POST {crop_registry_domain}/intake-form-metadata/render_intake_form with the form_id sent in the query; register_id is Settings crop_registry_register_id. Code-list sources are pointed at get_master_data as for livestock."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Intake form returns 200\", function () { pm.response.to.have.status(200); });",
+              "const data = (pm.response.json() || {}).data || {};",
+              "pm.test(\"Returns the Settings ids and the rendered form\", function () {",
+              "    pm.expect(data.form_name).to.eql(\"cropsown\");",
               "    pm.expect(data.register_id, \"data.register_id\").to.be.a(\"string\").and.not.empty;",
               "    pm.expect(data.form_id, \"data.form_id\").to.be.a(\"string\").and.not.empty;",
               "    pm.expect(data.intake_form, \"data.intake_form\").to.be.an(\"object\");",
@@ -196,7 +397,7 @@
           }
         ],
         "url": {
-          "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name=unknown",
+          "raw": "{{base_url}}/api/v1/da-services/registry_intake_form?form_name=unknown&form_id={{form_id}}",
           "host": [
             "{{base_url}}"
           ],
@@ -210,6 +411,10 @@
             {
               "key": "form_name",
               "value": "unknown"
+            },
+            {
+              "key": "form_id",
+              "value": "{{form_id}}"
             }
           ]
         },
@@ -296,7 +501,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"form_name\": \"{{form_name}}\",\n  \"submission_id\": null,\n  \"section_id\": \"livestock_farmer_lookup\",\n  \"section_register_id\": \"{{register_id}}\",\n  \"section_payload\": [\n    {\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"fayda_id\": \"{{fayda_id}}\"\n    }\n  ]\n}",
+          "raw": "{\n  \"form_name\": \"{{form_name}}\",\n  \"form_id\": \"{{form_id}}\",\n  \"submission_id\": null,\n  \"section_id\": \"livestock_farmer_lookup\",\n  \"section_register_id\": \"{{register_id}}\",\n  \"section_payload\": [\n    {\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"fayda_id\": \"{{fayda_id}}\"\n    }\n  ]\n}",
           "options": {
             "raw": {
               "language": "json"

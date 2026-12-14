@@ -16,7 +16,12 @@ import frappe
 import requests
 from frappe.utils import cint
 
-from da_services.services.utils import SETTINGS_DOCTYPE, StaffAPIError, base_url_from_domain
+from da_services.services.utils import (
+	SETTINGS_DOCTYPE,
+	StaffAPIError,
+	base_url_from_domain,
+	caller_credentials,
+)
 
 from .mapper import (
 	error_text,
@@ -210,9 +215,9 @@ class HttpGrievanceClient(GrievanceClient):
 		if json_body is not None:
 			headers["Content-Type"] = "application/json"
 		if auth:
-			raw = (frappe.get_request_header("Authorization") or "").strip()
-			if raw:
-				headers["Authorization"] = raw
+			token = caller_credentials()[0]
+			if token:
+				headers["Authorization"] = f"Bearer {token}"
 
 		try:
 			return requests.request(
