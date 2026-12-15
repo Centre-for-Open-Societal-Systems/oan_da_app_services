@@ -19,6 +19,9 @@ AGENT_A = "cmp-agent-a@da.local"
 AGENT_B = "cmp-agent-b@da.local"
 DA_POS = "ZZTEST-CMP-DA"
 USERS = (ADMIN, SUP, DA1, AGENT_A, AGENT_B)
+CMP_USERNAMES = ("CMP-DA-A", "CMP-DA-B")
+# Shared kebele farmer_count values restored after suite (setUp commits pins).
+_SAVED_KEBELE_FARMER_COUNTS: dict[str, int] | None = None
 
 
 def _user(email, roles):
@@ -35,18 +38,55 @@ def _user(email, roles):
 	return email
 
 
-def _cleanup():
-	frappe.db.delete("User Permission", {"user": ("in", USERS)})
+def _clear_cmp_usernames():
+	"""Drop CMP-DA-* usernames from any User so they cannot leak into my-team queries."""
+	for username in CMP_USERNAMES:
+		for name in frappe.get_all("User", filters={"username": username}, pluck="name"):
+			frappe.db.set_value("User", name, "username", None, update_modified=False)
 	for user in USERS:
-		if frappe.db.exists("DA Hierarchy", user):
-			frappe.delete_doc("DA Hierarchy", user, ignore_permissions=True, force=True)
+		if frappe.db.exists("User", user):
+			frappe.db.set_value("User", user, "username", None, update_modified=False)
+
+
+def _delete_hierarchy_rows(*, user_in=None, designation=None):
+	filters = {}
+	if user_in is not None:
+		filters["user"] = ("in", user_in)
+	if designation is not None:
+		filters["designation"] = designation
+	if not filters:
+		return
+	for name in frappe.get_all("DA Hierarchy", filters=filters, pluck="name", order_by="lft desc"):
+		frappe.delete_doc("DA Hierarchy", name, ignore_permissions=True, force=True)
+
+
+def _restore_kebele_farmer_counts():
+	global _SAVED_KEBELE_FARMER_COUNTS
+	if _SAVED_KEBELE_FARMER_COUNTS is None:
+		return
+	for name, count in _SAVED_KEBELE_FARMER_COUNTS.items():
+		if frappe.db.exists("DA Kebele", name):
+			frappe.db.set_value("DA Kebele", name, "farmer_count", count, update_modified=False)
+	_SAVED_KEBELE_FARMER_COUNTS = None
+
+
+def _cleanup():
+	"""Remove only this suite's rows. Commit so cleanup survives setUp's commit."""
+	_clear_cmp_usernames()
+	frappe.db.delete("User Permission", {"user": ("in", USERS)})
+	_delete_hierarchy_rows(user_in=USERS)
+	_delete_hierarchy_rows(designation=DA_POS)
+	for user in USERS:
 		if frappe.db.exists("User", user):
 			frappe.delete_doc("User", user, ignore_permissions=True, force=True)
 	frappe.db.delete("DA Position", {"name": DA_POS})
+	_restore_kebele_farmer_counts()
+	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 
 class TestDashboardComparison(IntegrationTestCase):
 	def setUp(self):
+		global _SAVED_KEBELE_FARMER_COUNTS
 		frappe.set_user("Administrator")
 		ensure_geo_masters()
 		ensure_root()
@@ -106,6 +146,14 @@ class TestDashboardComparison(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 
 		# Pin farmer counts on two kebeles (and zero others in this woreda for stable asserts).
+		_SAVED_KEBELE_FARMER_COUNTS = {
+			row.name: int(row.farmer_count or 0)
+			for row in frappe.get_all(
+				"DA Kebele",
+				filters={"woreda": "ET04-W01", "name": ("!=", C.NOT_ASSIGNED_KEBELE)},
+				fields=["name", "farmer_count"],
+			)
+		}
 		frappe.db.set_value(
 			"DA Kebele",
 			{"woreda": "ET04-W01", "name": ("!=", C.NOT_ASSIGNED_KEBELE)},
