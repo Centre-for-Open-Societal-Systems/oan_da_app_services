@@ -387,6 +387,8 @@ def da_registry_settings(
 		doc = frappe.get_single("DA Services Settings")
 		doc.update(vals)
 		doc.save(ignore_permissions=True)
+		# get_config() uses get_cached_doc(Settings); clear so domain/register/tab are visible.
+		frappe.clear_cache(doctype="DA Services Settings")
 
 	def save_config(scalars: dict, *, reset_sections: bool = True):
 		if not frappe.db.exists("DocType", "DA Registry Config"):

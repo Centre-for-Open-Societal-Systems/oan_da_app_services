@@ -233,6 +233,10 @@ class FakeRegistry:
 class TestHttpDARegistryClient(IntegrationTestCase):
 	def setUp(self):
 		frappe.cache.delete_keys("da_registry:")
+		# Mapper section_id() reads Desk Config via get_config() (Settings host + sections).
+		cm = da_registry_settings(BASE, DEFAULT_REGISTER_ID)
+		cm.__enter__()
+		self.addCleanup(cm.__exit__, None, None, None)
 		self.registry = FakeRegistry(
 			[
 				_record("DA-3821981536", "rec-1"),
@@ -782,6 +786,10 @@ class TestUserTokenPassthrough(IntegrationTestCase):
 
 	def setUp(self):
 		frappe.cache.delete_keys("da_registry:")
+		# Push paths resolve section ids from Desk Config / Settings.
+		cm = da_registry_settings(BASE, DEFAULT_REGISTER_ID)
+		cm.__enter__()
+		self.addCleanup(cm.__exit__, None, None, None)
 		self.registry = FakeRegistry([_record("DA-3821981536", "rec-1")])
 		patcher = patch.object(http_mod.requests, "post", side_effect=self.registry)
 		patcher.start()

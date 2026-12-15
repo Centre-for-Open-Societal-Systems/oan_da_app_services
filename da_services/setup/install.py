@@ -126,8 +126,30 @@ def before_tests():
 
 
 def seed_da_registry_config_for_tests():
-	"""Fill Desk DA Registry Config buckets/sections so mapper/http resolvers work under tests."""
+	"""Fill Settings host + Config buckets/sections so ``get_config()`` works under tests.
+
+	``get_config()`` reads domain/register/tab from DA Services Settings and buckets/sections
+	from DA Registry Config. CI sites start with blank Settings, so mapper ``section_id()``
+	and Approve sync fail closed without this seed.
+	"""
+	settings_defaults = {
+		"da_registry_domain": "https://staff-da.example",
+		"da_registry_form_register_id": "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90",
+		"da_registry_tab_id": "da_details_tab",
+	}
+	if frappe.db.exists("DocType", "DA Services Settings"):
+		settings = frappe.get_single("DA Services Settings")
+		settings_changed = False
+		for field, value in settings_defaults.items():
+			if not str(settings.get(field) or "").strip():
+				settings.set(field, value)
+				settings_changed = True
+		if settings_changed:
+			settings.save(ignore_permissions=True)
+			frappe.clear_cache(doctype="DA Services Settings")
+
 	if not frappe.db.exists("DocType", "DA Registry Config"):
+		frappe.db.commit()
 		return
 
 	doc = frappe.get_single("DA Registry Config")
@@ -154,7 +176,8 @@ def seed_da_registry_config_for_tests():
 		changed = True
 	if changed:
 		doc.save(ignore_permissions=True)
-		frappe.db.commit()
+		frappe.clear_cache(doctype="DA Registry Config")
+	frappe.db.commit()
 
 
 def seed_roles():

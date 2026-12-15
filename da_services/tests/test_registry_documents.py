@@ -8,7 +8,7 @@ from da_services.services import registry_documents as svc
 from da_services.services.da_registry_config import DARegistryConfigValues, SectionRow
 from da_services.services.utils import StaffAPIError
 from da_services.tests.da_registry_mock import MockDARegistryClient
-from da_services.tests.fixtures import staff_request
+from da_services.tests.fixtures import da_registry_settings, staff_request
 
 
 class TestRegistryDocuments(IntegrationTestCase):
@@ -43,10 +43,11 @@ class TestDARegistryConfigSections(IntegrationTestCase):
 		frappe.set_user("Administrator")
 
 	def test_required_section_keys_resolve_from_child_table(self):
-		values = cfg.get_config()
-		self.assertEqual(cfg.section_id(cfg.SEC_SERVICE, values), "da_service_section_02")
-		self.assertTrue(cfg.section_register_id(cfg.SEC_QUALIFICATION, values))
-		self.assertTrue(cfg.section_register_id(cfg.SEC_DEPENDENT, values))
+		with da_registry_settings("https://staff-da.example", "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"):
+			values = cfg.get_config()
+			self.assertEqual(cfg.section_id(cfg.SEC_SERVICE, values), "da_service_section_02")
+			self.assertTrue(cfg.section_register_id(cfg.SEC_QUALIFICATION, values))
+			self.assertTrue(cfg.section_register_id(cfg.SEC_DEPENDENT, values))
 
 	def test_missing_section_key_fails_closed(self):
 		empty = DARegistryConfigValues(

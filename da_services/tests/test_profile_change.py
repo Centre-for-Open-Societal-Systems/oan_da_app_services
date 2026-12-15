@@ -31,6 +31,7 @@ from da_services.services import profile_fields
 from da_services.tests.da_registry_mock import MockDARegistryClient
 from da_services.tests.fixtures import (
 	as_user,
+	da_registry_settings,
 	ensure_doctype_schema,
 	ensure_geo_masters,
 	set_da_registry_id,
@@ -129,6 +130,10 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			self.skipTest(f"Fixture DA-IDs {TEST_DAS} are bound to other users here; run on a test site.")
 		_clean()
 		MockDARegistryClient.reset()
+		# Approve sync builds registry payloads via mapper section_id() → get_config().
+		cm = da_registry_settings("https://staff-da.example", "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90")
+		cm.__enter__()
+		self.addCleanup(cm.__exit__, None, None, None)
 		# A Woreda scope becomes the User Permission that _supervises reads, so the masters the
 		# scope links to must exist before the grants are created.
 		ensure_geo_masters()
