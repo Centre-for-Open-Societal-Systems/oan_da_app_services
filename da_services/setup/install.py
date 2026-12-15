@@ -126,26 +126,19 @@ def before_tests():
 
 
 def seed_da_registry_config_for_tests():
-	"""Fill Desk DA Registry Config so mapper/http resolvers work under tests."""
+	"""Fill Desk DA Registry Config buckets/sections so mapper/http resolvers work under tests."""
 	if not frappe.db.exists("DocType", "DA Registry Config"):
 		return
 
 	doc = frappe.get_single("DA Registry Config")
 	changed = False
 	defaults = {
-		"domain": "https://staff-da-registry.development.oanstaging.com",
-		"timeout_seconds": 10,
-		"form_register_id": "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90",
-		"tab_id": "da_details_tab",
 		"document_bucket": "documents",
 		"import_bucket": "import-files",
 	}
 	for field, value in defaults.items():
 		current = doc.get(field)
-		empty = not str(current or "").strip() if isinstance(value, str) else current in (None, "")
-		# Replace the unreachable unit-test placeholder host with the live staging domain.
-		stale_test_host = field == "domain" and "staff-da-registry.test.local" in str(current or "")
-		if empty or stale_test_host:
+		if not str(current or "").strip():
 			doc.set(field, value)
 			changed = True
 	if not doc.get("sections"):

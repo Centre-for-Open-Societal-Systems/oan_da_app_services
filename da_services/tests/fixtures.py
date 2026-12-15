@@ -363,10 +363,10 @@ def cleanup_test_rows(
 def da_registry_settings(
 	domain: str | None, register_id: str | None, tab_id: str | None = "da_details_tab", **more
 ):
-	"""Name the DA Registry in DA Services Settings and DA Registry Config for the block.
+	"""Name the DA Registry in DA Services Settings (host) and Config (buckets/sections).
 
-	HTTP client reads Config first (with Settings fallback for domain/register/tab).
-	``more`` sets other DA Services Settings fields by fieldname. Optional
+	HTTP client reads host/register/tab/timeout from Settings; buckets and section rows
+	from DA Registry Config. ``more`` sets other Settings fields by fieldname. Optional
 	``document_bucket`` / ``import_bucket`` override Config upload API buckets.
 	"""
 	document_bucket = more.pop("document_bucket", "documents")
@@ -379,14 +379,9 @@ def da_registry_settings(
 	}
 
 	config_scalars = {
-		"domain": domain,
-		"form_register_id": register_id,
-		"tab_id": tab_id,
 		"document_bucket": document_bucket,
 		"import_bucket": import_bucket,
 	}
-	if more.get("da_registry_timeout_seconds") is not None:
-		config_scalars["timeout_seconds"] = more["da_registry_timeout_seconds"]
 
 	def save_settings(vals):
 		doc = frappe.get_single("DA Services Settings")

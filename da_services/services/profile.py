@@ -1084,23 +1084,6 @@ def _mark_sync_accepted(
 	)
 
 
-def _persist_sync_fields(doc) -> None:
-	"""Write approve-sync fields without changing modified (bulk pre-sync before workflow)."""
-	doc.db_set(
-		{
-			"registry_sync_state": doc.registry_sync_state,
-			"registry_reference": doc.registry_reference,
-			"registry_error": doc.registry_error,
-			"registry_error_code": doc.registry_error_code,
-			"push_attempts": doc.push_attempts,
-			"last_push_at": doc.last_push_at,
-			"uploaded_document_id": doc.uploaded_document_id,
-			"applied_at": doc.applied_at,
-		},
-		update_modified=False,
-	)
-
-
 def sync_approved_change(doc, *, client=None) -> None:
 	"""Push this PCR to the DA Registry. Call only on Pending→Approved before save.
 
@@ -1116,79 +1099,6 @@ def sync_approved_change(doc, *, client=None) -> None:
 		_run_approve_sync(doc, client)
 	except Exception as exc:
 		_block_approve_on_sync_error(doc, exc)
-
-
-def presync_pcr_approves(names: list[str], *, client=None) -> dict[str, Exception]:
-	"""Parallel registry HTTP push for bulk PCR Approve; persist Accepted before workflow.
-
-	Builds payloads on this thread (DB / session), pushes over HTTP in a pool (credentials
-	resolved here first), then persists Accepted + reference on success. Failures are not
-	written; the PCR stays Pending for ``apply_bulk_action`` to list in ``failed``.
-
-	Returns ``{name: exception}`` for rows that did not sync. Already-Accepted names are skipped.
-	"""
-	from concurrent.futures import ThreadPoolExecutor
-
-	names = [n for n in names if n]
-	if not names:
-		return {}
-
-	client = client or get_client()
-	# Resolve FE Bearer + CSRF on this request thread; workers reuse the cached pair.
-	creds = getattr(client, "_credentials", None)
-	if callable(creds):
-		creds()
-
-	pending: list[tuple[str, object]] = []
-	failed: dict[str, Exception] = {}
-	for name in names:
-		doc = frappe.get_doc(DOCTYPE, name)
-		if (doc.get("registry_sync_state") or "") == "Accepted":
-			continue
-		try:
-			job = _prepare_approve_push(doc, client)
-		except Exception as exc:
-			failed[name] = exc
-			continue
-		if job is None:
-			_persist_sync_fields(doc)
-			continue
-		pending.append((name, job))
-
-	if not pending:
-		return failed
-
-	workers = min(8, len(pending))
-
-	def _push(item: tuple[str, object]):
-		name, job = item
-		kind, payload = job
-		try:
-			if kind == "profile":
-				return name, client.push_profile_update(payload), None
-			return name, client.push_section_change(payload), None
-		except Exception as exc:
-			return name, None, exc
-
-	with ThreadPoolExecutor(max_workers=workers) as pool:
-		outcomes = list(pool.map(_push, pending))
-
-	for name, result, exc in outcomes:
-		if exc is not None:
-			failed[name] = exc
-			continue
-		doc = frappe.get_doc(DOCTYPE, name)
-		document_id = _document_id_from_doc(doc)
-		if not result.accepted:
-			failed[name] = DARegistryError(
-				result.message or str(REGISTRY_SYNC_UNABLE), code=result.error_code
-			)
-			continue
-		doc.push_attempts = int(doc.push_attempts or 0) + 1
-		doc.last_push_at = now_datetime()
-		_mark_sync_accepted(doc, result.external_reference or "", document_id)
-		_persist_sync_fields(doc)
-	return failed
 
 
 def _prepare_approve_push(doc, client):

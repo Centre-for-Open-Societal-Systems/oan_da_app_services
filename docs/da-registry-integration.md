@@ -2,20 +2,20 @@
 
 DA Services does not own the DA register. A DA's own profile, the agent lists, profile changes and the bulk import go through the DA Registry staff host. Unlike Farmer and Crop Sown, the DA Registry is called **with the signed-in user's own staff IAM token**: DA Services checks its RBAC first, then forwards the user's bearer and CSRF value. The registry's own roles and audit apply to the real user.
 
-Code: `da_services/integrations/da_registry/` (`client.py` interface, `http.py`, `mapper.py` for every registry field name). Host / register / tab / section ids: Desk **DA Registry Config**. Intake/import and Master Data: **DA Services Settings**. The envelope sender is `da-services` on every site (`constants.SENDER_APP`).
+Code: `da_services/integrations/da_registry/` (`client.py` interface, `http.py`, `mapper.py` for every registry field name). Host / register / tab / timeout: Desk **DA Services Settings**. Document/import buckets and section ids: Desk **DA Registry Config**. Intake/import and Master Data: **DA Services Settings**. The envelope sender is `da-services` on every site (`constants.SENDER_APP`).
 
 ## Identity
 
-Where the registry is, and which register holds the DAs, is read from Desk **DA Registry Config**: Domain, Form Register ID, Tab ID (`da_details_tab`), Document Bucket, Import Bucket, and a **Sections** child table (`section_key`, `section_id`, optional `section_register_id`). Required section keys today: `identity`, `service`, `contact`, `qualification`, `dependent` (operators may add further keys from Desk). Domain / register / tab may fall back to DA Services Settings during migration. They are not read from `site_config.json`.
+Where the registry is, and which register holds the DAs, is read from Desk **DA Services Settings**: DA Registry Domain, Form Register ID, Tab ID (`da_details_tab`), Timeout. Document Bucket, Import Bucket, and a **Sections** child table (`section_key`, `section_id`, optional `section_register_id`) come from Desk **DA Registry Config**. Required section keys today: `identity`, `service`, `contact`, `qualification`, `dependent` (operators may add further keys from Desk). They are not read from `site_config.json`.
 
 | Desk field | Used for | When empty |
 | --- | --- | --- |
-| DA Registry Config: Domain, Form Register ID, Tab ID | every registry call | every DA Registry call fails and names the field |
+| DA Services Settings: Domain, Form Register ID, Tab ID | every registry call | every DA Registry call fails and names the field |
 | DA Registry Config: Document Bucket | `upload_documents` `bucket` for photos / certificates | upload refused and names the field |
 | DA Registry Config: Import Bucket | `upload_documents` `bucket` for agent import files | import refused and names the field |
 | DA Registry Config: Sections table | `create_change_request` section / list register ids | fail closed if a required `section_key` is missing |
 | DA Services Settings: Master Data Domain | code lists; geo chain of a location change | those calls fail with "DA Services Settings: set Master Data Domain"; reading DAs is not affected |
-| DA Registry Config: Timeout (or Settings fallback) | timeout of each call | 10 |
+| DA Services Settings: Timeout | timeout of each call | 10 |
 | DA Services Settings: Intake Form ID, Import Data Model ID | `POST /agent-imports` | the import is refused before any upload and names the field |
 
 A site always calls that registry, and always with the signed-in user's own token (on Approve: the approving admin’s Bearer + CSRF). There is no client-credentials identity for PCR sync and no setting that selects a mock.
@@ -119,12 +119,12 @@ Scope is checked against the registry's own Region / Zone / Woreda codes on the 
 
 Nobody edits the register from DA Services directly. A change to an existing DA is approved in DA Services via site **Workflow / Approvals** (`docs/workflow-actions-integration.md`). On Approve, DA Services **syncs to the registry before** status becomes `Approved` (reuse `document_id`; no re-upload). Registering a new DA is unchanged.
 
-Register / tab / document buckets come from Desk **DA Registry Config** parent fields; section ids live in the Config **Sections** child table (`section_key`, `section_id`, optional `section_register_id` for list sections). Operators can add new section keys from Desk. Required keys today: `identity`, `service`, `contact`, `qualification`, `dependent`. Kebele / geo use the **service** section (e.g. `da_service_section_02`). `document_bucket` and `import_bucket` are sent as the `bucket` form field on `upload_documents` (photos/certs vs agent import). Domain may fall back to DA Services Settings during migration; intake/import ids stay on Settings.
+Register / tab / timeout come from Desk **DA Services Settings**; document buckets come from Desk **DA Registry Config** parent fields; section ids live in the Config **Sections** child table (`section_key`, `section_id`, optional `section_register_id` for list sections). Operators can add new section keys from Desk. Required keys today: `identity`, `service`, `contact`, `qualification`, `dependent`. Kebele / geo use the **service** section (e.g. `da_service_section_02`). `document_bucket` and `import_bucket` are sent as the `bucket` form field on `upload_documents` (photos/certs vs agent import). Intake/import ids stay on Settings.
 
 1. **Upload (certificates / photo only).** `POST /profile/uploads` stores the file in the registry document store and returns `document_id` (+ optional URL). Nothing is attached to the DA record yet.
 2. **Request.** Caller always sends `user_id` (Frappe User.name of the DA whose profile changes — the DA sends their own User; an officer sends that DA's User). Body: `section`, parent `action`, and FE-owned `changes[{property, old, new}]`. BE validates shape/format of `new` only (no registry read to derive `old`). The row stores `user`, fetched `da_id`, parent `section`/`action`, and child `DA Profile Change Item` rows.
 3. **Pending.** Status starts `Pending`. Workflow / Approvals moves it to `Approved` or `Rejected`. Nobody decides a request they sent.
-4. **Approve.** Before `Approved` is saved, `create_change_request` runs with the existing `document_id` / field payload. Success → `Approved` + `registry_sync_state=Accepted` + `registry_reference`. Failure → status stays `Pending`, Error Log entry, user message “Unable to save. Please try again.” Bulk Approve pre-syncs PCR pushes in parallel, then sequential workflow only for sync-ok rows. If the live registry already matches the edit (`already_applied`), mark `Accepted` + `applied_at` and do not invent a fake `registry_reference`.
+4. **Approve.** On PCR `before_save` (Pending→Approved), `create_change_request` runs with the existing `document_id` / field payload. Success → `Approved` + `registry_sync_state=Accepted` + `registry_reference`. Failure → status stays `Pending`, Error Log entry, user message “Unable to save. Please try again.” Bulk Approve applies each document through the same lifecycle (per-doc savepoint); FE derives mixed outcomes from `summary.succeeded` / `summary.failed`. If the live registry already matches the edit (`already_applied`), mark `Accepted` + `applied_at` and do not invent a fake `registry_reference`.
 5. **Read-back.** When a row already has `registry_sync_state = Accepted` and a `registry_reference`, the registry's decision is read (`approval_status`) when the DA's profile is viewed by an officer (at most once a minute per request: `last_checked_at`). On registry APPROVED, `registry_approval` and `applied_at` are set; status remains `Approved`. Rows with `applied_at` set (including already-applied) are not polled.
 
 Fresh document links: `GET /documents/{document_id}?registry=da` (common pluggable route; `registry` required) or `GET /profile/documents/{document_id}` (DA-owned check).
@@ -206,8 +206,8 @@ Live Postman / API checklist (SSO, PCR create → Approve sync, uploads, documen
 
 This change needs these steps on each environment, and the UI change that resolves the labels deployed with it (until then the screens show codes):
 
-1. Run `bench migrate` (PCR parent `section` / `action` Select fields; DA Services Settings as needed).
-2. In DA Services Settings fill DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID, Master Data Domain, and for the bulk import DA Registry Intake Form ID and DA Registry Import Data Model ID. Set DA Registry Timeout only when 10 seconds is not right.
+1. Run `bench migrate` (PCR parent `section` / `action` Select fields; DA Registry Config buckets/sections; DA Services Settings as needed).
+2. In DA Services Settings fill DA Registry Domain, DA Registry Form Register ID, DA Registry Tab ID, Master Data Domain, and for the bulk import DA Registry Intake Form ID and DA Registry Import Data Model ID. Set DA Registry Timeout only when 10 seconds is not right. In DA Registry Config fill Document Bucket, Import Bucket, and the Sections table.
 3. Remove from `site_config.json`: `da_registry_backend`, `da_registry_auth`, `da_registry_keycloak`, `da_registry_master_data_url`, `da_registry_timeout_seconds`, `da_registry_sender_app`, `da_registry_intake_form_id`, `da_registry_import_data_model_id`, `da_registry_cr_readback_seconds`. None of them is read any more.
 4. Deploy APISIX from this repo (`apisix/adc.yaml` / `apisix/k8s/templates/apisix-route.yaml`): include `POST /profile/uploads` and `GET/POST /profile/change-requests` (plus legacy `GET …/file` and `GET /profile/certificates`).
 5. Ensure an **active Desk Workflow** on `DA Profile Change Request` with state field `status`, states `Pending` / `Approved` / `Rejected` / `Cancelled`, and transitions **Approve** / **Reject** / **Cancel** from `Pending` for **OAN Administrator** (Cancel may also be allowed for the submitter’s role if product wants owner cancel). Without it, Approvals lists no PCR rows and `POST /approvals/action` cannot decide. Workflow is site data, not shipped as an app fixture.

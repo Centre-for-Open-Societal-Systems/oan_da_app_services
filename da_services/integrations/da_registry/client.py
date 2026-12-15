@@ -6,9 +6,9 @@ of it: ``HttpDARegistryClient`` (http.py), the DA Registry staff API (OpenG2P), 
 the signed-in user's own staff IAM token (a wrapper around the registry). There is no
 switch to another backend and none for whose token is sent.
 
-Host, register, tab, buckets and section rows come from Desk **DA Registry Config**.
-Master Data Domain, timeout fallback and the two import ids stay on DA Services Settings.
-Nothing is read from ``site_config.json``.
+Host, register, tab and timeout come from Desk **DA Services Settings**. Document/import
+buckets and section rows come from Desk **DA Registry Config**. Master Data Domain and
+the two import ids stay on Settings. Nothing is read from ``site_config.json``.
 
 The test suite does not call a registry: it puts its own in-memory one in place
 (``tests/da_registry_mock.py``, through ``setup.install.before_tests``).
@@ -190,7 +190,7 @@ test_double = None
 
 
 def get_client() -> DARegistryClient:
-	"""The client of the DA Registry named in Desk DA Registry Config.
+	"""The client of the DA Registry named in Settings (host) + Config (buckets/sections).
 
 	Sends the signed-in user's FE Bearer + CSRF from the current request headers.
 	"""

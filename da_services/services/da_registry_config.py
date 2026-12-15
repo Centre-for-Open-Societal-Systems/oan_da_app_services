@@ -1,10 +1,9 @@
-"""Desk **DA Registry Config** reader: host / register / tab / buckets and section rows.
+"""Desk **DA Registry Config** reader: document/import buckets and section rows.
 
-No registry section or register UUIDs are hard-coded in Python. Section ids come from
-the Config child table (addable from Desk). Missing required keys fail closed.
-Domain / register / tab may fall back to DA Services Settings during migration.
-Intake / import ids stay on Settings (agent import only). Document/import buckets are
-Config fields sent as the ``bucket`` form parameter on ``upload_documents``.
+Host / register / tab / timeout come from **DA Services Settings** (legacy host path).
+Buckets and section ids come from Desk DA Registry Config. Intake / import ids and
+Master Data Domain stay on Settings. Document/import buckets are Config fields sent as
+the ``bucket`` form parameter on ``upload_documents``.
 """
 
 from __future__ import annotations
@@ -14,7 +13,12 @@ from dataclasses import dataclass
 import frappe
 from frappe.utils import cint
 
-from da_services.services.utils import SETTINGS_DOCTYPE, StaffAPIError, base_url_from_domain
+from da_services.services.utils import (
+	SETTINGS_DOCTYPE,
+	StaffAPIError,
+	base_url_from_domain,
+	required_setting_value,
+)
 
 CONFIG_DOCTYPE = "DA Registry Config"
 
@@ -30,7 +34,7 @@ REQUIRED_SECTION_KEYS = frozenset({SEC_IDENTITY, SEC_SERVICE, SEC_CONTACT, SEC_Q
 LIST_SECTION_KEYS = frozenset({SEC_QUALIFICATION, SEC_DEPENDENT})
 
 
-def _required(value: str | None, label: str) -> str:
+def _required_config(value: str | None, label: str) -> str:
 	value = (value or "").strip()
 	if not value:
 		raise StaffAPIError(f"{CONFIG_DOCTYPE}: set {label}", kind="config")
@@ -81,30 +85,20 @@ def _section_map(config) -> dict[str, SectionRow]:
 
 
 def get_config() -> DARegistryConfigValues:
-	"""Load DA Registry Config (fail closed). Domain may fall back to DA Services Settings."""
-	config = frappe.get_cached_doc(CONFIG_DOCTYPE)
+	"""Load Settings host fields + Config buckets/sections (fail closed)."""
 	settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
+	config = frappe.get_cached_doc(CONFIG_DOCTYPE)
 
-	# Config first; Settings is migration fallback for domain / register / tab only.
-	domain = _required(
-		(config.get("domain") or "").strip() or (settings.get("da_registry_domain") or "").strip(),
-		"Domain",
+	base_url = base_url_from_domain(settings.get("da_registry_domain"), "DA Registry Domain")
+	register_id = required_setting_value(
+		settings.get("da_registry_form_register_id"),
+		"DA Registry Form Register ID",
 	)
-	base_url = base_url_from_domain(domain, "Domain")
+	tab_id = required_setting_value(settings.get("da_registry_tab_id"), "DA Registry Tab ID")
+	timeout = cint(settings.get("da_registry_timeout_seconds")) or 10
 
-	register_id = _required(
-		(config.get("form_register_id") or "").strip()
-		or (settings.get("da_registry_form_register_id") or "").strip(),
-		"Form Register ID",
-	)
-	tab_id = _required(
-		(config.get("tab_id") or "").strip() or (settings.get("da_registry_tab_id") or "").strip(),
-		"Tab ID",
-	)
-	document_bucket = _required(config.get("document_bucket"), "Document Bucket")
-	import_bucket = _required(config.get("import_bucket"), "Import Bucket")
-
-	timeout = cint(config.get("timeout_seconds")) or cint(settings.get("da_registry_timeout_seconds")) or 10
+	document_bucket = _required_config(config.get("document_bucket"), "Document Bucket")
+	import_bucket = _required_config(config.get("import_bucket"), "Import Bucket")
 
 	intake = (settings.get("da_registry_intake_form_id") or "").strip()
 	import_model = (settings.get("da_registry_import_data_model_id") or "").strip()

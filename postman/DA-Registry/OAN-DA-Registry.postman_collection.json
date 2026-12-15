@@ -3680,7 +3680,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/approvals/bulk_action",
-            "description": "Bulk Approve: parallel PCR registry pre-sync then sequential workflow. Use two Pending PCRs. Mixed sync outcomes → partial: true."
+            "description": "Bulk Approve: each PCR goes through apply_workflow → before_save registry sync. Use two Pending PCRs. FE uses summary.succeeded / summary.failed for mixed outcomes."
           },
           "event": [
             {
@@ -3695,9 +3695,7 @@
                   "  pm.expect(d.summary).to.be.ok;",
                   "  pm.expect(d.summary.succeeded + d.summary.failed).to.eql(d.summary.total);",
                   "});",
-                  "if (d.partial) {",
-                  "  pm.test('partial message', () => pm.expect(String(body.message || '')).to.match(/partial/i));",
-                  "}"
+                  "pm.test('no partial flag', () => pm.expect(d).to.not.have.property('partial'));"
                 ]
               }
             }

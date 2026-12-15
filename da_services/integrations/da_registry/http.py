@@ -14,9 +14,9 @@ Staff API endpoints used:
     change-requests/create_change_request  -> push_profile_update, push_section_change
     change-requests/get_change_request     -> change_request_status
 
-Where the registry and Master Data are, and the ids of the register, comes from Desk
-**DA Registry Config** (``from_conf``), with domain/register/tab fallback to DA Services
-Settings during migration. Nothing is read from site_config.json.
+Host / register / tab / timeout come from Desk **DA Services Settings**; document/import
+buckets and section rows from Desk **DA Registry Config** (``from_conf``). Nothing is
+read from site_config.json.
 """
 
 from __future__ import annotations
@@ -146,11 +146,11 @@ class HttpDARegistryClient(DARegistryClient):
 
 	@classmethod
 	def from_conf(cls) -> HttpDARegistryClient:
-		"""The client for this site, built from Desk **DA Registry Config**.
+		"""The client for this site, built from Settings host fields + Config buckets/sections.
 
-		Form register id, tab id, document/import buckets and section rows are required on
-		Config (domain may fall back to DA Services Settings). Intake/import ids and Master
-		Data Domain stay on Settings. Auth is always the FE Bearer + CSRF from the request.
+		DA Services Settings supplies domain, form register id, tab id, timeout, intake/import
+		ids and Master Data Domain. DA Registry Config supplies document/import buckets and
+		section rows. Auth is always the FE Bearer + CSRF from the request.
 		"""
 		try:
 			cfg = get_config()

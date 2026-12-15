@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-workflow",
     "name": "OAN DA Workflow",
-    "description": "Approvals inbox: the Frappe Workflow Actions waiting on the caller, for any doctype a Workflow is applied to (today DA Profile Change Request and DA Kebele Assignment).\n\nBase path: /api/v1/da-services\n\n## Auth (PCR Approve / registry sync)\nPrefer staff IAM Bearer + CSRF from DA-Registry folder 0 (copy `access_token` and `csrf_token` into this environment). Every request sends `X-CSRF-Token: {{csrf_token}}`. Password `POST /auth/login` (0. Login) is enough for list/reject on non-registry sides but **not** for PCR Approve → DA Registry push.\n\n## Routes\n- `GET /approvals` — Open actions of the caller's roles\n- `POST /approvals/action` — approve / reject one document\n- `POST /approvals/bulk_action` — up to 50; PCR Approve pre-syncs registry in parallel; mixed outcomes return partial: true\n\n## Run order\nStaff SSO (DA-Registry 0) as Admin → 1.1 → 1.2 → 1.5 → 2.1 (PCR Approve) → 2.2 / 2.3 as needed.\nOr use DA-Registry folder **5. E2E Approve sync** end-to-end.\n\nTokens, usr, pwd, csrf_token stay empty in the committed environment.",
+    "description": "Approvals inbox: the Frappe Workflow Actions waiting on the caller, for any doctype a Workflow is applied to (today DA Profile Change Request and DA Kebele Assignment).\n\nBase path: /api/v1/da-services\n\n## Auth (PCR Approve / registry sync)\nPrefer staff IAM Bearer + CSRF from DA-Registry folder 0 (copy `access_token` and `csrf_token` into this environment). Every request sends `X-CSRF-Token: {{csrf_token}}`. Password `POST /auth/login` (0. Login) is enough for list/reject on non-registry sides but **not** for PCR Approve → DA Registry push.\n\n## Routes\n- `GET /approvals` — Open actions of the caller's roles\n- `POST /approvals/action` — approve / reject one document\n- `POST /approvals/bulk_action` — up to 50; FE derives mixed outcomes from summary.succeeded / summary.failed\n\n## Run order\nStaff SSO (DA-Registry 0) as Admin → 1.1 → 1.2 → 1.5 → 2.1 (PCR Approve) → 2.2 / 2.3 as needed.\nOr use DA-Registry folder **5. E2E Approve sync** end-to-end.\n\nTokens, usr, pwd, csrf_token stay empty in the committed environment.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -456,15 +456,7 @@
                   "pm.test(\"200\", function () { pm.response.to.have.status(200); });",
                   "const d = (pm.response.json() || {}).data || {};",
                   "pm.test(\"summary adds up\", function () { pm.expect(d.summary.succeeded + d.summary.failed).to.eql(d.summary.total); });",
-                  "const body = pm.response.json();",
-                  "const data = body.data || {};",
-                  "if (data.partial) {",
-                  "  pm.test('partial success message', () => {",
-                  "    pm.expect(String(body.message || '')).to.match(/partial/i);",
-                  "    pm.expect(data.succeeded.length).to.be.above(0);",
-                  "    pm.expect(data.failed.length).to.be.above(0);",
-                  "  });",
-                  "}"
+                  "pm.test(\"no partial flag\", function () { pm.expect(d).to.not.have.property(\"partial\"); });"
                 ]
               }
             }

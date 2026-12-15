@@ -11,10 +11,9 @@ Desk statuses (Workflow / Approvals via apply_workflow):
        └─Cancel─▶ Cancelled
 
 Status moves are owned by the site Workflow. On Pending→Approved, registry sync runs
-in ``validate`` **before** Approved is saved; failure blocks the transition.
+in ``before_save`` **before** Approved is persisted; failure blocks the transition.
 """
 
-import frappe
 from frappe.model.document import Document
 
 PENDING = "Pending"
@@ -28,12 +27,13 @@ OPEN_STATES = (PENDING, APPROVED)
 
 
 class DAProfileChangeRequest(Document):
-	def validate(self):
+	def before_save(self):
 		if self.is_new() or self.status != APPROVED:
 			return
-		previous = frappe.db.get_value(self.doctype, self.name, "status")
-		if previous == PENDING:
-			# Lazy: profile.py imports this module's status constants at load time.
-			from da_services.services.profile import sync_approved_change
+		before = self.get_doc_before_save()
+		if not before or before.status != PENDING:
+			return
+		# Lazy: profile.py imports this module's status constants at load time.
+		from da_services.services.profile import sync_approved_change
 
-			sync_approved_change(self)
+		sync_approved_change(self)

@@ -13,12 +13,13 @@ Collections:
 
 | Check | Notes |
 | --- | --- |
-| Desk **DA Registry Config** | Sections seeded (`identity`, `service`, `contact`, `qualification`, `dependent`). **Domain must be a reachable registry host** (not `*.test.local`). Empty form register / tab fall back to DA Services Settings |
+| Desk **DA Services Settings** | DA Registry Domain (reachable host, not `*.test.local`), Form Register ID, Tab ID, Timeout |
+| Desk **DA Registry Config** | Document/Import buckets; Sections seeded (`identity`, `service`, `contact`, `qualification`, `dependent`) |
 | Active Workflow on `DA Profile Change Request` | Required for Suite D |
 | Active Workflow on `DA Kebele Assignment` | Required for Suite E Approve/Reject; list/create still work without it |
 | Master Data Domain + Sync account | Required for Suite F assignment sync |
 | Gateway | `base_url` `http://127.0.0.1:8200` |
-| Bench web | After pulling validate-hook changes, restart `bench start` / web workers so Approve sync is loaded |
+| Bench web | After pulling before_save sync changes, restart `bench start` / web workers so Approve sync is loaded |
 | PCR `da_id` | Must exist in the live registry or Approve correctly stays Pending with “Unable to save” |
 
 ## Suites (run order)

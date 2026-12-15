@@ -852,8 +852,8 @@ class TestUserTokenPassthrough(IntegrationTestCase):
 		self.assertEqual(creates[0][3]["Authorization"], f"Bearer {self.USER_TOKEN}")
 		self.assertEqual(creates[0][4]["X-CSRF-Token"], "csrf-admin")
 
-	def test_the_registry_is_named_in_da_registry_config(self):
-		"""Host, register id and tab id come from DA Registry Config (Settings fallback).
+	def test_the_registry_is_named_in_da_services_settings(self):
+		"""Host, register id and tab id come from DA Services Settings.
 		site_config.json is not read for them."""
 		keys = {
 			"da_registry_base_url": "https://from-site-config.example",

@@ -4,12 +4,6 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "sec_host",
-  "domain",
-  "timeout_seconds",
-  "col_host",
-  "form_register_id",
-  "tab_id",
   "sec_buckets",
   "document_bucket",
   "col_buckets",
@@ -18,44 +12,6 @@
   "sections"
  ],
  "fields": [
-  {
-   "fieldname": "sec_host",
-   "fieldtype": "Section Break",
-   "label": "Host and Register"
-  },
-  {
-   "description": "DA Registry staff host (e.g. staff-da-registry.development.oanstaging.com). Required.",
-   "fieldname": "domain",
-   "fieldtype": "Data",
-   "label": "Domain",
-   "reqd": 1
-  },
-  {
-   "default": "10",
-   "description": "Seconds a call to the DA Registry may take before it is given up.",
-   "fieldname": "timeout_seconds",
-   "fieldtype": "Int",
-   "label": "Timeout (seconds)",
-   "non_negative": 1
-  },
-  {
-   "fieldname": "col_host",
-   "fieldtype": "Column Break"
-  },
-  {
-   "description": "DA register UUID (register_id) for create_change_request and get_tab_records.",
-   "fieldname": "form_register_id",
-   "fieldtype": "Data",
-   "label": "Form Register ID",
-   "reqd": 1
-  },
-  {
-   "description": "Tab of the DA register (tab_id), e.g. da_details_tab.",
-   "fieldname": "tab_id",
-   "fieldtype": "Data",
-   "label": "Tab ID",
-   "reqd": 1
-  },
   {
    "fieldname": "sec_buckets",
    "fieldtype": "Section Break",
@@ -98,7 +54,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-05-12 15:00:00.000000",
+ "modified": "2026-05-12 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Registry Config",

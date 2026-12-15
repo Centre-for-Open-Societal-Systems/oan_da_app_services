@@ -465,12 +465,15 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		row = frappe.get_doc("DA Profile Change Request", name)
 		self.assertEqual(row.status, PENDING)
 
-	def test_bulk_presync_partial_when_one_push_fails(self):
-		"""One PCR syncs, one refuses: Accepted only on the ok row; bulk reports partial."""
+	def test_bulk_approve_reports_mixed_when_one_push_fails(self):
+		"""One PCR syncs, one refuses: bulk reports succeeded/failed via summary (no partial)."""
 		from frappe.model.workflow import get_workflow_name
 
 		from da_services.integrations.da_registry.schemas import IntegrationResult
 		from da_services.services import workflow_actions as wf
+
+		if not get_workflow_name(PCR):
+			return
 
 		ok = self._submit_as(
 			SUP,
@@ -496,18 +499,6 @@ class TestProfileChangeRequest(IntegrationTestCase):
 
 		frappe.set_user(ADMIN)
 		with patch.object(MockDARegistryClient, "push_profile_update", push):
-			errors = svc.presync_pcr_approves([ok, bad])
-			self.assertEqual(set(errors), {bad})
-			ok_doc = frappe.get_doc(PCR, ok)
-			self.assertEqual(ok_doc.registry_sync_state, "Accepted")
-			self.assertTrue((ok_doc.registry_reference or "").strip())
-			self.assertFalse((ok_doc.registry_reference or "").startswith("ALREADY-"))
-			bad_doc = frappe.get_doc(PCR, bad)
-			self.assertEqual(bad_doc.status, PENDING)
-			self.assertNotEqual(bad_doc.registry_sync_state, "Accepted")
-
-			if not get_workflow_name(PCR):
-				return
 			out = wf.apply_bulk_action(
 				[
 					{"reference_doctype": PCR, "reference_name": ok},
@@ -515,12 +506,18 @@ class TestProfileChangeRequest(IntegrationTestCase):
 				],
 				"approve",
 			)
-		self.assertTrue(out["partial"], out)
-		self.assertEqual(out["summary"]["succeeded"], 1)
-		self.assertEqual(out["summary"]["failed"], 1)
+		self.assertNotIn("partial", out)
+		self.assertEqual(out["summary"]["succeeded"], 1, out)
+		self.assertEqual(out["summary"]["failed"], 1, out)
 		self.assertEqual(out["failed"][0]["reference_name"], bad)
-		self.assertEqual(frappe.get_doc(PCR, ok).status, APPROVED)
-		self.assertEqual(frappe.get_doc(PCR, bad).status, PENDING)
+		ok_doc = frappe.get_doc(PCR, ok)
+		self.assertEqual(ok_doc.status, APPROVED)
+		self.assertEqual(ok_doc.registry_sync_state, "Accepted")
+		self.assertTrue((ok_doc.registry_reference or "").strip())
+		self.assertFalse((ok_doc.registry_reference or "").startswith("ALREADY-"))
+		bad_doc = frappe.get_doc(PCR, bad)
+		self.assertEqual(bad_doc.status, PENDING)
+		self.assertNotEqual(bad_doc.registry_sync_state, "Accepted")
 
 	def test_approve_certificate_push_includes_title(self):
 		frappe.set_user(SUP)

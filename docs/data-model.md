@@ -175,8 +175,9 @@ mock values until the registry contract lands); `supervisor` *(UI)* is still to 
 ### 4.4 DA Profile Change Request
 
 DA self-service / Supervisor-requested profile edits that need approval in DA Services (FSD 3.7).
-Prefer Desk Workflow / Approvals; registry sync runs on the Pending→Approved transition
-(approver's Bearer + CSRF) and must succeed before the row can become Approved.
+Prefer Desk Workflow / Approvals; registry sync runs in PCR `before_save` on the
+Pending→Approved transition (approver's Bearer + CSRF) and must succeed before the row
+can become Approved.
 
 | Field | Type | Notes |
 |---|---|---|
