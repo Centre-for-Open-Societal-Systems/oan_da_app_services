@@ -164,14 +164,20 @@ class TestSyncKebeleGrievanceCounts(IntegrationTestCase):
 		self.assertEqual(result["unmatched_upstream"], 2)
 
 	def test_not_assigned_excluded(self):
+		# Geo-master sync tests empty DA Kebele; ensure_geo_masters does not recreate
+		# the inactive placeholder, so seed it here before reading its count.
+		from da_services.setup.install import seed_not_assigned_kebele
+
+		seed_not_assigned_kebele()
 		frappe.db.set_value("DA Kebele", C.NOT_ASSIGNED_KEBELE, "grievance_count", 99, update_modified=False)
 		chart = {C.NOT_ASSIGNED_KEBELE: 50}
-		hierarchy_grievance_count.sync_kebele_grievance_counts(chart)
+		result = hierarchy_grievance_count.sync_kebele_grievance_counts(chart)
 
 		self.assertEqual(
 			frappe.db.get_value("DA Kebele", C.NOT_ASSIGNED_KEBELE, "grievance_count"),
 			99,
 		)
+		self.assertEqual(result["unmatched_upstream"], 1)
 
 
 class TestSyncScheduled(IntegrationTestCase):
