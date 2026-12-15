@@ -621,7 +621,8 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_attachment_dedup_and_hash_check(self):
 		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="22:00")["data"]
+		# Tomorrow: a visit already past due is marked Missed on its next save and then takes no evidence.
+		v = self._plan()["data"]
 		content = _png("red")
 		digest = hashlib.sha256(content).hexdigest()
 		fake = _FakeS3()
@@ -789,7 +790,8 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_evidence_is_validated_before_storage(self):
 		frappe.set_user(DA1)
-		v = self._plan(date=today(), time="22:00")["data"]
+		# Tomorrow: a visit already past due is marked Missed on its next save and then takes no evidence.
+		v = self._plan()["data"]
 		fake = _FakeS3()
 		with self.assertRaises(frappe.ValidationError):  # renamed binary is not an image
 			svc.add_attachment(v["name"], content=b"MZ\x90\x00not-an-image", filename="photo.png")

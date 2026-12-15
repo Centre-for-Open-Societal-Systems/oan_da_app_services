@@ -31,6 +31,7 @@ from da_services.integrations.master import (
 )
 from da_services.integrations.master.client import base_url_from_domain
 from da_services.services import constants as C
+from da_services.services.utils import StaffAPIError, caller_tokens
 
 _ATTRIBUTE_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
@@ -59,18 +60,6 @@ def _positive_int(value, name: str, *, default: int, maximum: int | None = None)
 def _text(value) -> str:
 	"""A request value as trimmed text; a JSON body can send something else, which counts as blank."""
 	return value.strip() if isinstance(value, str) else ""
-
-
-def _forwarded_credentials() -> tuple[str, str]:
-	"""The caller's bearer token and CSRF token, from the request headers."""
-	authorization = (frappe.get_request_header("Authorization") or "").strip()
-	scheme, _sep, token = authorization.partition(" ")
-	csrf = (frappe.get_request_header("X-CSRF-Token") or "").strip()
-	if scheme.lower() != "bearer" or not token.strip():
-		frappe.throw(_("A Bearer Authorization header is required."), frappe.AuthenticationError)
-	if not csrf:
-		frappe.throw(_("An X-CSRF-Token header is required."), frappe.ValidationError)
-	return token.strip(), csrf
 
 
 @route(
@@ -113,20 +102,19 @@ def get_master_data(**kwargs):
 	page_size = _positive_int(
 		b.get("page_size"), "page_size", default=DEFAULT_PAGE_SIZE, maximum=MAX_PAGE_SIZE
 	)
-	token, csrf = _forwarded_credentials()
-
 	try:
+		tokens = caller_tokens("read Master Data")
 		client = MasterDataClient(
 			base_url=base_url_from_domain(
 				frappe.db.get_single_value("DA Services Settings", "master_data_domain")
 			),
-			token=token,
-			csrf_token=csrf,
+			token=tokens.access_token,
+			csrf_token=tokens.csrf_token,
 			sender_app=C.SENDER_APP,
 			timeout=int(frappe.conf.get("master_data_timeout_seconds") or 20),
 		)
 		rows, page = client.get_master_data(data_type, field_name, parent, search, current_page, page_size)
-	except MasterDataError as exc:
+	except (MasterDataError, StaffAPIError) as exc:
 		status, code = _ERRORS.get(exc.kind, _ERRORS["rejected"])
 		# The message can name internal hosts; log it, return a stable one.
 		frappe.log_error(title="Master Data request failed", message=f"{exc.kind}: {exc}")
