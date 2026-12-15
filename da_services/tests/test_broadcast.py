@@ -1,10 +1,14 @@
 """Broadcast notifications: Communications Officer -> DAs in a scope (T2)."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
+from da_services.api.v1 import agents as agents_api
 from da_services.api.v1 import notifications as api
+from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
 from da_services.services import constants as C
 from da_services.services import notifications as svc
 from da_services.tests.fixtures import as_user, ensure_geo_masters
@@ -19,6 +23,28 @@ KEBELE_W01 = "BC-K01"  # in ET04-W01; DA_W01 is posted here
 KEBELE_W02 = "BC-K02"  # in ET04-W02; DA_W02 is posted here
 
 ALL_USERS = (DA_W01, DA_W02, DA_ET03, COMMS_NATIONAL, COMMS_W01, SUP)
+# A broadcast goes to the Development Agents of the DA Hierarchy (the My Team list): each DA has a node.
+DA_POS, BOSS_POS = "ZZTEST-BC-DA", "ZZTEST-BC-BOSS"
+MOBILE_W01 = "+251911000101"
+NODES = {
+	DA_W01: {
+		"region": "ET04",
+		"zone": "ET04-Z01",
+		"woreda": "ET04-W01",
+		"kebele": KEBELE_W01,
+		"mobile_number": MOBILE_W01,
+	},
+	# No mobile number: an SMS broadcast has nothing to send this agent.
+	DA_W02: {"region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W02", "kebele": KEBELE_W02},
+	DA_ET03: {"region": "ET03", "zone": "ET03-Z01", "woreda": "ET03-W01"},
+}
+
+
+def _drop_nodes():
+	for user in NODES:
+		if frappe.db.exists("DA Hierarchy", user):
+			frappe.delete_doc("DA Hierarchy", user, ignore_permissions=True, force=True)
+	frappe.db.delete("DA Position", {"name": ("in", (DA_POS, BOSS_POS))})
 
 
 def _user(email, roles):
@@ -77,7 +103,7 @@ class TestBroadcast(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		frappe.db.delete("DA Notification", {"user": ("in", ALL_USERS)})
-		frappe.db.delete("DA Broadcast", {"sent_by": ("in", SENDERS)})
+		frappe.db.delete("DA Broadcast", {"owner": ("in", SENDERS)})
 		frappe.db.delete("DA RBAC Assignment", {"user": ("in", ALL_USERS)})
 		# A grant becomes a User Permission only when its Region / Woreda is in the geo
 		# master, and test_geo_master_sync empties those tables.
@@ -100,13 +126,34 @@ class TestBroadcast(IntegrationTestCase):
 		_post(DA_W01, "DA-BC0001", KEBELE_W01, "ET04-W01")
 		_post(DA_W02, "DA-BC0002", KEBELE_W02, "ET04-W02")
 		# DA_ET03 has no Kebele assignment.
+		ensure_root()
+		_drop_nodes()
+		for code, is_da in ((DA_POS, 1), (BOSS_POS, 0)):
+			frappe.get_doc(
+				{
+					"doctype": "DA Position",
+					"position_code": code,
+					"position_name": code,
+					"is_development_agent": is_da,
+				}
+			).insert(ignore_permissions=True)
+		for user, area in NODES.items():
+			frappe.get_doc({"doctype": "DA Hierarchy", "user": user, "designation": DA_POS, **area}).insert(
+				ignore_permissions=True
+			)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
+		_drop_nodes()
 		frappe.db.delete("DA Notification", {"user": ("in", ALL_USERS)})
-		frappe.db.delete("DA Broadcast", {"sent_by": ("in", SENDERS)})
+		frappe.db.delete("DA Broadcast", {"owner": ("in", SENDERS)})
 		frappe.db.delete("DA RBAC Assignment", {"user": ("in", ALL_USERS)})
 		frappe.db.delete("DA Kebele Assignment", {"kebele": ("in", (KEBELE_W01, KEBELE_W02))})
+
+	def _team_total(self, user, **area):
+		"""How many agents the My Team list (POST /da-agents) shows ``user`` for the area."""
+		with as_user(user):
+			return agents_api.list_da_agents(limit=1, **area)["meta"]["total"]
 
 	def _rows(self, user):
 		return frappe.get_all(
@@ -121,7 +168,9 @@ class TestBroadcast(IntegrationTestCase):
 			out = svc.broadcast(
 				title="Fertiliser vouchers", body="Collect at the Woreda office.", scope="all"
 			)
-		self.assertEqual(out["recipients"], 3)
+		# The count is the sender's My Team list, every area.
+		self.assertEqual(out["recipients"], self._team_total(ctx))
+		self.assertGreaterEqual(out["recipients"], 3)
 		self.assertFalse(out["duplicate"])
 		for u in (DA_W01, DA_W02, DA_ET03):
 			rows = self._rows(u)
@@ -135,7 +184,7 @@ class TestBroadcast(IntegrationTestCase):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
 			out = svc.broadcast(title="W01 meeting", scope="woreda", scope_value="ET04-W01")
-		self.assertEqual(out["recipients"], 1)
+		self.assertEqual(out["recipients"], self._team_total(ctx, woreda=["ET04-W01"]))
 		self.assertEqual(len(self._rows(DA_W01)), 1)
 		self.assertEqual(self._rows(DA_W02), [])
 		self.assertEqual(self._rows(DA_ET03), [])
@@ -144,21 +193,19 @@ class TestBroadcast(IntegrationTestCase):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
 			out = svc.broadcast(title="ET04 notice", scope="region", scope_value="ET04")
-		self.assertEqual(out["recipients"], 2)
+		self.assertEqual(out["recipients"], self._team_total(ctx, region=["ET04"]))
+		for u in (DA_W01, DA_W02):
+			self.assertEqual(len(self._rows(u)), 1)
 		self.assertEqual(self._rows(DA_ET03), [])
 
-	def test_expired_grant_is_not_a_recipient(self):
-		frappe.db.set_value(
-			"DA RBAC Assignment",
-			{"user": DA_W02, "role": C.ROLE_DA},
-			"effective_to",
-			"2020-01-01",
-			update_modified=False,
-		)
+	def test_a_node_that_is_not_a_development_agent_is_not_a_recipient(self):
+		"""As in the My Team list: only nodes whose position is a Development Agent one."""
+		frappe.db.set_value("DA Hierarchy", DA_W02, "designation", BOSS_POS)
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			out = svc.broadcast(title="Active only", scope="region", scope_value="ET04")
-		self.assertEqual(out["recipients"], 1)
+			out = svc.broadcast(title="Agents only", scope="region", scope_value="ET04")
+		self.assertEqual(out["recipients"], self._team_total(ctx, region=["ET04"]))
+		self.assertEqual(len(self._rows(DA_W01)), 1)
 		self.assertEqual(self._rows(DA_W02), [])
 
 	# -- sender scope rule (deny, never widen) -------------------------------
@@ -179,7 +226,8 @@ class TestBroadcast(IntegrationTestCase):
 		ctx = COMMS_W01
 		with as_user(ctx):
 			out = svc.broadcast(title="own woreda", scope="woreda", scope_value="ET04-W01")
-		self.assertEqual(out["recipients"], 1)
+		self.assertEqual(out["recipients"], self._team_total(ctx, woreda=["ET04-W01"]))
+		self.assertEqual(len(self._rows(DA_W01)), 1)
 
 	def test_kebele_scope_reaches_only_the_das_posted_there(self):
 		ctx = COMMS_NATIONAL
@@ -190,10 +238,8 @@ class TestBroadcast(IntegrationTestCase):
 		self.assertEqual(self._rows(DA_W02), [])
 		self.assertEqual(self._rows(DA_ET03), [])
 
-	def test_superseded_assignment_is_not_a_recipient(self):
-		frappe.db.set_value(
-			"DA Kebele Assignment", {"user": DA_W02, "kebele": KEBELE_W02}, "state", "Superseded"
-		)
+	def test_kebele_with_no_agent_in_the_team_list_is_rejected(self):
+		frappe.db.set_value("DA Hierarchy", DA_W02, "kebele", None)
 		ctx = COMMS_NATIONAL
 		with self.assertRaises(frappe.ValidationError):
 			with as_user(ctx):
@@ -254,7 +300,7 @@ class TestBroadcast(IntegrationTestCase):
 		ctx = "Administrator"
 		with as_user(ctx):
 			out = svc.broadcast(title="admin all", scope="all")
-		self.assertEqual(out["recipients"], 3)
+		self.assertEqual(out["recipients"], self._team_total(ctx))
 
 	# -- idempotency ----------------------------------------------------------
 
@@ -267,7 +313,9 @@ class TestBroadcast(IntegrationTestCase):
 		self.assertFalse(first["duplicate"])
 		self.assertTrue(second["duplicate"])
 		self.assertEqual(first["broadcast_id"], "bc-op-0001")
-		self.assertEqual(second["recipients"], 3)
+		self.assertEqual(second["recipients"], first["recipients"])
+		# A replay answers with the scope of the original, read back from its area Links.
+		self.assertEqual((second["scope"], second["scope_value"]), ("all", None))
 		self.assertEqual(len(self._rows(DA_W01)), 1)
 		# One record, guarded by the unique client_op_id (the database-level check)
 		self.assertEqual(frappe.db.count("DA Broadcast", {"client_op_id": "bc-op-0001"}), 1)
@@ -281,14 +329,137 @@ class TestBroadcast(IntegrationTestCase):
 		row = frappe.db.get_value(
 			"DA Broadcast",
 			{"client_op_id": ("is", "not set"), "title": "recorded"},
-			["name", "sent_by", "scope", "scope_value", "recipients", "href"],
+			["name", "owner", "region", "zone", "woreda", "kebele", "recipients", "href"],
 			as_dict=True,
 		)
 		self.assertEqual(out["broadcast_id"], row.name)  # no client_op_id: the record name is the id
-		self.assertEqual(row.sent_by, COMMS_NATIONAL)
+		# Who sent it is Frappe's own owner; the area is the Region Link, with nothing below it.
+		self.assertEqual(row.owner, COMMS_NATIONAL)
+		self.assertEqual((row.region, row.zone, row.woreda, row.kebele), ("ET04", None, None, None))
 		self.assertEqual(
-			(row.scope, row.scope_value, row.recipients, row.href), ("region", "ET04", 2, "/notifications")
+			(row.recipients, row.href),
+			(self._team_total(ctx, region=["ET04"]), "/notifications"),
 		)
+
+	def test_record_keeps_the_area_the_recipient_group_and_the_channels(self):
+		ctx = COMMS_NATIONAL
+		with as_user(ctx):
+			svc.broadcast(title="area woreda", scope="woreda", scope_value="ET04-W01")
+			svc.broadcast(title="area all", scope="all")
+		fields = ["region", "zone", "woreda", "kebele", "recipient_group", "in_app", "sms", "telegram"]
+		row = frappe.db.get_value(
+			"DA Broadcast", {"title": "area woreda", "owner": ctx}, fields, as_dict=True
+		)
+		# The level picked and the levels above it; nothing below it.
+		self.assertEqual(
+			(row.region, row.zone, row.woreda, row.kebele), ("ET04", "ET04-Z01", "ET04-W01", None)
+		)
+		self.assertEqual(
+			(row.recipient_group, row.in_app, row.sms, row.telegram), ("Development Agents", 1, 0, 0)
+		)
+		everywhere = frappe.db.get_value(
+			"DA Broadcast", {"title": "area all", "owner": ctx}, fields, as_dict=True
+		)
+		self.assertEqual(
+			(everywhere.region, everywhere.zone, everywhere.woreda, everywhere.kebele), (None,) * 4
+		)
+
+	def test_sms_is_queued_for_each_agent_with_a_mobile_number(self):
+		ctx = COMMS_NATIONAL
+		with (
+			patch.object(svc, "sms_enabled", return_value=True),
+			patch.object(svc, "queue_sms", return_value="OAN-MSG-1") as queue_sms,
+			as_user(ctx),
+		):
+			out = svc.broadcast(
+				title="Rain alert",
+				body="Heavy rain tonight.",
+				scope="region",
+				scope_value="ET04",
+				channels=["sms"],
+			)
+		# Two agents in the Region, one of them with a mobile number.
+		self.assertEqual((out["recipients"], out["sms_queued"]), (self._team_total(ctx, region=["ET04"]), 1))
+		queue_sms.assert_called_once()
+		sent = queue_sms.call_args.kwargs
+		self.assertEqual(
+			(sent["recipient"], sent["text"], sent["purpose"], sent["reference_doctype"]),
+			(MOBILE_W01, "Heavy rain tonight.", "broadcast", "DA Broadcast"),
+		)
+		row = frappe.db.get_value(
+			"DA Broadcast", {"title": "Rain alert", "owner": ctx}, ["name", "in_app", "sms"], as_dict=True
+		)
+		self.assertEqual((sent["reference_name"], row.in_app, row.sms), (row.name, 0, 1))
+		# SMS alone: nothing in the bell.
+		self.assertEqual(self._rows(DA_W01), [])
+
+	def test_in_app_and_sms_go_out_together(self):
+		with (
+			patch.object(svc, "sms_enabled", return_value=True),
+			patch.object(svc, "queue_sms", return_value="OAN-MSG-1"),
+			as_user(COMMS_NATIONAL),
+		):
+			out = svc.broadcast(
+				title="Both", scope="woreda", scope_value="ET04-W01", channels=["sms", "in_app"]
+			)
+		self.assertEqual((out["recipients"], out["sms_queued"]), (1, 1))
+		self.assertEqual([r.title for r in self._rows(DA_W01)], ["Both"])
+
+	def test_an_sms_oan_messaging_does_not_queue_is_not_counted(self):
+		with (
+			patch.object(svc, "sms_enabled", return_value=True),
+			patch.object(svc, "queue_sms", return_value=None),
+			as_user(COMMS_NATIONAL),
+		):
+			out = svc.broadcast(title="Refused", scope="woreda", scope_value="ET04-W01", channels=["sms"])
+		self.assertEqual((out["recipients"], out["sms_queued"]), (1, 0))
+
+	def test_sms_is_refused_when_it_cannot_be_sent(self):
+		ctx = COMMS_NATIONAL
+		with patch.object(svc, "queue_sms") as queue_sms:
+			# SMS not set up on the site.
+			with patch.object(svc, "sms_enabled", return_value=False):
+				with self.assertRaises(frappe.ValidationError), as_user(ctx):
+					svc.broadcast(title="sms off", scope="woreda", scope_value="ET04-W01", channels=["sms"])
+			# Longer than one SMS part.
+			with patch.object(svc, "sms_enabled", return_value=True):
+				with self.assertRaises(frappe.ValidationError), as_user(ctx):
+					svc.broadcast(
+						title="sms long",
+						body="x" * 161,
+						scope="woreda",
+						scope_value="ET04-W01",
+						channels=["sms"],
+					)
+		queue_sms.assert_not_called()
+		self.assertEqual(
+			frappe.db.count("DA Broadcast", {"title": ("in", ("sms off", "sms long")), "owner": ctx}), 0
+		)
+
+	def test_farmers_telegram_and_unknown_channels_are_refused(self):
+		"""Telegram has no chat id to send to, and a broadcast does not reach farmers."""
+		ctx = COMMS_NATIONAL
+		for refused in (
+			{"recipient_group": "Farmers"},
+			{"recipient_group": "Everyone"},
+			{"channels": ["telegram"]},
+			{"channels": ["in_app", "telegram"]},
+			{"channels": ["pigeon"]},
+			{"channels": "in_app"},
+		):
+			with self.assertRaises(frappe.ValidationError, msg=refused):
+				with as_user(ctx):
+					svc.broadcast(title="x", scope="woreda", scope_value="ET04-W01", **refused)
+		self.assertEqual(frappe.db.count("DA Broadcast", {"title": "x", "owner": ctx}), 0)
+		with as_user(ctx):
+			out = svc.broadcast(
+				title="x",
+				scope="woreda",
+				scope_value="ET04-W01",
+				recipient_group="Development Agents",
+				channels=["in_app"],
+			)
+		self.assertFalse(out["duplicate"])
 
 	def test_failed_send_leaves_nothing_behind(self):
 		"""Atomic: if sending stops half-way, neither the record nor partial notifications remain."""
@@ -333,7 +504,7 @@ class TestBroadcast(IntegrationTestCase):
 					svc.broadcast(title="x", scope="all", href=bad)
 		with as_user(ctx):
 			out = svc.broadcast(title="ok", scope="all", href=" /notifications ")
-		self.assertEqual(out["recipients"], 3)
+		self.assertEqual(out["recipients"], self._team_total(ctx))
 
 	def test_scope_with_no_active_da_is_rejected(self):
 		"""A typo in scope_value must not silently send to nobody."""
@@ -341,7 +512,7 @@ class TestBroadcast(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			with as_user(ctx):
 				svc.broadcast(title="x", scope="woreda", scope_value="ET99-W99")
-		self.assertEqual(frappe.db.count("DA Broadcast", {"scope_value": "ET99-W99"}), 0)
+		self.assertEqual(frappe.db.count("DA Broadcast", {"woreda": "ET99-W99"}), 0)
 
 	def test_audit_event_written(self):
 		ctx = COMMS_NATIONAL
@@ -356,7 +527,7 @@ class TestBroadcast(IntegrationTestCase):
 		self.assertEqual(rows[0].user, COMMS_NATIONAL)
 		self.assertEqual(rows[0].decision, "allowed")
 		# A JSON column reads back as a string on MariaDB and as a dict on PostgreSQL.
-		self.assertEqual(frappe.parse_json(rows[0].details)["recipients"], 1)
+		self.assertEqual(frappe.parse_json(rows[0].details)["recipients"], out["recipients"])
 
 	# -- API ------------------------------------------------------------------
 
@@ -368,10 +539,11 @@ class TestBroadcast(IntegrationTestCase):
 		self.assertEqual(frappe.response.get("http_status_code"), 403)
 
 	def test_api_sends_and_shows_in_bell(self):
+		team = self._team_total(COMMS_NATIONAL)
 		frappe.set_user(COMMS_NATIONAL)
 		frappe.form_dict.update({"title": "Bell check", "body": "hello", "scope": "all"})
 		out = api.broadcast()
-		self.assertEqual(out["data"]["recipients"], 3)
+		self.assertEqual(out["data"]["recipients"], team)
 
 		frappe.set_user(DA_W01)
 		frappe.form_dict.clear()
@@ -379,3 +551,38 @@ class TestBroadcast(IntegrationTestCase):
 		titles = [r["title"] for r in listed["data"]]
 		self.assertIn("Bell check", titles)
 		self.assertGreaterEqual(listed["meta"]["unread_count"], 1)
+
+	def test_sender_sees_the_broadcasts_they_sent(self):
+		team = self._team_total(COMMS_NATIONAL, woreda=["ET04-W01"])
+		frappe.set_user(COMMS_NATIONAL)
+		frappe.form_dict.update({"title": "Mine", "scope": "woreda", "scope_value": "ET04-W01"})
+		sent = api.broadcast()["data"]
+		frappe.form_dict.clear()
+
+		listed = api.list_notifications(sent="1", limit=10)
+		self.assertEqual(listed["status"], "success", listed)
+		mine = [r for r in listed["data"] if r["title"] == "Mine"]
+		self.assertEqual(len(mine), 1)
+		self.assertEqual(
+			(mine[0]["id"], mine[0]["scope"], mine[0]["scope_value"], mine[0]["recipients"]),
+			(sent["broadcast_id"], "woreda", "ET04-W01", team),
+		)
+		self.assertEqual(
+			(mine[0]["region"], mine[0]["woreda"], mine[0]["recipient_group"], mine[0]["channels"]),
+			("ET04", "ET04-W01", "Development Agents", ["in_app"]),
+		)
+		self.assertEqual(listed["meta"]["total"], 1)
+		# The sender is not a recipient: it is in their sent list, not in their bell.
+		self.assertEqual(self._rows(COMMS_NATIONAL), [])
+
+	def test_sent_list_holds_only_the_callers_own_broadcasts(self):
+		with as_user(COMMS_NATIONAL):
+			svc.broadcast(title="Not yours", scope="woreda", scope_value="ET04-W01")
+		# Another sender, and the DA who received it, both read DA Broadcast but did not send this one.
+		for other in (COMMS_W01, DA_W01):
+			frappe.set_user(other)
+			frappe.form_dict.clear()
+			listed = api.list_notifications(sent="1")
+			self.assertEqual(listed["status"], "success", listed)
+			self.assertEqual(listed["data"], [], other)
+			self.assertEqual(listed["meta"]["total"], 0)

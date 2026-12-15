@@ -10,8 +10,13 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.utils import now_datetime, today
+from oan_messaging_service.api import queue_sms
+from oan_messaging_service.outbox import enabled as sms_enabled
+from oan_messaging_service.sms import fits_one_sms
 
+from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
 from da_services.services import constants as C
+from da_services.services import da_service, geo
 from da_services.utils import audit as audit_log
 from da_services.utils.permissions import require_permission
 
@@ -163,7 +168,23 @@ def mark_all_read() -> dict:
 BROADCAST_SCOPES = ("all", "region", "zone", "woreda", "kebele")
 # The signal sources of the Broadcast form; the recipient's notification is tagged with the one chosen.
 BROADCAST_SOURCES = ("Knowledge", "Emergency", "Weather", "Informational")
+# Who a broadcast is for, and how it goes out, as the Broadcast form offers them.
+BROADCAST_GROUPS = ("Development Agents", "Farmers")
+BROADCAST_CHANNELS = ("in_app", "sms", "telegram")
+BROADCAST_AREA_LEVELS = ("region", "zone", "woreda", "kebele")
 BROADCAST_SENT = "notification.broadcast.sent"
+SENT_BROADCAST_FIELDS = [
+	"name",
+	"title",
+	"body",
+	"href",
+	"source",
+	*BROADCAST_AREA_LEVELS,
+	"recipient_group",
+	*BROADCAST_CHANNELS,
+	"recipients",
+	"creation",
+]
 
 
 def own_kebeles() -> list[str]:
@@ -199,7 +220,11 @@ def _kebele_recipients(kebele: str) -> list[str]:
 
 
 def _broadcast_recipients(scope: str, scope_value: str | None) -> list[str]:
-	"""Users holding an active Development Agent grant inside the scope, de-duplicated."""
+	"""Users holding an active Development Agent grant inside the scope, de-duplicated.
+
+	Surveys notify by grant with this. A broadcast goes to the sender's team list instead:
+	see _team_agents.
+	"""
 	if scope == "kebele":
 		return _kebele_recipients(scope_value)
 	filters: dict = {
@@ -221,6 +246,120 @@ def _broadcast_recipients(scope: str, scope_value: str | None) -> list[str]:
 		fields=["user"],
 	)
 	return sorted({r.user for r in rows if r.user})
+
+
+def broadcast_area(scope: str, scope_value: str | None) -> dict:
+	"""Region / Zone / Woreda / Kebele of a broadcast's scope, for the DA Broadcast Link fields.
+
+	The level picked and the levels above it, read from the geo masters. A code the masters
+	do not hold fills nothing: the recipient check refuses a scope nobody is in.
+	"""
+	area = dict.fromkeys(BROADCAST_AREA_LEVELS)
+	if scope == "all" or not frappe.db.exists(AREA_DOCTYPES[scope], scope_value):
+		return area
+	if scope == "kebele":
+		area.update(geo.ancestors_of_kebele(scope_value))
+	elif scope == "woreda":
+		area.update(geo.ancestors_of_woreda(scope_value))
+	elif scope == "zone":
+		area.update(geo.ancestors_of_zone(scope_value))
+	else:
+		area["region"] = scope_value
+	return area
+
+
+def broadcast_scope(row) -> tuple[str, str | None]:
+	"""(scope, scope_value) of a DA Broadcast row, as the API names an area: the lowest level
+	its area Links fill, or ("all", None) when none is."""
+	for level in reversed(BROADCAST_AREA_LEVELS):
+		if row.get(level):
+			return level, row.get(level)
+	return "all", None
+
+
+def _validate_channels(channels: list[str] | None) -> list[str]:
+	"""The channels a broadcast goes out on, in the order of BROADCAST_CHANNELS: In-App when
+	none is named.
+
+	In-App (the notification bell) and SMS (OAN Messaging) deliver. Telegram is refused: OAN
+	Messaging sends to a Telegram chat id, and no record here holds one for a Development
+	Agent, so a record never names a channel nothing was sent on.
+	"""
+	if channels in (None, "", []):
+		return ["in_app"]
+	known = isinstance(channels, list) and all(
+		isinstance(c, str) and c in BROADCAST_CHANNELS for c in channels
+	)
+	if not known:
+		frappe.throw(
+			_("channels must be a list of: {0}").format(", ".join(BROADCAST_CHANNELS)), frappe.ValidationError
+		)
+	if "telegram" in channels:
+		frappe.throw(_("Telegram delivery is not available yet; use In-App or SMS."), frappe.ValidationError)
+	return [c for c in BROADCAST_CHANNELS if c in channels]
+
+
+def _sms_text(title: str, body: str | None) -> str:
+	"""The text of a broadcast's SMS: its message, or its title when it has none.
+
+	Refused before anything is recorded when this site cannot send SMS, or when the text does
+	not fit one SMS part: OAN Messaging queues nothing longer.
+	"""
+	if not sms_enabled("SMS"):
+		frappe.throw(_("SMS is not set up on this site; send In-App instead."), frappe.ValidationError)
+	text = (body or "").strip() or title
+	if not fits_one_sms(text):
+		frappe.throw(
+			_("The message is too long for one SMS: 160 characters, or 70 when it has Amharic text."),
+			frappe.ValidationError,
+		)
+	return text
+
+
+def _team_agents(scope: str, scope_value: str | None) -> dict[str, str | None]:
+	"""{user: mobile number} of the Development Agents the sender sees in the scope: the rows
+	of the My Team list.
+
+	The same read as POST /da-agents for that area: the DA Hierarchy nodes the sender may read
+	(``frappe.get_list``: DocPerm and User Permissions), without the root, whose designation is
+	an active Development Agent position. So the number a broadcast reports is the number of
+	agents the sender's own list shows for that area, not a count taken from the role grants.
+	"""
+	positions = da_service.development_agent_positions()
+	if not positions:
+		return {}
+	filters: dict = {"name": ("!=", ROOT), "designation": ("in", positions)}
+	if scope != "all":
+		filters[scope] = scope_value  # region / zone / woreda / kebele are the node's own fields
+	rows = frappe.get_list(
+		da_service.HIERARCHY, filters=filters, fields=["user", "mobile_number"], limit_page_length=0
+	)
+	return {r.user: r.mobile_number for r in rows if r.user}
+
+
+def _queue_broadcast_sms(broadcast_name: str, text: str, agents: dict[str, str | None]) -> int:
+	"""Queue the broadcast's SMS for every agent with a mobile number; returns how many were queued.
+
+	One ``queue_sms`` call for each agent (OAN Messaging takes one recipient a call). It never
+	raises: an agent with no number, or a number it does not accept, is not counted. Each
+	OAN Message refers to the DA Broadcast, so its delivery state is read from there.
+	"""
+	queued = 0
+	for index, user in enumerate(sorted(agents), start=1):
+		mobile = agents[user]
+		if not mobile:
+			continue
+		message = queue_sms(
+			recipient=mobile,
+			text=text,
+			purpose="broadcast",
+			source_reference=f"{broadcast_name}:{index}",
+			reference_doctype="DA Broadcast",
+			reference_name=broadcast_name,
+			event=BROADCAST_SENT,
+		)
+		queued += bool(message)
+	return queued
 
 
 AREA_DOCTYPES = {"region": "DA Region", "zone": "DA Zone", "woreda": "DA Woreda", "kebele": "DA Kebele"}
@@ -264,10 +403,19 @@ def broadcast(
 	scope_value: str | None = None,
 	client_op_id: str | None = None,
 	source: str | None = None,
+	recipient_group: str | None = None,
+	channels: list[str] | None = None,
 ) -> dict:
 	"""Send one Broadcast notification to every DA in the scope.
 
-	Returns {broadcast_id, scope, scope_value, recipients, duplicate}. With a
+	The record keeps what the form held: the area (Region / Zone / Woreda / Kebele), the
+	recipient group and the channels; the sender and the time are its ``owner`` and ``creation``.
+	Development Agents are the one group accepted. In-App goes to each agent's bell, SMS to
+	each agent's mobile number through OAN Messaging (``queue_sms``); Telegram is refused.
+
+	Returns {broadcast_id, scope, scope_value, recipients, sms_queued, duplicate}:
+	``recipients`` is the agents in the scope, ``sms_queued`` the SMS handed to OAN Messaging
+	(an agent with no valid mobile number gets none). With a
 	client_op_id, resending the same request returns the original broadcast
 	instead of notifying everyone twice. The send is recorded as a DA Audit
 	Event (who, what, which scope, how many).
@@ -293,6 +441,17 @@ def broadcast(
 			_("source must be one of: {0}").format(", ".join(BROADCAST_SOURCES)), frappe.ValidationError
 		)
 
+	recipient_group = recipient_group or BROADCAST_GROUPS[0]
+	if recipient_group not in BROADCAST_GROUPS:
+		frappe.throw(
+			_("recipient_group must be one of: {0}").format(", ".join(BROADCAST_GROUPS)),
+			frappe.ValidationError,
+		)
+	channels = _validate_channels(channels)
+	if recipient_group != BROADCAST_GROUPS[0]:
+		frappe.throw(_("A broadcast reaches Development Agents only for now."), frappe.ValidationError)
+	sms_text = _sms_text(title, body) if "sms" in channels else None
+
 	href = _validate_href(href)
 	_assert_broadcast_scope_allowed(scope, scope_value)
 
@@ -310,10 +469,9 @@ def broadcast(
 			"body": body,
 			"href": href,
 			"source": source,
-			"scope": scope,
-			"scope_value": scope_value,
-			"sent_by": frappe.session.user,
-			"sent_at": now_datetime(),
+			**broadcast_area(scope, scope_value),
+			"recipient_group": recipient_group,
+			**{channel: int(channel in channels) for channel in BROADCAST_CHANNELS},
 			"client_op_id": client_op_id,
 		}
 	)
@@ -327,16 +485,21 @@ def broadcast(
 	broadcast_id = client_op_id or record.name
 	event_key = f"broadcast:{broadcast_id}"
 	try:
-		recipients = _broadcast_recipients(scope, scope_value)
+		agents = _team_agents(scope, scope_value)
+		recipients = sorted(agents)
 		if not recipients:
 			frappe.throw(
-				_("No active Development Agent is assigned to {0} {1}; check the scope value.")
+				_("No Development Agent of your team list is in {0} {1}; check the scope value.")
 				.format(scope, scope_value or "")
 				.strip(),
 				frappe.ValidationError,
 			)
-		for user in recipients:
-			notify(user, kind="Broadcast", title=title, body=body, href=href, event=event_key, source=source)
+		if "in_app" in channels:
+			for user in recipients:
+				notify(
+					user, kind="Broadcast", title=title, body=body, href=href, event=event_key, source=source
+				)
+		sms_queued = _queue_broadcast_sms(record.name, sms_text, agents) if sms_text else 0
 		record.db_set("recipients", len(recipients), update_modified=False)
 		audit_log.record(
 			BROADCAST_SENT,
@@ -347,6 +510,8 @@ def broadcast(
 				"scope_value": scope_value,
 				"title": title,
 				"recipients": len(recipients),
+				"channels": channels,
+				"sms_queued": sms_queued,
 			},
 			user=frappe.session.user,
 		)
@@ -359,6 +524,7 @@ def broadcast(
 		"scope": scope,
 		"scope_value": scope_value,
 		"recipients": len(recipients),
+		"sms_queued": sms_queued,
 		"duplicate": False,
 	}
 
@@ -368,20 +534,63 @@ def _duplicate_broadcast(client_op_id: str | None) -> dict:
 	row = frappe.db.get_value(
 		"DA Broadcast",
 		{"client_op_id": client_op_id},
-		["name", "scope", "scope_value", "recipients"],
+		["name", *BROADCAST_AREA_LEVELS, "recipients"],
 		as_dict=True,
 	)
 	if not row:  # the unique index fired on something else; nothing sensible to replay
 		frappe.throw(
 			_("Broadcast {0} could not be recorded; retry.").format(client_op_id), frappe.ValidationError
 		)
+	scope, scope_value = broadcast_scope(row)
 	return {
 		"broadcast_id": client_op_id or row.name,
-		"scope": row.scope,
-		"scope_value": row.scope_value,
+		"scope": scope,
+		"scope_value": scope_value,
 		"recipients": int(row.recipients or 0),
+		"sms_queued": frappe.db.count(
+			"OAN Message", {"reference_doctype": "DA Broadcast", "reference_name": row.name, "channel": "SMS"}
+		),
 		"duplicate": True,
 	}
+
+
+def list_sent_broadcasts(*, limit: int = 20, start: int = 0) -> tuple[list[dict], dict]:
+	"""Broadcasts the signed-in user created, newest first, plus meta {total, limit, start}.
+
+	The sender is not a recipient, so a broadcast never reaches their own bell; this is
+	where they see what they sent, to which scope and to how many DAs. Rows are the
+	caller's own (Frappe `owner`), read through DA Broadcast DocPerm.
+	"""
+	limit = max(1, min(int(limit), 100))
+	start = max(0, int(start))
+	filters = {"owner": frappe.session.user}
+	rows = frappe.get_list(
+		"DA Broadcast",
+		filters=filters,
+		fields=SENT_BROADCAST_FIELDS,
+		order_by="creation desc",
+		limit_page_length=limit,
+		limit_start=start,
+	)
+	total = len(frappe.get_list("DA Broadcast", filters=filters, pluck="name", limit_page_length=0))
+	sent = [
+		{
+			"id": r.name,
+			"kind": "Broadcast",
+			"title": r.title,
+			"body": r.body,
+			"href": r.href,
+			"source": r.source,
+			**dict(zip(("scope", "scope_value"), broadcast_scope(r), strict=True)),
+			**{level: r.get(level) for level in BROADCAST_AREA_LEVELS},
+			"recipient_group": r.recipient_group,
+			"channels": [channel for channel in BROADCAST_CHANNELS if r.get(channel)],
+			"recipients": int(r.recipients or 0),
+			"at": r.creation.isoformat(),
+		}
+		for r in rows
+	]
+	return sent, {"total": total, "limit": limit, "start": start}
 
 
 def _validate_href(href: str | None) -> str | None:

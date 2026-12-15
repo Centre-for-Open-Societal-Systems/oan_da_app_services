@@ -1,6 +1,7 @@
 """v1 notifications: the bell list for the signed-in user (data-model 5.10, DA-196).
 
 GET  /api/v1/da-services/notifications?unread=1&limit=20&start=0
+GET  /api/v1/da-services/notifications?sent=1&limit=20&start=0   (broadcasts I sent)
 POST /api/v1/da-services/notifications/<name>/read
 POST /api/v1/da-services/notifications/read-all
 POST /api/v1/da-services/notifications/broadcast   (Communications Officer / Admin)
@@ -22,7 +23,21 @@ from da_services.utils.permissions import require_permission
 @route("/notifications", methods=("GET",), summary="My notifications")
 @frappe.whitelist()
 @handle_api_errors
-def list_notifications(unread=None, limit=20, start=0):
+def list_notifications(unread=None, sent=None, limit=20, start=0):
+	"""My notifications; with ``sent=1``, the broadcasts I sent instead.
+
+	A sender is not a recipient of their own broadcast, so it never shows in their bell.
+	``?sent=1`` lists the DA Broadcast rows the caller created, newest first:
+
+	    {"data": [{"id", "kind": "Broadcast", "title", "body", "href", "source",
+	               "scope", "scope_value", "region", "zone", "woreda", "kebele",
+	               "recipient_group", "channels", "recipients", "at"}],
+	     "meta": {"total", "limit", "start"}}
+	"""
+	if str(sent).lower() in ("1", "true", "yes"):
+		require_permission("DA Broadcast", "read")
+		rows, meta = svc.list_sent_broadcasts(limit=limit, start=start)
+		return success_response(data=rows, meta=meta)
 	require_permission("DA Notification", "read")
 	want_unread = str(unread).lower() in ("1", "true", "yes") if unread is not None else False
 	rows, meta = svc.list_notifications(unread=want_unread, limit=limit, start=start)
@@ -59,6 +74,8 @@ def broadcast():
 	        "source": "Weather",                                // optional: Knowledge | Emergency | Weather | Informational
 	        "scope": "all" | "region" | "zone" | "woreda" | "kebele",  // default "all"
 	        "scope_value": "ET04-W01",                          // required unless scope is "all"
+	        "recipient_group": "Development Agents",            // optional: Development Agents | Farmers
+	        "channels": ["in_app"],                             // optional: in_app | sms | telegram
 	        "client_op_id": "<uuid>"                            // optional idempotency key
 	    }
 
@@ -68,8 +85,22 @@ def broadcast():
 	counts as inside its Woreda). A Development Agent may only target a Kebele
 	they are posted to (an Effective DA Kebele Assignment).
 
+	Recipients are the Development Agents the sender sees in that area in the My Team list
+	(POST /da-agents: the DA Hierarchy nodes the sender may read), so ``recipients`` equals
+	that list's total for the area.
+
+	The record keeps the area as Region / Zone / Woreda / Kebele, the recipient group and the
+	channels. ``in_app`` goes to each agent's notification bell. ``sms`` goes to each agent's
+	mobile number through OAN Messaging (``queue_sms``): the text is ``body`` (``title`` when
+	there is none) and must fit one SMS part, and the site must have SMS set up, else 400.
+	``Farmers`` and ``telegram`` are refused (400).
+
 	Returns:
-	    {"success": true, "data": {"broadcast_id", "scope", "scope_value", "recipients", "duplicate"}}
+	    {"success": true, "data": {"broadcast_id", "scope", "scope_value", "recipients",
+	                               "sms_queued", "duplicate"}}
+
+	``sms_queued`` is how many SMS were handed to OAN Messaging: an agent with no valid mobile
+	number gets none, so it can be lower than ``recipients``.
 	"""
 	require_permission("DA Broadcast", "create")
 
@@ -87,6 +118,8 @@ def broadcast():
 		scope_value=data.get("scope_value"),
 		client_op_id=data.get("client_op_id"),
 		source=data.get("source"),
+		recipient_group=data.get("recipient_group"),
+		channels=data.get("channels"),
 	)
 	message = (
 		"Broadcast already sent." if out["duplicate"] else f"Broadcast sent to {out['recipients']} DA(s)."

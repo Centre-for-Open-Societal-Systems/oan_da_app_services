@@ -7,12 +7,19 @@
  "engine": "InnoDB",
  "field_order": [
   "title",
-  "scope",
-  "scope_value",
+  "region",
+  "zone",
+  "woreda",
+  "kebele",
   "col_main",
-  "sent_by",
-  "sent_at",
   "recipients",
+  "recipient_group",
+  "sec_channels",
+  "in_app",
+  "col_channels_sms",
+  "sms",
+  "col_channels_telegram",
+  "telegram",
   "sec_content",
   "body",
   "href",
@@ -31,21 +38,39 @@
    "reqd": 1
   },
   {
-   "fieldname": "scope",
-   "fieldtype": "Select",
+   "fieldname": "region",
+   "fieldtype": "Link",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Scope",
-   "options": "all\nregion\nzone\nworeda\nkebele",
-   "read_only": 1,
-   "reqd": 1
+   "label": "Region",
+   "options": "DA Region",
+   "read_only": 1
   },
   {
-   "fieldname": "scope_value",
-   "fieldtype": "Data",
+   "fieldname": "zone",
+   "fieldtype": "Link",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Scope Value",
+   "label": "Zone",
+   "options": "DA Zone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "woreda",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Woreda",
+   "options": "DA Woreda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kebele",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Kebele",
+   "options": "DA Kebele",
    "read_only": 1
   },
   {
@@ -53,25 +78,53 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "sent_by",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "label": "Sent By",
-   "options": "User",
-   "read_only": 1,
-   "reqd": 1
-  },
-  {
-   "fieldname": "sent_at",
-   "fieldtype": "Datetime",
-   "label": "Sent At",
-   "read_only": 1
-  },
-  {
    "default": "0",
    "fieldname": "recipients",
    "fieldtype": "Int",
    "label": "Recipients",
+   "read_only": 1
+  },
+  {
+   "default": "Development Agents",
+   "fieldname": "recipient_group",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Recipient Group",
+   "options": "Development Agents\nFarmers",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_channels",
+   "fieldtype": "Section Break",
+   "label": "Channels"
+  },
+  {
+   "default": "1",
+   "fieldname": "in_app",
+   "fieldtype": "Check",
+   "label": "In-App",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_channels_sms",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "sms",
+   "fieldtype": "Check",
+   "label": "SMS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_channels_telegram",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "telegram",
+   "fieldtype": "Check",
+   "label": "Telegram",
    "read_only": 1
   },
   {
@@ -114,7 +167,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-21 12:00:00.000000",
+ "modified": "2026-12-15 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Broadcast",

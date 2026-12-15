@@ -490,7 +490,7 @@
                 "broadcast"
               ]
             },
-            "description": "Reaches the DAs whose grant has this Region code.",
+            "description": "Reaches the Development Agents of the sender's My Team list in this Region code.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"title\": \"Regional training on 20 November\",\n  \"body\": \"All Development Agents attend at the Region office.\",\n  \"scope\": \"region\",\n  \"scope_value\": \"{{region}}\"\n}",
@@ -593,7 +593,7 @@
                 "broadcast"
               ]
             },
-            "description": "Reaches the DAs whose grant has this Zone code.",
+            "description": "Reaches the Development Agents of the sender's My Team list in this Zone code.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"title\": \"Zone review meeting on Friday\",\n  \"scope\": \"zone\",\n  \"scope_value\": \"{{zone}}\"\n}",
@@ -696,10 +696,10 @@
                 "broadcast"
               ]
             },
-            "description": "Reaches the DAs whose grant has this Woreda code.",
+            "description": "Reaches the Development Agents the sender sees for this Woreda in the My Team list (POST /da-agents); recipients equals that list's total. recipient_group and channels are optional and are kept on the record with the area.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Seed distribution at the Woreda store\",\n  \"body\": \"Open 08:00 to 16:00 this week.\",\n  \"href\": \"/notifications\",\n  \"scope\": \"woreda\",\n  \"scope_value\": \"{{woreda}}\"\n}",
+              "raw": "{\n  \"title\": \"Seed distribution at the Woreda store\",\n  \"body\": \"Open 08:00 to 16:00 this week.\",\n  \"href\": \"/notifications\",\n  \"scope\": \"woreda\",\n  \"scope_value\": \"{{woreda}}\",\n  \"recipient_group\": \"Development Agents\",\n  \"channels\": [\n    \"in_app\"\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1350,6 +1350,108 @@
             }
           ],
           "response": []
+        },
+        {
+          "name": "Farmers as the recipient group",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/notifications/broadcast",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "notifications",
+                "broadcast"
+              ]
+            },
+            "description": "A broadcast reaches Development Agents only; Farmers are refused.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Notice for farmers\",\n  \"scope\": \"woreda\",\n  \"scope_value\": \"{{woreda}}\",\n  \"recipient_group\": \"Farmers\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Farmers as the recipient group returns 400\", function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Telegram channel",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/notifications/broadcast",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "notifications",
+                "broadcast"
+              ]
+            },
+            "description": "in_app and sms deliver (sms through OAN Messaging queue_sms, when the site has SMS set up); telegram is refused because no record holds a Development Agent's Telegram chat id.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Notice by Telegram\",\n  \"scope\": \"woreda\",\n  \"scope_value\": \"{{woreda}}\",\n  \"channels\": [\n    \"telegram\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Telegram channel returns 400\", function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ],
+          "response": []
         }
       ]
     },
@@ -1656,6 +1758,121 @@
                 }
               ],
               "body": "{\n  \"status\": \"success\",\n  \"message\": \"All notifications marked read\",\n  \"data\": {\n    \"updated\": 3\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Sender side: broadcasts I sent",
+      "description": "Sign in as the user who sent the broadcasts in folder 1. A user only ever sees the broadcasts they created themselves.",
+      "item": [
+        {
+          "name": "Broadcasts I sent",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/notifications?sent=1&limit=20&start=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "sent",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "start",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "The broadcasts the signed-in user created, newest first. A sender is not a recipient of their own broadcast, so it is listed here and not in their notifications. Each row carries the scope it went to and how many DAs received it. meta carries total, limit and start."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Broadcasts I sent returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"Rows are broadcasts with a scope and a recipient count\", function () {",
+                  "    (body.data || []).forEach(function (row) {",
+                  "        pm.expect(row.kind).to.eql(\"Broadcast\");",
+                  "        pm.expect(row).to.have.property(\"scope\");",
+                  "        pm.expect(row.recipients).to.be.a(\"number\");",
+                  "    });",
+                  "});",
+                  "pm.test(\"meta carries total\", function () { pm.expect((body.meta || {}).total).to.be.a(\"number\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Sent broadcasts",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/v1/da-services/notifications?sent=1&limit=20&start=0",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "da-services",
+                    "notifications"
+                  ],
+                  "query": [
+                    {
+                      "key": "sent",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    },
+                    {
+                      "key": "start",
+                      "value": "0"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": [\n    {\n      \"id\": \"BROADCAST_ID\",\n      \"kind\": \"Broadcast\",\n      \"title\": \"Fertiliser distribution starts Monday\",\n      \"body\": \"Collect vouchers at the Woreda office.\",\n      \"href\": \"/notifications\",\n      \"source\": \"Informational\",\n      \"scope\": \"woreda\",\n      \"scope_value\": \"{{woreda}}\",\n      \"region\": \"{{region}}\",\n      \"zone\": \"{{zone}}\",\n      \"woreda\": \"{{woreda}}\",\n      \"kebele\": null,\n      \"recipient_group\": \"Development Agents\",\n      \"channels\": [\n        \"in_app\"\n      ],\n      \"recipients\": 12,\n      \"at\": \"2026-11-13T10:15:00\"\n    }\n  ],\n  \"meta\": {\n    \"api_version\": \"v1\",\n    \"total\": 1,\n    \"limit\": 20,\n    \"start\": 0\n  }\n}"
             }
           ]
         }
