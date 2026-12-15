@@ -611,7 +611,7 @@ def _geography_rows(
 					"name": ("!=", C.NOT_ASSIGNED_KEBELE),
 					"woreda": ("in", woreda_codes),
 				},
-				fields=["name", "woreda", "farmer_count"],
+				fields=["name", "woreda", "farmer_count", "grievance_count"],
 				order_by="name asc",
 				limit=0,
 			)
@@ -620,9 +620,11 @@ def _geography_rows(
 		)
 		farmers_by: Counter = Counter()
 		kebeles_by: Counter = Counter()
+		grievances_by: Counter = Counter()
 		for k in kebeles:
 			farmers_by[k.woreda] += int(k.farmer_count or 0)
 			kebeles_by[k.woreda] += 1
+			grievances_by[k.woreda] += int(k.grievance_count or 0)
 		agents_by = _agent_counts_by(
 			"woreda",
 			geo_filters={"region": region, "zone": zone, "woreda": woreda_codes or woreda},
@@ -634,6 +636,7 @@ def _geography_rows(
 				"farmers": int(farmers_by.get(row.name, 0)),
 				"kebeles": int(kebeles_by.get(row.name, 0)),
 				"agents": int(agents_by.get(row.name, 0)),
+				"grievances": int(grievances_by.get(row.name, 0)),
 			}
 			for row in primaries
 		]
@@ -647,7 +650,7 @@ def _geography_rows(
 	primaries = frappe.get_list(
 		"DA Kebele",
 		filters=filters,
-		fields=["name", "woreda", "farmer_count"],
+		fields=["name", "woreda", "farmer_count", "grievance_count"],
 		order_by=order_by,
 		offset=offset,
 		limit=limit,
@@ -665,6 +668,7 @@ def _geography_rows(
 			"woreda": row.woreda,
 			"farmers": int(row.farmer_count or 0),
 			"agents": int(agents_by.get(row.name, 0)),
+			"grievances": int(row.grievance_count or 0),
 		}
 		for row in primaries
 	]

@@ -180,11 +180,13 @@ class HttpGrievanceClient(GrievanceClient):
 		base_url: str,
 		timeout: int = _DEFAULT_TIMEOUT_SECONDS,
 		transfer_timeout: int = _DEFAULT_TRANSFER_TIMEOUT_SECONDS,
+		access_token: str | None = None,
 	):
 		self.base_url = base_url.rstrip("/")
 		self.timeout = timeout
 		# A transfer never gets less time than a plain call.
 		self.transfer_timeout = max(timeout, transfer_timeout)
+		self._access_token = access_token
 
 	def _request(self, method: str, path: str, *, params=None, json_body=None, auth: bool = True):
 		return self._handle_response(self._send(method, path, params=params, json_body=json_body, auth=auth))
@@ -210,9 +212,12 @@ class HttpGrievanceClient(GrievanceClient):
 		if json_body is not None:
 			headers["Content-Type"] = "application/json"
 		if auth:
-			raw = (frappe.get_request_header("Authorization") or "").strip()
-			if raw:
-				headers["Authorization"] = raw
+			if self._access_token:
+				headers["Authorization"] = f"Bearer {self._access_token}"
+			else:
+				raw = (frappe.get_request_header("Authorization") or "").strip()
+				if raw:
+					headers["Authorization"] = raw
 
 		try:
 			return requests.request(
@@ -422,6 +427,14 @@ class HttpGrievanceClient(GrievanceClient):
 		data = self._request("GET", f"/v1/farmers/{farmer_id}/documents", params=params)
 		return data if isinstance(data, dict) else {}
 
+	def get_admin_level_chart(self, *, level: str = "kebele", region: str | None = None) -> list[dict]:
+		"""``GET /v1/charts/grvByAdminLevel`` — aggregate counts by admin level."""
+		params: dict = {"level": level}
+		if region:
+			params["region"] = region
+		data = self._request("GET", "/v1/charts/grvByAdminLevel", params=params)
+		return data if isinstance(data, list) else []
+
 	def get_attachment_content(self, attachment_id: str) -> bytes:
 		"""GET /v1/attachments/{id}/view. Success is the file itself, a failure the JSON envelope."""
 		response = self._send(
@@ -432,6 +445,20 @@ class HttpGrievanceClient(GrievanceClient):
 		if response.status_code >= 400:
 			self._handle_response(response)  # raises: not found, refused, or unavailable
 		return response.content
+
+
+def client_with_token(access_token: str) -> HttpGrievanceClient:
+	"""HTTP client using an explicit Bearer token (background sync). FE callers use ``get_client``."""
+	settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
+	try:
+		base_url = base_url_from_domain(settings.get("grievance_base_url"), "Grievance Base URL")
+	except StaffAPIError as exc:
+		raise GrievanceServiceError(str(exc)) from exc
+	return HttpGrievanceClient(
+		base_url,
+		timeout=cint(settings.get("grievance_timeout_seconds")) or _DEFAULT_TIMEOUT_SECONDS,
+		access_token=access_token,
+	)
 
 
 def get_client() -> GrievanceClient:

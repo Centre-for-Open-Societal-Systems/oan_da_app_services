@@ -20,8 +20,9 @@ AGENT_B = "cmp-agent-b@da.local"
 DA_POS = "ZZTEST-CMP-DA"
 USERS = (ADMIN, SUP, DA1, AGENT_A, AGENT_B)
 CMP_USERNAMES = ("CMP-DA-A", "CMP-DA-B")
-# Shared kebele farmer_count values restored after suite (setUp commits pins).
+# Shared kebele farmer_count / grievance_count values restored after suite (setUp commits pins).
 _SAVED_KEBELE_FARMER_COUNTS: dict[str, int] | None = None
+_SAVED_KEBELE_GRIEVANCE_COUNTS: dict[str, int] | None = None
 
 
 def _user(email, roles):
@@ -70,6 +71,16 @@ def _restore_kebele_farmer_counts():
 	_SAVED_KEBELE_FARMER_COUNTS = None
 
 
+def _restore_kebele_grievance_counts():
+	global _SAVED_KEBELE_GRIEVANCE_COUNTS
+	if _SAVED_KEBELE_GRIEVANCE_COUNTS is None:
+		return
+	for name, count in _SAVED_KEBELE_GRIEVANCE_COUNTS.items():
+		if frappe.db.exists("DA Kebele", name):
+			frappe.db.set_value("DA Kebele", name, "grievance_count", count, update_modified=False)
+	_SAVED_KEBELE_GRIEVANCE_COUNTS = None
+
+
 def _cleanup():
 	"""Remove only this suite's rows. Commit so cleanup survives setUp's commit."""
 	_clear_cmp_usernames()
@@ -81,12 +92,13 @@ def _cleanup():
 			frappe.delete_doc("User", user, ignore_permissions=True, force=True)
 	frappe.db.delete("DA Position", {"name": DA_POS})
 	_restore_kebele_farmer_counts()
+	_restore_kebele_grievance_counts()
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 
 class TestDashboardComparison(IntegrationTestCase):
 	def setUp(self):
-		global _SAVED_KEBELE_FARMER_COUNTS
+		global _SAVED_KEBELE_FARMER_COUNTS, _SAVED_KEBELE_GRIEVANCE_COUNTS
 		frappe.set_user("Administrator")
 		ensure_geo_masters()
 		ensure_root()
@@ -163,6 +175,25 @@ class TestDashboardComparison(IntegrationTestCase):
 		)
 		frappe.db.set_value("DA Kebele", "ET04-W01-K03", "farmer_count", 120, update_modified=False)
 		frappe.db.set_value("DA Kebele", "ET04-W01-K07", "farmer_count", 80, update_modified=False)
+
+		# Pin grievance counts on two kebeles (zero others in the woreda for stable asserts).
+		_SAVED_KEBELE_GRIEVANCE_COUNTS = {
+			row.name: int(row.grievance_count or 0)
+			for row in frappe.get_all(
+				"DA Kebele",
+				filters={"woreda": "ET04-W01", "name": ("!=", C.NOT_ASSIGNED_KEBELE)},
+				fields=["name", "grievance_count"],
+			)
+		}
+		frappe.db.set_value(
+			"DA Kebele",
+			{"woreda": "ET04-W01", "name": ("!=", C.NOT_ASSIGNED_KEBELE)},
+			"grievance_count",
+			0,
+			update_modified=False,
+		)
+		frappe.db.set_value("DA Kebele", "ET04-W01-K03", "grievance_count", 5, update_modified=False)
+		frappe.db.set_value("DA Kebele", "ET04-W01-K07", "grievance_count", 3, update_modified=False)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 	def test_level_required(self):
@@ -188,7 +219,7 @@ class TestDashboardComparison(IntegrationTestCase):
 		)
 		self.assertEqual(row["agents"], 2)
 		self.assertEqual(row["zone"], "ET04-Z01")
-		self.assertNotIn("grievances", row)
+		self.assertEqual(row["grievances"], 8)
 		self.assertNotIn("woreda_name", row)
 		self.assertNotIn("zone_name", row)
 		self.assertNotIn("status", row)
@@ -210,7 +241,7 @@ class TestDashboardComparison(IntegrationTestCase):
 		self.assertEqual(k03["farmers"], 120)
 		self.assertEqual(k03["agents"], 1)
 		self.assertEqual(k03["woreda"], "ET04-W01")
-		self.assertNotIn("grievances", k03)
+		self.assertEqual(k03["grievances"], 5)
 		self.assertNotIn("kebele_name", k03)
 		self.assertNotIn("woreda_name", k03)
 		self.assertNotIn("visit_pct", k03)
@@ -219,6 +250,7 @@ class TestDashboardComparison(IntegrationTestCase):
 		k07 = by_code["ET04-W01-K07"]
 		self.assertEqual(k07["farmers"], 80)
 		self.assertEqual(k07["agents"], 1)
+		self.assertEqual(k07["grievances"], 3)
 		# Sorted by name asc → K03 before K07
 		codes = [r["kebele"] for r in out["rows"]]
 		self.assertLess(codes.index("ET04-W01-K03"), codes.index("ET04-W01-K07"))

@@ -303,7 +303,7 @@
                 { "key": "sort_order", "value": "asc" }
               ]
             },
-            "description": "Required level=woreda. Codes-only rows: woreda, zone, farmers, kebeles, agents. Scope via get_list + COUNT. Page size via limit (route default 50). Optional search= like on woreda/zone codes."
+            "description": "Required level=woreda. Codes-only rows: woreda, zone, farmers, kebeles, agents, grievances. Scope via get_list + COUNT. Page size via limit (route default 50). Optional search= like on woreda/zone codes."
           },
           "event": [
             {
@@ -319,8 +319,8 @@
                   "    pm.expect(payload).to.include.keys(\"total\", \"page\", \"sort\");",
                   "    pm.expect(payload).to.not.have.property(\"range\");",
                   "    (payload.rows || []).forEach(function (row) {",
-                  "        pm.expect(row).to.include.keys(\"woreda\", \"zone\", \"farmers\", \"kebeles\", \"agents\");",
-                  "        pm.expect(row).to.not.have.property(\"grievances\");",
+                  "        pm.expect(row).to.include.keys(\"woreda\", \"zone\", \"farmers\", \"kebeles\", \"agents\", \"grievances\");",
+                  "        pm.expect(row).to.have.property(\"grievances\").that.is.a(\"number\");",
                   "        pm.expect(row).to.not.have.property(\"woreda_name\");",
                   "        pm.expect(row).to.not.have.property(\"status\");",
                   "        pm.expect(row).to.not.have.property(\"visit_pct\");",
@@ -347,7 +347,7 @@
                 { "key": "sort_order", "value": "asc" }
               ]
             },
-            "description": "Required level=kebele. Codes-only rows: kebele, woreda, farmers, agents. Scope via get_list + COUNT + User Permissions. Page size via limit (route default 50). Optional search= like on kebele/woreda codes."
+            "description": "Required level=kebele. Codes-only rows: kebele, woreda, farmers, agents, grievances. Scope via get_list + COUNT + User Permissions. Page size via limit (route default 50). Optional search= like on kebele/woreda codes."
           },
           "event": [
             {
@@ -362,8 +362,8 @@
                   "    pm.expect(payload.rows).to.be.an(\"array\");",
                   "    pm.expect(payload).to.not.have.property(\"range\");",
                   "    (payload.rows || []).forEach(function (row) {",
-                  "        pm.expect(row).to.include.keys(\"kebele\", \"woreda\", \"farmers\", \"agents\");",
-                  "        pm.expect(row).to.not.have.property(\"grievances\");",
+                  "        pm.expect(row).to.include.keys(\"kebele\", \"woreda\", \"farmers\", \"agents\", \"grievances\");",
+                  "        pm.expect(row).to.have.property(\"grievances\").that.is.a(\"number\");",
                   "        pm.expect(row).to.not.have.property(\"kebele_name\");",
                   "        pm.expect(row).to.not.have.property(\"kebeles\");",
                   "        pm.expect(row).to.not.have.property(\"visit_pct\");",

@@ -194,6 +194,9 @@ scheduler_events = {
 		# DA Hierarchy farmer_count from the Farmer Registry (as GET /farmers counts), per
 		# node location, logged in with the same Master Data Sync account.
 		"da_services.services.hierarchy_farmer_count.sync_farmer_counts_scheduled",
+		# DA Kebele grievance_count from the Grievance Service (calendar-month totals),
+		# logged in with the same Master Data Sync account.
+		"da_services.services.hierarchy_grievance_count.sync_grievance_counts_scheduled",
 	],
 }
 

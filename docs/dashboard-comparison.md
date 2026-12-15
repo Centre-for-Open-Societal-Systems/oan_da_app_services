@@ -32,6 +32,7 @@ the current page’s codes. Agents reuse `list_hierarchy_da_geo`.
 | Farmers | `DA Kebele.farmer_count` via `get_list` (exclude Not Assigned). Woreda = sum of children. |
 | Kebeles (`level=woreda` only) | Count of child `DA Kebele` rows from the same `get_list` |
 | Agents | `DA Hierarchy` via same rules as `POST /da-agents` (`list_hierarchy_da_geo`), grouped by woreda or kebele |
+| Grievances | `DA Kebele.grievance_count` via `get_list` (exclude Not Assigned). Standing total from daily charts sync (`grvByAdminLevel`). Woreda = sum of children. |
 
 ## Response shapes
 
@@ -46,7 +47,8 @@ Woreda (`level=woreda`):
       "zone": "ET04-Z01",
       "farmers": 200,
       "kebeles": 2,
-      "agents": 3
+      "agents": 3,
+      "grievances": 8
     }
   ],
   "total": 1,
@@ -65,7 +67,8 @@ Kebele (`level=kebele`):
       "kebele": "ET04-W01-K03",
       "woreda": "ET04-W01",
       "farmers": 120,
-      "agents": 1
+      "agents": 1,
+      "grievances": 5
     }
   ],
   "total": 1,

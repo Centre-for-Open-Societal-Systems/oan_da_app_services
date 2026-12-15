@@ -146,16 +146,16 @@ remain out of scope here.
 Fixed UI tables (not Programme Health). Contract: [dashboard-comparison.md](dashboard-comparison.md).
 FE sends required `level=woreda|kebele`; API returns geo **codes only** (client resolves names).
 Scope: DocPerm + User Permissions via `frappe.get_list` on geography / hierarchy (page + COUNT;
-no role→view branching). Page size is FE `limit` (route default 50). No visits/status/dates/grievances.
+no role→view branching). Page size is FE `limit` (route default 50). No visits/status/dates.
 
 | `level` | Rows |
 |---|---|
-| `woreda` | `woreda`, `zone`, farmers, kebeles, agents |
-| `kebele` | `kebele`, `woreda`, farmers, agents |
+| `woreda` | `woreda`, `zone`, farmers, kebeles, agents, grievances |
+| `kebele` | `kebele`, `woreda`, farmers, agents, grievances |
 
 | Element | API | Source |
 |---|---|---|
-| Woreda / Kebele comparison table | `GET /dashboard/geography-breakdown?level=woreda\|kebele[&region&zone&woreda&search&sort_by&sort_order&limit&start]` | DA Kebele.farmer_count (`get_list`), DA Hierarchy (`list_hierarchy_da_geo`) |
+| Woreda / Kebele comparison table | `GET /dashboard/geography-breakdown?level=woreda\|kebele[&region&zone&woreda&search&sort_by&sort_order&limit&start]` | DA Kebele.farmer_count + DA Kebele.grievance_count (`get_list`; grievances = stored daily charts sync, not live), DA Hierarchy (`list_hierarchy_da_geo`) |
 
 ### 2.2 My Farmers (`/farmers`, tabs My Farmers · Visits · Assignments)
 
