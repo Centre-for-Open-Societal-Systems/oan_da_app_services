@@ -25,8 +25,9 @@ def list_broadcasts(limit=20, start=0):
 	broadcasts of those areas and the ones sent to every area; one with no limit gets all.
 
 	    {"data": [{"id", "broadcast_id", "title", "body", "href", "source",
-	               "scope", "scope_value", "region", "zone", "woreda", "kebele",
-	               "recipient_group", "channels", "recipients", "sent_by_me", "at"}],
+	               "region", "zone", "woreda", "kebele",
+	               "recipient_group", "channels", "recipients", "delivery_status",
+	               "sent_by_me", "at"}],
 	     "meta": {"total", "limit", "start"}}
 
 	``broadcast_id`` is the one POST /notifications/broadcast returned; a recipient's

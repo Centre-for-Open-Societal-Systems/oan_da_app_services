@@ -14,6 +14,7 @@
   "col_main",
   "recipients",
   "recipient_group",
+  "delivery_status",
   "sec_channels",
   "in_app",
   "col_channels_sms",
@@ -24,6 +25,8 @@
   "body",
   "href",
   "source",
+  "sec_delivery",
+  "delivery_log",
   "sec_device",
   "client_op_id"
  ],
@@ -94,6 +97,15 @@
    "read_only": 1
   },
   {
+   "description": "A broadcast to farmers is sent by a background job; Recipients counts the farmers done so far.",
+   "fieldname": "delivery_status",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Delivery Status",
+   "options": "\nQueued\nSending\nCompleted\nFailed",
+   "read_only": 1
+  },
+  {
    "fieldname": "sec_channels",
    "fieldtype": "Section Break",
    "label": "Channels"
@@ -153,6 +165,20 @@
    "read_only": 1
   },
   {
+   "fieldname": "sec_delivery",
+   "fieldtype": "Section Break",
+   "label": "Delivery Log",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "delivery_log",
+   "fieldtype": "Table",
+   "label": "Delivery Log",
+   "options": "DA Broadcast Delivery Log",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "sec_device",
    "fieldtype": "Section Break",
    "label": "Idempotency"
@@ -166,8 +192,14 @@
    "unique": 1
   }
  ],
- "links": [],
- "modified": "2026-12-16 15:00:00.000000",
+ "links": [
+  {
+   "group": "Delivery",
+   "link_doctype": "DA Broadcast Farmer Log",
+   "link_fieldname": "broadcast"
+  }
+ ],
+ "modified": "2026-12-16 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Broadcast",
@@ -213,6 +245,26 @@
   {
    "role": "Executive",
    "read": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "OAN Administrator"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Communications Officer"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Supervisor"
   }
  ],
  "row_format": "Dynamic",

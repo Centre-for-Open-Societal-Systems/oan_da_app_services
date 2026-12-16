@@ -168,9 +168,7 @@ class TestBroadcast(IntegrationTestCase):
 	def test_national_comms_broadcast_all(self):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			out = svc.broadcast(
-				title="Fertiliser vouchers", body="Collect at the Woreda office.", scope="all"
-			)
+			out = svc.broadcast(title="Fertiliser vouchers", body="Collect at the Woreda office.")
 		# The count is the sender's My Team list, every area.
 		self.assertEqual(out["recipients"], self._team_total(ctx))
 		self.assertGreaterEqual(out["recipients"], 3)
@@ -186,7 +184,7 @@ class TestBroadcast(IntegrationTestCase):
 	def test_woreda_scope_reaches_only_that_woreda(self):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			out = svc.broadcast(title="W01 meeting", scope="woreda", scope_value="ET04-W01")
+			out = svc.broadcast(title="W01 meeting", woreda="ET04-W01")
 		self.assertEqual(out["recipients"], self._team_total(ctx, woreda=["ET04-W01"]))
 		self.assertEqual(len(self._rows(DA_W01)), 1)
 		self.assertEqual(self._rows(DA_W02), [])
@@ -195,7 +193,7 @@ class TestBroadcast(IntegrationTestCase):
 	def test_region_scope(self):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			out = svc.broadcast(title="ET04 notice", scope="region", scope_value="ET04")
+			out = svc.broadcast(title="ET04 notice", region="ET04")
 		self.assertEqual(out["recipients"], self._team_total(ctx, region=["ET04"]))
 		for u in (DA_W01, DA_W02):
 			self.assertEqual(len(self._rows(u)), 1)
@@ -206,7 +204,7 @@ class TestBroadcast(IntegrationTestCase):
 		frappe.db.set_value("DA Hierarchy", DA_W02, "designation", BOSS_POS)
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			out = svc.broadcast(title="Agents only", scope="region", scope_value="ET04")
+			out = svc.broadcast(title="Agents only", region="ET04")
 		self.assertEqual(out["recipients"], self._team_total(ctx, region=["ET04"]))
 		self.assertEqual(len(self._rows(DA_W01)), 1)
 		self.assertEqual(self._rows(DA_W02), [])
@@ -217,25 +215,25 @@ class TestBroadcast(IntegrationTestCase):
 		ctx = COMMS_W01
 		with self.assertRaises(frappe.PermissionError):
 			with as_user(ctx):
-				svc.broadcast(title="x", scope="all")
+				svc.broadcast(title="x")
 
 	def test_scoped_comms_cannot_target_other_woreda(self):
 		ctx = COMMS_W01
 		with self.assertRaises(frappe.PermissionError):
 			with as_user(ctx):
-				svc.broadcast(title="x", scope="woreda", scope_value="ET04-W02")
+				svc.broadcast(title="x", woreda="ET04-W02")
 
 	def test_scoped_comms_can_target_own_woreda(self):
 		ctx = COMMS_W01
 		with as_user(ctx):
-			out = svc.broadcast(title="own woreda", scope="woreda", scope_value="ET04-W01")
+			out = svc.broadcast(title="own woreda", woreda="ET04-W01")
 		self.assertEqual(out["recipients"], self._team_total(ctx, woreda=["ET04-W01"]))
 		self.assertEqual(len(self._rows(DA_W01)), 1)
 
 	def test_kebele_scope_reaches_only_the_das_posted_there(self):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			out = svc.broadcast(title="K01 meeting", scope="kebele", scope_value=KEBELE_W01)
+			out = svc.broadcast(title="K01 meeting", kebele=KEBELE_W01)
 		self.assertEqual(out["recipients"], 1)
 		self.assertEqual(len(self._rows(DA_W01)), 1)
 		self.assertEqual(self._rows(DA_W02), [])
@@ -246,21 +244,21 @@ class TestBroadcast(IntegrationTestCase):
 		ctx = COMMS_NATIONAL
 		with self.assertRaises(frappe.ValidationError):
 			with as_user(ctx):
-				svc.broadcast(title="x", scope="kebele", scope_value=KEBELE_W02)
+				svc.broadcast(title="x", kebele=KEBELE_W02)
 
 	def test_scoped_comms_kebele_follows_its_woreda(self):
 		ctx = COMMS_W01
 		with as_user(ctx):
-			out = svc.broadcast(title="own kebele", scope="kebele", scope_value=KEBELE_W01)
+			out = svc.broadcast(title="own kebele", kebele=KEBELE_W01)
 		self.assertEqual(out["recipients"], 1)
 		with self.assertRaises(frappe.PermissionError):
 			with as_user(ctx):
-				svc.broadcast(title="x", scope="kebele", scope_value=KEBELE_W02)
+				svc.broadcast(title="x", kebele=KEBELE_W02)
 
 	def test_da_can_target_own_kebele(self):
 		ctx = DA_W01
 		with as_user(ctx):
-			out = svc.broadcast(title="own kebele", scope="kebele", scope_value=KEBELE_W01)
+			out = svc.broadcast(title="own kebele", kebele=KEBELE_W01)
 		self.assertFalse(out["duplicate"])
 		self.assertEqual(out["recipients"], 1)
 		self.assertEqual(self._rows(DA_W02), [])
@@ -269,26 +267,26 @@ class TestBroadcast(IntegrationTestCase):
 		ctx = DA_W01
 		with self.assertRaises(frappe.PermissionError):
 			with as_user(ctx):
-				svc.broadcast(title="x", scope="kebele", scope_value=KEBELE_W02)
+				svc.broadcast(title="x", kebele=KEBELE_W02)
 
 	def test_da_cannot_broadcast_wider_than_their_grant(self):
 		# A scoped grant (Region ET04 / Woreda ET04-W01) bounds where the DA may broadcast.
 		ctx = DA_W01
-		for scope, value in (("all", None), ("woreda", "ET04-W09"), ("region", "ET03")):
+		for area in ({}, {"woreda": "ET04-W09"}, {"region": "ET03"}):
 			with self.assertRaises(frappe.PermissionError):
 				with as_user(ctx):
-					svc.broadcast(title="x", scope=scope, scope_value=value)
+					svc.broadcast(title="x", **area)
 
 	def test_da_without_a_kebele_cannot_broadcast(self):
 		ctx = DA_ET03
 		with self.assertRaises(frappe.PermissionError):
 			with as_user(ctx):
-				svc.broadcast(title="x", scope="kebele", scope_value=KEBELE_W01)
+				svc.broadcast(title="x", kebele=KEBELE_W01)
 
 	def test_source_is_stored_on_the_notification(self):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			svc.broadcast(title="Heavy rain", scope="woreda", scope_value="ET04-W01", source="Weather")
+			svc.broadcast(title="Heavy rain", woreda="ET04-W01", source="Weather")
 		with as_user(DA_W01):
 			rows, _meta = svc.list_notifications(limit=100)
 		self.assertEqual([r["source"] for r in rows if r["title"] == "Heavy rain"], ["Weather"])
@@ -297,12 +295,12 @@ class TestBroadcast(IntegrationTestCase):
 		ctx = COMMS_NATIONAL
 		with self.assertRaises(frappe.ValidationError):
 			with as_user(ctx):
-				svc.broadcast(title="x", scope="woreda", scope_value="ET04-W01", source="Random")
+				svc.broadcast(title="x", woreda="ET04-W01", source="Random")
 
 	def test_a_sender_without_area_grants_may_broadcast_to_all(self):
 		ctx = "Administrator"
 		with as_user(ctx):
-			out = svc.broadcast(title="admin all", scope="all")
+			out = svc.broadcast(title="admin all")
 		self.assertEqual(out["recipients"], self._team_total(ctx))
 
 	# -- idempotency ----------------------------------------------------------
@@ -310,15 +308,15 @@ class TestBroadcast(IntegrationTestCase):
 	def test_same_client_op_id_does_not_resend(self):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			first = svc.broadcast(title="once", scope="all", client_op_id="bc-op-0001")
+			first = svc.broadcast(title="once", client_op_id="bc-op-0001")
 		with as_user(ctx):
-			second = svc.broadcast(title="once", scope="all", client_op_id="bc-op-0001")
+			second = svc.broadcast(title="once", client_op_id="bc-op-0001")
 		self.assertFalse(first["duplicate"])
 		self.assertTrue(second["duplicate"])
 		self.assertEqual(first["broadcast_id"], "bc-op-0001")
 		self.assertEqual(second["recipients"], first["recipients"])
-		# A replay answers with the scope of the original, read back from its area Links.
-		self.assertEqual((second["scope"], second["scope_value"]), ("all", None))
+		# A replay answers with the area of the original.
+		self.assertEqual([second[level] for level in svc.BROADCAST_AREA_LEVELS], [None] * 4)
 		self.assertEqual(len(self._rows(DA_W01)), 1)
 		# One record, guarded by the unique client_op_id (the database-level check)
 		self.assertEqual(frappe.db.count("DA Broadcast", {"client_op_id": "bc-op-0001"}), 1)
@@ -326,9 +324,7 @@ class TestBroadcast(IntegrationTestCase):
 	def test_broadcast_record_written(self):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			out = svc.broadcast(
-				title="recorded", body="b", href="/notifications", scope="region", scope_value="ET04"
-			)
+			out = svc.broadcast(title="recorded", body="b", href="/notifications", region="ET04")
 		row = frappe.db.get_value(
 			"DA Broadcast",
 			{"client_op_id": ("is", "not set"), "title": "recorded"},
@@ -347,8 +343,8 @@ class TestBroadcast(IntegrationTestCase):
 	def test_record_keeps_the_area_the_recipient_group_and_the_channels(self):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			svc.broadcast(title="area woreda", scope="woreda", scope_value="ET04-W01")
-			svc.broadcast(title="area all", scope="all")
+			svc.broadcast(title="area woreda", woreda="ET04-W01")
+			svc.broadcast(title="area all")
 		fields = ["region", "zone", "woreda", "kebele", "recipient_group", "in_app", "sms", "telegram"]
 		row = frappe.db.get_value(
 			"DA Broadcast", {"title": "area woreda", "owner": ctx}, fields, as_dict=True
@@ -377,8 +373,7 @@ class TestBroadcast(IntegrationTestCase):
 			out = svc.broadcast(
 				title="Rain alert",
 				body="Heavy rain tonight.",
-				scope="region",
-				scope_value="ET04",
+				region="ET04",
 				channels=["sms"],
 			)
 		# Two agents in the Region, one of them with a mobile number.
@@ -402,11 +397,70 @@ class TestBroadcast(IntegrationTestCase):
 			patch.object(svc, "queue_sms", return_value="OAN-MSG-1"),
 			as_user(COMMS_NATIONAL),
 		):
-			out = svc.broadcast(
-				title="Both", scope="woreda", scope_value="ET04-W01", channels=["sms", "in_app"]
-			)
+			out = svc.broadcast(title="Both", woreda="ET04-W01", channels=["sms", "in_app"])
 		self.assertEqual((out["recipients"], out["sms_queued"]), (1, 1))
 		self.assertEqual([r.title for r in self._rows(DA_W01)], ["Both"])
+
+	# -- delivery log ---------------------------------------------------------
+
+	def _log(self, title):
+		name = frappe.db.get_value("DA Broadcast", {"title": title, "owner": COMMS_NATIONAL})
+		return name, {r.user: r for r in frappe.get_doc("DA Broadcast", name).delivery_log}
+
+	def _oan_message(self, broadcast, idx, status):
+		doc = frappe.get_doc(
+			{
+				"doctype": "OAN Message",
+				"channel": "SMS",
+				"recipient": MOBILE_W01,
+				"text": "x",
+				"purpose": "broadcast",
+				"status": status,
+				"source_reference": f"{broadcast}:{idx}",
+				"reference_doctype": "DA Broadcast",
+				"reference_name": broadcast,
+				"event": svc.BROADCAST_SENT,
+			}
+		).insert(ignore_permissions=True, ignore_links=True)
+		self.addCleanup(frappe.db.delete, "OAN Message", {"name": doc.name})
+
+	def test_delivery_log_has_each_agent_with_status_date_and_time(self):
+		with as_user(COMMS_NATIONAL):
+			out = svc.broadcast(title="Log in-app", region="ET04")
+		_name, log = self._log("Log in-app")
+		self.assertEqual(len(log), out["recipients"])
+		row = log[DA_W01]
+		da_id = frappe.db.get_value("User", DA_W01, "username")  # the DA-ID the My Team list shows
+		self.assertEqual((row.da_id, row.status, str(row.sent_date)), (da_id, "Sent", today()))
+		self.assertIsNotNone(row.sent_time)
+		self.assertNotIn(DA_ET03, log)
+
+	def test_delivery_log_follows_the_sms(self):
+		with (
+			patch.object(svc, "sms_enabled", return_value=True),
+			patch.object(svc, "queue_sms", return_value="OAN-MSG-1"),
+			as_user(COMMS_NATIONAL),
+		):
+			svc.broadcast(title="Log sms", region="ET04", channels=["sms"])
+			svc.broadcast(title="Log both", woreda="ET04-W01", channels=["in_app", "sms"])
+		name, log = self._log("Log sms")
+		self.assertEqual((log[DA_W01].status, log[DA_W02].status), ("Queued", "Not sent"))
+		self.assertIsNone(log[DA_W02].sent_date)
+
+		both, both_log = self._log("Log both")
+		self._oan_message(name, log[DA_W01].idx, "Delivered")
+		self._oan_message(both, both_log[DA_W01].idx, "Failed")
+		svc.sync_broadcast_sms_status()
+		log = self._log("Log sms")[1]
+		self.assertEqual((log[DA_W01].status, log[DA_W02].status), ("Delivered", "Not sent"))
+		# The bell has it, so a failed SMS does not make the row Failed.
+		self.assertEqual(self._log("Log both")[1][DA_W01].status, "Sent")
+
+	def test_delivery_log_is_not_open_to_the_recipients(self):
+		meta = frappe.get_meta("DA Broadcast")
+		level = meta.get_field("delivery_log").permlevel
+		self.assertIn(level, meta.get_permlevel_access("read", user=SUP))
+		self.assertNotIn(level, meta.get_permlevel_access("read", user=DA_W01))
 
 	def test_an_sms_oan_messaging_does_not_queue_is_not_counted(self):
 		with (
@@ -414,7 +468,7 @@ class TestBroadcast(IntegrationTestCase):
 			patch.object(svc, "queue_sms", return_value=None),
 			as_user(COMMS_NATIONAL),
 		):
-			out = svc.broadcast(title="Refused", scope="woreda", scope_value="ET04-W01", channels=["sms"])
+			out = svc.broadcast(title="Refused", woreda="ET04-W01", channels=["sms"])
 		self.assertEqual((out["recipients"], out["sms_queued"]), (1, 0))
 
 	def test_sms_is_refused_when_it_cannot_be_sent(self):
@@ -423,15 +477,14 @@ class TestBroadcast(IntegrationTestCase):
 			# SMS not set up on the site.
 			with patch.object(svc, "sms_enabled", return_value=False):
 				with self.assertRaises(frappe.ValidationError), as_user(ctx):
-					svc.broadcast(title="sms off", scope="woreda", scope_value="ET04-W01", channels=["sms"])
+					svc.broadcast(title="sms off", woreda="ET04-W01", channels=["sms"])
 			# Longer than one SMS part.
 			with patch.object(svc, "sms_enabled", return_value=True):
 				with self.assertRaises(frappe.ValidationError), as_user(ctx):
 					svc.broadcast(
 						title="sms long",
 						body="x" * 161,
-						scope="woreda",
-						scope_value="ET04-W01",
+						woreda="ET04-W01",
 						channels=["sms"],
 					)
 		queue_sms.assert_not_called()
@@ -452,13 +505,12 @@ class TestBroadcast(IntegrationTestCase):
 		):
 			with self.assertRaises(frappe.ValidationError, msg=refused):
 				with as_user(ctx):
-					svc.broadcast(title="x", scope="woreda", scope_value="ET04-W01", **refused)
+					svc.broadcast(title="x", woreda="ET04-W01", **refused)
 		self.assertEqual(frappe.db.count("DA Broadcast", {"title": "x", "owner": ctx}), 0)
 		with as_user(ctx):
 			out = svc.broadcast(
 				title="x",
-				scope="woreda",
-				scope_value="ET04-W01",
+				woreda="ET04-W01",
 				recipient_group="Development Agents",
 				channels=["in_app"],
 			)
@@ -480,7 +532,7 @@ class TestBroadcast(IntegrationTestCase):
 
 		with patch.object(svc, "notify", side_effect=flaky), self.assertRaises(RuntimeError):
 			with as_user(ctx):
-				svc.broadcast(title="partial", scope="all", client_op_id="bc-op-atomic")
+				svc.broadcast(title="partial", client_op_id="bc-op-atomic")
 		self.assertEqual(frappe.db.count("DA Broadcast", {"client_op_id": "bc-op-atomic"}), 0)
 		for u in (DA_W01, DA_W02, DA_ET03):
 			self.assertEqual(self._rows(u), [])
@@ -491,36 +543,55 @@ class TestBroadcast(IntegrationTestCase):
 		ctx = COMMS_NATIONAL
 		with self.assertRaises(frappe.ValidationError):
 			with as_user(ctx):
-				svc.broadcast(title="", scope="all")
+				svc.broadcast(title="")
 		with self.assertRaises(frappe.ValidationError):
 			with as_user(ctx):
-				svc.broadcast(title="x", scope="woreda")  # scope_value missing
-		with self.assertRaises(frappe.ValidationError):
-			with as_user(ctx):
-				svc.broadcast(title="x", scope="planet")
+				svc.broadcast(title="x", woreda=["ET04-W01"])  # not a code
+
+	def test_levels_above_the_target_must_be_its_parents(self):
+		"""The form sends every level picked; the lowest is the target."""
+		with as_user(COMMS_NATIONAL):
+			out = svc.broadcast(
+				title="full path", region="ET04", zone="ET04-Z01", woreda="ET04-W01", kebele=""
+			)
+			self.assertEqual(
+				[out[level] for level in svc.BROADCAST_AREA_LEVELS], ["ET04", "ET04-Z01", "ET04-W01", None]
+			)
+			with self.assertRaises(frappe.ValidationError):
+				svc.broadcast(title="mixed path", region="ET03", woreda="ET04-W01")
+		self.assertEqual(self._rows(DA_W02), [])
+		self.assertEqual(frappe.db.count("DA Broadcast", {"title": "mixed path"}), 0)
+
+	def test_api_refuses_the_former_scope_parameters(self):
+		"""Ignoring them would turn a one-Woreda broadcast into one to every area."""
+		frappe.set_user(COMMS_NATIONAL)
+		frappe.form_dict.update({"title": "old client", "scope": "woreda", "scope_value": "ET04-W01"})
+		self.assertEqual(api.broadcast()["status"], "error")
+		self.assertEqual(frappe.response.get("http_status_code"), 400)
+		self.assertEqual(self._rows(DA_W01), [])
 
 	def test_href_must_be_a_portal_path(self):
 		ctx = COMMS_NATIONAL
 		for bad in ("https://evil.example/x", "//evil.example", "notifications", "/a b"):
 			with self.assertRaises(frappe.ValidationError, msg=bad):
 				with as_user(ctx):
-					svc.broadcast(title="x", scope="all", href=bad)
+					svc.broadcast(title="x", href=bad)
 		with as_user(ctx):
-			out = svc.broadcast(title="ok", scope="all", href=" /notifications ")
+			out = svc.broadcast(title="ok", href=" /notifications ")
 		self.assertEqual(out["recipients"], self._team_total(ctx))
 
-	def test_scope_with_no_active_da_is_rejected(self):
-		"""A typo in scope_value must not silently send to nobody."""
+	def test_area_with_no_active_da_is_rejected(self):
+		"""A typo in an area code must not silently send to nobody."""
 		ctx = COMMS_NATIONAL
 		with self.assertRaises(frappe.ValidationError):
 			with as_user(ctx):
-				svc.broadcast(title="x", scope="woreda", scope_value="ET99-W99")
+				svc.broadcast(title="x", woreda="ET99-W99")
 		self.assertEqual(frappe.db.count("DA Broadcast", {"woreda": "ET99-W99"}), 0)
 
 	def test_audit_event_written(self):
 		ctx = COMMS_NATIONAL
 		with as_user(ctx):
-			out = svc.broadcast(title="audited", scope="woreda", scope_value="ET04-W01")
+			out = svc.broadcast(title="audited", woreda="ET04-W01")
 		rows = frappe.get_all(
 			"DA Audit Event",
 			filters={"action": svc.BROADCAST_SENT, "entity_name": out["broadcast_id"]},
@@ -536,7 +607,7 @@ class TestBroadcast(IntegrationTestCase):
 
 	def test_api_requires_comms_or_admin(self):
 		frappe.set_user(DA_W01)
-		frappe.form_dict.update({"title": "nope", "scope": "all"})
+		frappe.form_dict.update({"title": "nope"})
 		out = api.broadcast()
 		self.assertEqual(out["status"], "error")
 		self.assertEqual(frappe.response.get("http_status_code"), 403)
@@ -544,7 +615,7 @@ class TestBroadcast(IntegrationTestCase):
 	def test_api_sends_and_shows_in_bell(self):
 		team = self._team_total(COMMS_NATIONAL)
 		frappe.set_user(COMMS_NATIONAL)
-		frappe.form_dict.update({"title": "Bell check", "body": "hello", "scope": "all"})
+		frappe.form_dict.update({"title": "Bell check", "body": "hello"})
 		out = api.broadcast()
 		self.assertEqual(out["data"]["recipients"], team)
 
@@ -571,8 +642,7 @@ class TestBroadcast(IntegrationTestCase):
 		frappe.form_dict.update(
 			{
 				"title": "List W01",
-				"scope": "woreda",
-				"scope_value": "ET04-W01",
+				"woreda": "ET04-W01",
 				"client_op_id": "bc-op-list",
 			}
 		)
@@ -580,8 +650,8 @@ class TestBroadcast(IntegrationTestCase):
 
 		row = self._listed(COMMS_NATIONAL)["List W01"]
 		self.assertEqual(
-			(row["broadcast_id"], row["scope"], row["scope_value"], row["recipients"], row["sent_by_me"]),
-			(sent["broadcast_id"], "woreda", "ET04-W01", team, True),
+			(row["broadcast_id"], row["zone"], row["recipients"], row["sent_by_me"]),
+			(sent["broadcast_id"], "ET04-Z01", team, True),
 		)
 		self.assertEqual(
 			(row["region"], row["woreda"], row["kebele"], row["recipient_group"], row["channels"]),
@@ -594,10 +664,10 @@ class TestBroadcast(IntegrationTestCase):
 
 	def test_each_user_lists_the_broadcasts_of_their_own_area(self):
 		with as_user(COMMS_NATIONAL):
-			svc.broadcast(title="List all", scope="all")
-			svc.broadcast(title="List ET04", scope="region", scope_value="ET04")
-			svc.broadcast(title="List W01", scope="woreda", scope_value="ET04-W01")
-			svc.broadcast(title="List W02", scope="woreda", scope_value="ET04-W02")
+			svc.broadcast(title="List all")
+			svc.broadcast(title="List ET04", region="ET04")
+			svc.broadcast(title="List W01", woreda="ET04-W01")
+			svc.broadcast(title="List W02", woreda="ET04-W02")
 		everything = {"List all", "List ET04", "List W01", "List W02"}
 		for user, titles in (
 			("Administrator", everything),
@@ -614,7 +684,7 @@ class TestBroadcast(IntegrationTestCase):
 	def test_list_is_paged_newest_first(self):
 		with as_user(COMMS_NATIONAL):
 			for n in (1, 2, 3):
-				svc.broadcast(title=f"List {n}", scope="woreda", scope_value="ET04-W01")
+				svc.broadcast(title=f"List {n}", woreda="ET04-W01")
 		self.assertEqual(list(self._listed(SUP, limit=2)), ["List 3", "List 2"])
 		meta = broadcasts_api.list_broadcasts(limit=2, start=2)["meta"]
 		self.assertEqual((meta["limit"], meta["start"]), (2, 2))
@@ -624,18 +694,18 @@ class TestBroadcast(IntegrationTestCase):
 
 	def test_supervisor_can_broadcast_in_their_own_woreda_only(self):
 		frappe.set_user(SUP)
-		frappe.form_dict.update({"title": "From Supervisor", "scope": "kebele", "scope_value": KEBELE_W01})
+		frappe.form_dict.update({"title": "From Supervisor", "kebele": KEBELE_W01})
 		out = api.broadcast()
 		self.assertEqual(out["status"], "success", out)
 		self.assertEqual(out["data"]["recipients"], 1)
 		self.assertEqual([r.title for r in self._rows(DA_W01)], ["From Supervisor"])
 
-		frappe.form_dict.update({"scope_value": KEBELE_W02})
+		frappe.form_dict.update({"kebele": KEBELE_W02})
 		self.assertEqual(api.broadcast()["status"], "error")
 		self.assertEqual(frappe.response.get("http_status_code"), 403)
 
 	def test_executive_reads_but_does_not_send(self):
 		frappe.set_user(EXEC)
-		frappe.form_dict.update({"title": "From Executive", "scope": "all"})
+		frappe.form_dict.update({"title": "From Executive"})
 		self.assertEqual(api.broadcast()["status"], "error")
 		self.assertEqual(frappe.response.get("http_status_code"), 403)
