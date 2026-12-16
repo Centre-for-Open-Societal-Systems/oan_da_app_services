@@ -6,20 +6,22 @@ GET  /api/v1/da-services/profile/documents/<document_id>         ?da_id= (none: 
 POST /api/v1/da-services/profile/uploads                        multipart file → registry document_id
 GET  /api/v1/da-services/profile/certificates                   ?da_id=
 GET  /api/v1/da-services/profile/change-requests/<id>/file      legacy staged file (pre-upload API)
-POST /api/v1/da-services/profile/change-requests                section + action + changes[{property,old,new}]
+POST /api/v1/da-services/profile/change-requests                changes[{section,action,changes[{property,old,new}]}]
 GET  /api/v1/da-services/profile/change-requests                ?status=a,b&user_id=&mine=1&limit=&start=
 
 ``user_id`` (Frappe User.name of the DA) is required on submit and stored as PCR ``user``
-(``da_id`` via DocType ``fetch_from``). Never inferred from the session. One request =
-one section with parent ``action`` and FE-owned ``changes`` (``old`` / ``new``). Family
-update/delete use ``property: family`` with ``record_id`` in old/new. Certificate/photo
-files go through ``POST /profile/uploads`` first; submit carries ``document_id`` in
-``new``. Desk statuses: Pending, Approved, Rejected, Cancelled. Approvals / site Workflow
-move status; registry sync after Approved is owned separately.
+(``da_id`` via DocType ``fetch_from``). Never inferred from the session. One request may
+cover multiple sections: top-level ``changes`` is ``[{section, action, changes}]``; each
+group has its own ``action`` and property rows (``old`` / ``new``). Legacy single-section
+bodies (top-level ``section`` + ``action`` + flat property ``changes``) still wrap into
+one group. Family update/delete use ``property: family`` with ``record_id`` in old/new.
+Certificate/photo files go through ``POST /profile/uploads`` first; submit carries
+``document_id`` in ``new``. Multiple open PCRs may target the same field. Desk statuses:
+Pending, Approved, Rejected, Cancelled. Approvals / site Workflow move status; Approve
+pushes every distinct section to the registry before Accepted.
 
-Refusals a screen treats differently have their own ``code``: ``OPEN_REQUEST_EXISTS`` and
-``VALIDATION_ERROR`` with ``details {field: message}`` when one field's value is not
-acceptable.
+Refusals a screen treats differently have their own ``code``: ``VALIDATION_ERROR`` with
+``details {field: message}`` when one field's value is not acceptable.
 """
 
 from __future__ import annotations
@@ -103,8 +105,12 @@ def _read_upload(field: str = "file") -> tuple[str | None, bytes | None, str | N
 
 
 def _submit_body(**kwargs) -> dict:
-	"""JSON body or test kwargs for FE-owned change-request submit."""
-	b = request_fields(kwargs, "section", "action", "changes", "reason", "client_op_id", "user_id")
+	"""JSON body or test kwargs for FE-owned change-request submit.
+
+	Reads ``changes`` (required), optional legacy ``section``/``action``, plus
+	``reason`` / ``client_op_id`` / ``user_id``.
+	"""
+	b = request_fields(kwargs, "changes", "reason", "client_op_id", "user_id", "section", "action")
 	raw = b.get("changes")
 	if isinstance(raw, str):
 		if len(raw) > MAX_JSON_FIELD_CHARS:

@@ -138,11 +138,12 @@ Response `data`: `{"reference_doctype", "reference_name", "action", "workflow_st
 - At most 50 documents; doctypes may be mixed; a repeated document is applied once.
 - Each document goes through `apply_workflow` with every rule of `/approvals/action`, and gets the same
   remark. A document that fails is rolled back (its remark too) and listed in `failed`; the others go on.
+- FE derives mixed outcomes from `summary.succeeded` / `summary.failed` (no `partial` flag).
 - Always 200 once the request itself is valid:
 
 ```json
-{"data": {"succeeded": [{"reference_doctype": "...", "reference_name": "...", "action": "Reject",
-                         "workflow_state": "Rejected", "remark": "..."}],
+{"data": {"succeeded": [{"reference_doctype": "...", "reference_name": "...", "action": "Approve",
+                         "workflow_state": "Approved", "remark": "..."}],
           "failed": [{"reference_doctype": "...", "reference_name": "...", "error": "...", "code": "VALIDATION_ERROR"}],
           "summary": {"total": 2, "succeeded": 1, "failed": 1}}}
 ```
@@ -151,8 +152,8 @@ Why not `frappe.model.workflow.bulk_workflow_approval`: it takes one doctype, re
 are desk pop-ups), takes no remark, and from 20 documents on runs in a background job, so the caller cannot
 learn the outcome. It calls `apply_workflow` for each document too, so it is not faster.
 
-**DA Profile Change Request:** Use Approvals / `apply_workflow` for Desk decisions. They only move
-Workflow status (`Pending` → `Approved` / `Rejected` / `Cancelled`). Registry sync after `Approved` is
-deferred and is not hooked here (`workflow_actions.py` unchanged). HTTP decide / cancel / retry /
-close / bulk-decide on `/profile/change-requests/…` are removed — status moves only through this
-Approvals API (or Desk Workflow).
+**DA Profile Change Request:** Use Approvals / `apply_workflow` for Desk decisions. On Approve (single,
+bulk, or Desk), PCR `before_save` runs registry `create_change_request` **before** status becomes
+`Approved`. Sync failure blocks Approved (row stays `Pending`) and appears in bulk `failed`. HTTP
+decide / cancel / retry / close / bulk-decide on `/profile/change-requests/…` remain removed — status
+moves only through this Approvals API (or Desk Workflow).

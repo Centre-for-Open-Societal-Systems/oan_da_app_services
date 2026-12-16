@@ -6,6 +6,7 @@
  "engine": "InnoDB",
  "field_order": [
   "section",
+  "action",
   "property",
   "original_value",
   "new_value"
@@ -17,6 +18,14 @@
    "in_list_view": 1,
    "label": "Section",
    "options": "Contact\nQualifications\nIdentity\nLocation\nEducation records\nCertificates\nFamily members\nPhoto",
+   "reqd": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Action",
+   "options": "add\nupdate\ndelete\nset",
    "reqd": 1
   },
   {
