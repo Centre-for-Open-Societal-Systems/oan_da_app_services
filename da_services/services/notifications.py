@@ -173,8 +173,10 @@ BROADCAST_GROUPS = ("Development Agents", "Farmers")
 BROADCAST_CHANNELS = ("in_app", "sms", "telegram")
 BROADCAST_AREA_LEVELS = ("region", "zone", "woreda", "kebele")
 BROADCAST_SENT = "notification.broadcast.sent"
-SENT_BROADCAST_FIELDS = [
+BROADCAST_FIELDS = [
 	"name",
+	"client_op_id",
+	"owner",
 	"title",
 	"body",
 	"href",
@@ -554,29 +556,28 @@ def _duplicate_broadcast(client_op_id: str | None) -> dict:
 	}
 
 
-def list_sent_broadcasts(*, limit: int = 20, start: int = 0) -> tuple[list[dict], dict]:
-	"""Broadcasts the signed-in user created, newest first, plus meta {total, limit, start}.
+def list_broadcasts(*, limit: int = 20, start: int = 0) -> tuple[list[dict], dict]:
+	"""The DA Broadcast rows the signed-in user may read, newest first, plus meta {total, limit, start}.
 
-	The sender is not a recipient, so a broadcast never reaches their own bell; this is
-	where they see what they sent, to which scope and to how many DAs. Rows are the
-	caller's own (Frappe `owner`), read through DA Broadcast DocPerm.
+	DocPerm and User Permissions decide: the area Links limit a user to the broadcasts of
+	their own areas, and a row with no area (sent to everyone) is open to every reader.
 	"""
 	limit = max(1, min(int(limit), 100))
 	start = max(0, int(start))
-	filters = {"owner": frappe.session.user}
 	rows = frappe.get_list(
 		"DA Broadcast",
-		filters=filters,
-		fields=SENT_BROADCAST_FIELDS,
-		order_by="creation desc",
+		fields=BROADCAST_FIELDS,
+		order_by="creation desc, name desc",
 		limit_page_length=limit,
 		limit_start=start,
 	)
-	total = len(frappe.get_list("DA Broadcast", filters=filters, pluck="name", limit_page_length=0))
-	sent = [
+	# The same permission-aware query, counted. order_by="" drops the default ORDER BY, which
+	# PostgreSQL refuses next to COUNT(*).
+	total = frappe.get_list("DA Broadcast", fields=[{"COUNT": "*", "as": "total"}], order_by="")[0].total
+	broadcasts = [
 		{
 			"id": r.name,
-			"kind": "Broadcast",
+			"broadcast_id": r.client_op_id or r.name,
 			"title": r.title,
 			"body": r.body,
 			"href": r.href,
@@ -586,11 +587,12 @@ def list_sent_broadcasts(*, limit: int = 20, start: int = 0) -> tuple[list[dict]
 			"recipient_group": r.recipient_group,
 			"channels": [channel for channel in BROADCAST_CHANNELS if r.get(channel)],
 			"recipients": int(r.recipients or 0),
+			"sent_by_me": r.owner == frappe.session.user,
 			"at": r.creation.isoformat(),
 		}
 		for r in rows
 	]
-	return sent, {"total": total, "limit": limit, "start": start}
+	return broadcasts, {"total": total, "limit": limit, "start": start}
 
 
 def _validate_href(href: str | None) -> str | None:

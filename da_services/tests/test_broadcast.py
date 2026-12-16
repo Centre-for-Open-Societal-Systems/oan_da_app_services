@@ -7,6 +7,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
 from da_services.api.v1 import agents as agents_api
+from da_services.api.v1 import broadcasts as broadcasts_api
 from da_services.api.v1 import notifications as api
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
 from da_services.services import constants as C
@@ -19,10 +20,11 @@ DA_ET03 = "bc-da-et03@da.local"  # ET03 / ET03-W01
 COMMS_NATIONAL = "bc-comms@da.local"  # no scope on grant
 COMMS_W01 = "bc-comms-w01@da.local"  # woreda ET04-W01 only
 SUP = "bc-sup@da.local"
+EXEC = "bc-exec@da.local"  # no scope on grant
 KEBELE_W01 = "BC-K01"  # in ET04-W01; DA_W01 is posted here
 KEBELE_W02 = "BC-K02"  # in ET04-W02; DA_W02 is posted here
 
-ALL_USERS = (DA_W01, DA_W02, DA_ET03, COMMS_NATIONAL, COMMS_W01, SUP)
+ALL_USERS = (DA_W01, DA_W02, DA_ET03, COMMS_NATIONAL, COMMS_W01, SUP, EXEC)
 # A broadcast goes to the Development Agents of the DA Hierarchy (the My Team list): each DA has a node.
 DA_POS, BOSS_POS = "ZZTEST-BC-DA", "ZZTEST-BC-BOSS"
 MOBILE_W01 = "+251911000101"
@@ -114,6 +116,7 @@ class TestBroadcast(IntegrationTestCase):
 		_user(COMMS_NATIONAL, [C.ROLE_COMMS])
 		_user(COMMS_W01, [C.ROLE_COMMS])
 		_user(SUP, [C.ROLE_SUPERVISOR])
+		_user(EXEC, [C.ROLE_EXECUTIVE])
 		_grant(DA_W01, C.ROLE_DA, da_id="DA-BC0001", region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(DA_W02, C.ROLE_DA, da_id="DA-BC0002", region_scope="ET04", woreda_scope="ET04-W02")
 		_grant(DA_ET03, C.ROLE_DA, da_id="DA-BC0003", region_scope="ET03", woreda_scope="ET03-W01")
@@ -552,37 +555,87 @@ class TestBroadcast(IntegrationTestCase):
 		self.assertIn("Bell check", titles)
 		self.assertGreaterEqual(listed["meta"]["unread_count"], 1)
 
-	def test_sender_sees_the_broadcasts_they_sent(self):
+	# -- GET /broadcasts --------------------------------------------------------
+
+	def _listed(self, user, **page):
+		"""{title: row} of GET /broadcasts for ``user``, of the broadcasts this test sent."""
+		frappe.set_user(user)
+		frappe.form_dict.clear()
+		listed = broadcasts_api.list_broadcasts(**(page or {"limit": 100}))
+		self.assertEqual(listed["status"], "success", listed)
+		return {r["title"]: r for r in listed["data"] if r["title"].startswith("List ")}
+
+	def test_a_broadcast_is_listed_for_its_sender_and_its_recipient(self):
 		team = self._team_total(COMMS_NATIONAL, woreda=["ET04-W01"])
 		frappe.set_user(COMMS_NATIONAL)
-		frappe.form_dict.update({"title": "Mine", "scope": "woreda", "scope_value": "ET04-W01"})
+		frappe.form_dict.update(
+			{
+				"title": "List W01",
+				"scope": "woreda",
+				"scope_value": "ET04-W01",
+				"client_op_id": "bc-op-list",
+			}
+		)
 		sent = api.broadcast()["data"]
-		frappe.form_dict.clear()
 
-		listed = api.list_notifications(sent="1", limit=10)
-		self.assertEqual(listed["status"], "success", listed)
-		mine = [r for r in listed["data"] if r["title"] == "Mine"]
-		self.assertEqual(len(mine), 1)
+		row = self._listed(COMMS_NATIONAL)["List W01"]
 		self.assertEqual(
-			(mine[0]["id"], mine[0]["scope"], mine[0]["scope_value"], mine[0]["recipients"]),
-			(sent["broadcast_id"], "woreda", "ET04-W01", team),
+			(row["broadcast_id"], row["scope"], row["scope_value"], row["recipients"], row["sent_by_me"]),
+			(sent["broadcast_id"], "woreda", "ET04-W01", team, True),
 		)
 		self.assertEqual(
-			(mine[0]["region"], mine[0]["woreda"], mine[0]["recipient_group"], mine[0]["channels"]),
-			("ET04", "ET04-W01", "Development Agents", ["in_app"]),
+			(row["region"], row["woreda"], row["kebele"], row["recipient_group"], row["channels"]),
+			("ET04", "ET04-W01", None, "Development Agents", ["in_app"]),
 		)
-		self.assertEqual(listed["meta"]["total"], 1)
-		# The sender is not a recipient: it is in their sent list, not in their bell.
-		self.assertEqual(self._rows(COMMS_NATIONAL), [])
+		received = self._listed(DA_W01)["List W01"]
+		self.assertFalse(received["sent_by_me"])
+		# The recipient's notification names the same broadcast_id.
+		self.assertEqual(self._rows(DA_W01)[0].event, f"broadcast:{received['broadcast_id']}")
 
-	def test_sent_list_holds_only_the_callers_own_broadcasts(self):
+	def test_each_user_lists_the_broadcasts_of_their_own_area(self):
 		with as_user(COMMS_NATIONAL):
-			svc.broadcast(title="Not yours", scope="woreda", scope_value="ET04-W01")
-		# Another sender, and the DA who received it, both read DA Broadcast but did not send this one.
-		for other in (COMMS_W01, DA_W01):
-			frappe.set_user(other)
-			frappe.form_dict.clear()
-			listed = api.list_notifications(sent="1")
-			self.assertEqual(listed["status"], "success", listed)
-			self.assertEqual(listed["data"], [], other)
-			self.assertEqual(listed["meta"]["total"], 0)
+			svc.broadcast(title="List all", scope="all")
+			svc.broadcast(title="List ET04", scope="region", scope_value="ET04")
+			svc.broadcast(title="List W01", scope="woreda", scope_value="ET04-W01")
+			svc.broadcast(title="List W02", scope="woreda", scope_value="ET04-W02")
+		everything = {"List all", "List ET04", "List W01", "List W02"}
+		for user, titles in (
+			("Administrator", everything),
+			(EXEC, everything),
+			(COMMS_NATIONAL, everything),
+			(SUP, everything - {"List W02"}),
+			(COMMS_W01, everything - {"List W02"}),
+			(DA_W01, everything - {"List W02"}),
+			(DA_W02, everything - {"List W01"}),
+			(DA_ET03, {"List all"}),
+		):
+			self.assertEqual(set(self._listed(user)), titles, user)
+
+	def test_list_is_paged_newest_first(self):
+		with as_user(COMMS_NATIONAL):
+			for n in (1, 2, 3):
+				svc.broadcast(title=f"List {n}", scope="woreda", scope_value="ET04-W01")
+		self.assertEqual(list(self._listed(SUP, limit=2)), ["List 3", "List 2"])
+		meta = broadcasts_api.list_broadcasts(limit=2, start=2)["meta"]
+		self.assertEqual((meta["limit"], meta["start"]), (2, 2))
+		self.assertGreaterEqual(meta["total"], 3)
+
+	# -- roles (DA-626) ---------------------------------------------------------
+
+	def test_supervisor_can_broadcast_in_their_own_woreda_only(self):
+		frappe.set_user(SUP)
+		frappe.form_dict.update({"title": "From Supervisor", "scope": "kebele", "scope_value": KEBELE_W01})
+		out = api.broadcast()
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["recipients"], 1)
+		self.assertEqual([r.title for r in self._rows(DA_W01)], ["From Supervisor"])
+
+		frappe.form_dict.update({"scope_value": KEBELE_W02})
+		self.assertEqual(api.broadcast()["status"], "error")
+		self.assertEqual(frappe.response.get("http_status_code"), 403)
+
+	def test_executive_reads_but_does_not_send(self):
+		frappe.set_user(EXEC)
+		frappe.form_dict.update({"title": "From Executive", "scope": "all"})
+		self.assertEqual(api.broadcast()["status"], "error")
+		self.assertEqual(frappe.response.get("http_status_code"), 403)

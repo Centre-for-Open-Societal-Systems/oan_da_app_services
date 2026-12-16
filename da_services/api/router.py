@@ -62,6 +62,7 @@ def register_endpoint_modules() -> None:
 		assignments,
 		attendance_punches,
 		beneficiary,
+		broadcasts,
 		charts,
 		credit,
 		crop_sown,

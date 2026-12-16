@@ -1764,11 +1764,11 @@
       ]
     },
     {
-      "name": "4. Sender side: broadcasts I sent",
-      "description": "Sign in as the user who sent the broadcasts in folder 1. A user only ever sees the broadcasts they created themselves.",
+      "name": "4. Broadcast list",
+      "description": "Any role. A user limited to some areas sees the broadcasts of those areas and the ones sent to every area; a user with no area limit sees all.",
       "item": [
         {
-          "name": "Broadcasts I sent",
+          "name": "Broadcasts",
           "request": {
             "method": "GET",
             "header": [
@@ -1778,7 +1778,7 @@
               }
             ],
             "url": {
-              "raw": "{{base_url}}/api/v1/da-services/notifications?sent=1&limit=20&start=0",
+              "raw": "{{base_url}}/api/v1/da-services/broadcasts?limit=20&start=0",
               "host": [
                 "{{base_url}}"
               ],
@@ -1786,13 +1786,9 @@
                 "api",
                 "v1",
                 "da-services",
-                "notifications"
+                "broadcasts"
               ],
               "query": [
-                {
-                  "key": "sent",
-                  "value": "1"
-                },
                 {
                   "key": "limit",
                   "value": "20"
@@ -1803,7 +1799,7 @@
                 }
               ]
             },
-            "description": "The broadcasts the signed-in user created, newest first. A sender is not a recipient of their own broadcast, so it is listed here and not in their notifications. Each row carries the scope it went to and how many DAs received it. meta carries total, limit and start."
+            "description": "The DA Broadcast records the signed-in user may read, newest first. Each row carries the area it went to, how many DAs received it and sent_by_me. broadcast_id is the one the send returned. meta carries total, limit and start."
           },
           "event": [
             {
@@ -1811,11 +1807,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Broadcasts I sent returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Broadcasts returns 200\", function () { pm.response.to.have.status(200); });",
                   "const body = pm.response.json() || {};",
                   "pm.test(\"Rows are broadcasts with a scope and a recipient count\", function () {",
                   "    (body.data || []).forEach(function (row) {",
-                  "        pm.expect(row.kind).to.eql(\"Broadcast\");",
+                  "        pm.expect(row.sent_by_me).to.be.a(\"boolean\");",
                   "        pm.expect(row).to.have.property(\"scope\");",
                   "        pm.expect(row.recipients).to.be.a(\"number\");",
                   "    });",
@@ -1827,7 +1823,7 @@
           ],
           "response": [
             {
-              "name": "Sent broadcasts",
+              "name": "Broadcasts",
               "originalRequest": {
                 "method": "GET",
                 "header": [
@@ -1837,7 +1833,7 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{base_url}}/api/v1/da-services/notifications?sent=1&limit=20&start=0",
+                  "raw": "{{base_url}}/api/v1/da-services/broadcasts?limit=20&start=0",
                   "host": [
                     "{{base_url}}"
                   ],
@@ -1845,13 +1841,9 @@
                     "api",
                     "v1",
                     "da-services",
-                    "notifications"
+                    "broadcasts"
                   ],
                   "query": [
-                    {
-                      "key": "sent",
-                      "value": "1"
-                    },
                     {
                       "key": "limit",
                       "value": "20"
@@ -1872,7 +1864,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": [\n    {\n      \"id\": \"BROADCAST_ID\",\n      \"kind\": \"Broadcast\",\n      \"title\": \"Fertiliser distribution starts Monday\",\n      \"body\": \"Collect vouchers at the Woreda office.\",\n      \"href\": \"/notifications\",\n      \"source\": \"Informational\",\n      \"scope\": \"woreda\",\n      \"scope_value\": \"{{woreda}}\",\n      \"region\": \"{{region}}\",\n      \"zone\": \"{{zone}}\",\n      \"woreda\": \"{{woreda}}\",\n      \"kebele\": null,\n      \"recipient_group\": \"Development Agents\",\n      \"channels\": [\n        \"in_app\"\n      ],\n      \"recipients\": 12,\n      \"at\": \"2026-11-13T10:15:00\"\n    }\n  ],\n  \"meta\": {\n    \"api_version\": \"v1\",\n    \"total\": 1,\n    \"limit\": 20,\n    \"start\": 0\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": [\n    {\n      \"id\": \"BROADCAST_ID\",\n      \"broadcast_id\": \"BROADCAST_ID\",\n      \"title\": \"Fertiliser distribution starts Monday\",\n      \"body\": \"Collect vouchers at the Woreda office.\",\n      \"href\": \"/notifications\",\n      \"source\": \"Informational\",\n      \"scope\": \"woreda\",\n      \"scope_value\": \"{{woreda}}\",\n      \"region\": \"{{region}}\",\n      \"zone\": \"{{zone}}\",\n      \"woreda\": \"{{woreda}}\",\n      \"kebele\": null,\n      \"recipient_group\": \"Development Agents\",\n      \"channels\": [\n        \"in_app\"\n      ],\n      \"recipients\": 12,\n      \"sent_by_me\": true,\n      \"at\": \"2026-11-13T10:15:00\"\n    }\n  ],\n  \"meta\": {\n    \"api_version\": \"v1\",\n    \"total\": 1,\n    \"limit\": 20,\n    \"start\": 0\n  }\n}"
             }
           ]
         }

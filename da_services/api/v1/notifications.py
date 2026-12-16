@@ -1,7 +1,6 @@
 """v1 notifications: the bell list for the signed-in user (data-model 5.10, DA-196).
 
 GET  /api/v1/da-services/notifications?unread=1&limit=20&start=0
-GET  /api/v1/da-services/notifications?sent=1&limit=20&start=0   (broadcasts I sent)
 POST /api/v1/da-services/notifications/<name>/read
 POST /api/v1/da-services/notifications/read-all
 POST /api/v1/da-services/notifications/broadcast   (Communications Officer / Admin)
@@ -23,21 +22,7 @@ from da_services.utils.permissions import require_permission
 @route("/notifications", methods=("GET",), summary="My notifications")
 @frappe.whitelist()
 @handle_api_errors
-def list_notifications(unread=None, sent=None, limit=20, start=0):
-	"""My notifications; with ``sent=1``, the broadcasts I sent instead.
-
-	A sender is not a recipient of their own broadcast, so it never shows in their bell.
-	``?sent=1`` lists the DA Broadcast rows the caller created, newest first:
-
-	    {"data": [{"id", "kind": "Broadcast", "title", "body", "href", "source",
-	               "scope", "scope_value", "region", "zone", "woreda", "kebele",
-	               "recipient_group", "channels", "recipients", "at"}],
-	     "meta": {"total", "limit", "start"}}
-	"""
-	if str(sent).lower() in ("1", "true", "yes"):
-		require_permission("DA Broadcast", "read")
-		rows, meta = svc.list_sent_broadcasts(limit=limit, start=start)
-		return success_response(data=rows, meta=meta)
+def list_notifications(unread=None, limit=20, start=0):
 	require_permission("DA Notification", "read")
 	want_unread = str(unread).lower() in ("1", "true", "yes") if unread is not None else False
 	rows, meta = svc.list_notifications(unread=want_unread, limit=limit, start=start)
