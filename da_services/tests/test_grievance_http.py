@@ -57,6 +57,7 @@ def _submission(**overrides) -> GrievanceSubmission:
 		submitter_name="Abebe Bikila",
 		farmer_id="FRM-000123",
 		contact_mobile="+251911887766",
+		contact_email="farmer@example.com",
 		administrative_area="kebele-ET140108101008",
 		administrative_unit="Kebele 01 Center",
 		desired_outcome="Reissue the fertilizer voucher.",
@@ -74,6 +75,7 @@ class TestUpstreamMapping(unittest.TestCase):
 		self.assertEqual(body["submitter_name"], "Abebe Bikila")
 		self.assertEqual(body["farmer_id"], "FRM-000123")
 		self.assertEqual(body["contact_mobile"], "+251911887766")
+		self.assertEqual(body["contact_email"], "farmer@example.com")
 		self.assertEqual(body["administrative_area"], "kebele-ET140108101008")
 		self.assertEqual(body["administrative_unit"], "Kebele 01 Center")
 		self.assertEqual(body["service_category"], "Inputs")
@@ -85,6 +87,12 @@ class TestUpstreamMapping(unittest.TestCase):
 		self.assertEqual(body["consent_given"], 1)
 		self.assertNotIn("complainant_id", body)
 		self.assertNotIn("priority", body)
+
+	def test_k6_body_omits_blank_contact_email(self):
+		body = to_upstream_submission(_submission(contact_email=None))
+		self.assertNotIn("contact_email", body)
+		body = to_upstream_submission(_submission(contact_email=""))
+		self.assertNotIn("contact_email", body)
 
 	def test_duplicate_message_names_the_original_ticket(self):
 		text = "This submission has already been filed as B-001-0012-0."

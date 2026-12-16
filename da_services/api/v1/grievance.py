@@ -172,6 +172,7 @@ def submit_grievance():
 	client_op_id = (body.get("client_op_id") or "").strip() or None
 	submitter_name = (body.get("submitter_name") or "").strip() or None
 	contact_mobile = (body.get("contact_mobile") or "").strip() or None
+	contact_email = (body.get("contact_email") or "").strip() or None
 	administrative_area = (body.get("administrative_area") or "").strip() or None
 	administrative_unit = (body.get("administrative_unit") or "").strip() or None
 	service_category = (body.get("service_category") or "").strip() or None
@@ -222,6 +223,7 @@ def submit_grievance():
 		submitter_type=submitter_type,
 		submitter_name=submitter_name or session_name,
 		contact_mobile=contact_mobile,
+		contact_email=contact_email,
 		administrative_area=administrative_area,
 		administrative_unit=administrative_unit,
 		service_category=service_category,

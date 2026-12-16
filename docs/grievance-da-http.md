@@ -71,6 +71,7 @@ Request-side translation is unchanged (DA inbound names are mapped once, here):
 | `submitter_name` | `submitter_name` (the farmer's name when raising for a farmer, sent by the FE), otherwise the caller's name |
 | `farmer_id` | `farmer_id` — sent whenever the DA request carries one (STG-530, optional upstream; omitted when blank). Upstream stores it exactly and validates its shape; an invalid value is refused upstream and no grievance is filed |
 | `contact_mobile` | `contact_mobile` |
+| `contact_email` | `contact_email` |
 | `administrative_area` | `administrative_area` |
 | `administrative_unit` | `administrative_unit` |
 | `service_category` | `service_category`, otherwise `category` |
