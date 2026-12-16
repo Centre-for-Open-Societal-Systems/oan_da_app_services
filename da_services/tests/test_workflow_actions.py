@@ -1,10 +1,13 @@
 """GET /approvals (api/v1/workflow.py, services/workflow_actions.py)."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from da_services.api.v1 import workflow as api
 from da_services.services import constants as C
+from da_services.services import workflow_actions as svc
 from da_services.tests.fixtures import as_user, ensure_geo_masters, ensure_kebele_assignment
 
 DA_ID = "ZZWF-000001"
@@ -214,6 +217,25 @@ class TestApprovalActions(IntegrationTestCase):
 			filters={"reference_doctype": "Note", "reference_name": name, "comment_type": "Comment"},
 			pluck="content",
 		)
+
+	def test_action_hands_the_caller_credentials_to_the_save(self):
+		real_apply = svc.apply_workflow
+		seen = []
+
+		def spy(doc, action):
+			seen.append(doc.flags.get("caller_credentials"))
+			return real_apply(doc, action)
+
+		with (
+			as_user(SUP),
+			patch.object(api, "caller_credentials", return_value=("tok", "csrf")),
+			patch.object(svc, "apply_workflow", spy),
+		):
+			out = api.apply_action(
+				update_action="approve", reference_doctype="Note", reference_name=self.notes[0]
+			)
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(seen, [("tok", "csrf")])
 
 	def test_approve_moves_the_state_and_adds_the_remark(self):
 		self.assertEqual(self._state(self.notes[0]), PENDING)

@@ -1069,17 +1069,20 @@ def _mark_sync_accepted(
 	)
 
 
-def sync_approved_change(doc, *, client=None) -> None:
+def sync_approved_change(
+	doc, *, client=None, credentials: tuple[str | None, str | None] | None = None
+) -> None:
 	"""Push this PCR to the DA Registry. Call only on Pending→Approved before save.
 
-	Uses the approving admin's FE Bearer + CSRF from the request (via ``get_client``).
+	Uses the approving admin's FE Bearer + CSRF: ``credentials`` as passed by
+	POST /approvals/action, else the current request's headers (via ``get_client``).
 	Reuses ``document_id`` already on the request. On failure logs and raises ValidationError
 	with a stable unable-to-save message so Approved is not persisted.
 	"""
 	if (doc.get("registry_sync_state") or "") == "Accepted":
 		return
 
-	client = client or get_client()
+	client = client or get_client(credentials=credentials)
 	try:
 		_run_approve_sync(doc, client)
 	except Exception as exc:

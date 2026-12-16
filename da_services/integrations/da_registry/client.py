@@ -189,14 +189,15 @@ class DARegistryClient(ABC):
 test_double = None
 
 
-def get_client() -> DARegistryClient:
+def get_client(credentials: tuple[str | None, str | None] | None = None) -> DARegistryClient:
 	"""The client of the DA Registry named in Settings (host) + Config (buckets/sections).
 
-	Sends the signed-in user's FE Bearer + CSRF from the current request headers.
+	Sends the signed-in user's FE Bearer + CSRF: ``credentials`` when given (token, csrf),
+	else the current request headers.
 	"""
 	if test_double is not None:
 		return test_double()
 	# Lazy: http.py imports this module's exception types at load time.
 	from .http import HttpDARegistryClient
 
-	return HttpDARegistryClient.from_conf()
+	return HttpDARegistryClient.from_conf(credentials=credentials)

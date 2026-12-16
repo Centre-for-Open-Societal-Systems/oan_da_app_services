@@ -501,6 +501,24 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		row = frappe.get_doc("DA Profile Change Request", name)
 		self.assertEqual(row.status, PENDING)
 
+	def test_approve_passes_the_caller_credentials_to_the_registry_sync(self):
+		"""before_save hands doc.flags.caller_credentials (set by POST /approvals/action) on."""
+		name = self._submit_as(
+			SUP,
+			section="Contact",
+			action="update",
+			changes=[_chg("mobile", "+251911000001", "+251911333000")],
+			user_id=DA1,
+		)["data"]["name"]
+		frappe.set_user(ADMIN)
+		doc = frappe.get_doc(PCR, name)
+		doc._doc_before_save = frappe.get_doc(PCR, name)
+		doc.status = APPROVED
+		doc.flags.caller_credentials = ("tok", "csrf")
+		with patch.object(svc, "sync_approved_change") as sync:
+			doc.before_save()
+		sync.assert_called_once_with(doc, credentials=("tok", "csrf"))
+
 	def test_bulk_approve_reports_mixed_when_one_push_fails(self):
 		"""One PCR syncs, one refuses: bulk reports succeeded/failed via summary (no partial)."""
 		from frappe.model.workflow import get_workflow_name
