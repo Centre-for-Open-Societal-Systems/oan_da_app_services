@@ -49,7 +49,7 @@ from da_services.integrations.farmer_registry.schemas import FarmerRegistrationF
 from da_services.services import constants as C
 from da_services.services import farmers
 from da_services.services import visits as visit_svc
-from da_services.services.utils import StaffAPIError, apply_geo_user_permissions, caller_tokens
+from da_services.services.utils import StaffAPIError, caller_tokens
 
 _REGISTRY_UNAVAILABLE = _("Farmer Registry is unavailable. Try again shortly.")
 
@@ -86,13 +86,18 @@ def list_farmers(**kwargs):
 	filter_by = b.get("filter_by") or {}
 	if not isinstance(filter_by, dict):
 		frappe.throw(_("filter_by must be an object."), frappe.ValidationError)
-	filter_by = apply_geo_user_permissions(filter_by)
-	search_text = str(b.get("search_text") or "").strip()
-	try:
+
+	def as_caller(request):
 		tokens = caller_tokens("search the Farmer Registry")
-		client = da_farmer_registry.client_from_settings(tokens.access_token, tokens.csrf_token)
-		payload, pagination = client.search_in_a_register(
-			current_page=current_page, page_size=page_size, filter_by=filter_by, search_text=search_text
+		return request(da_farmer_registry.client_from_settings(tokens.access_token, tokens.csrf_token))
+
+	try:
+		payload, pagination, _filter = farmers.search_register(
+			as_caller,
+			filter_by=filter_by,
+			current_page=current_page,
+			page_size=page_size,
+			search_text=str(b.get("search_text") or "").strip(),
 		)
 	except (da_farmer_registry.FarmerRegistryError, StaffAPIError) as exc:
 		return _registry_failure(exc, "Farmer Registry search failed")

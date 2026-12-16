@@ -225,7 +225,7 @@ class TestListFarmersEndpoint(IntegrationTestCase):
 	def test_filter_by_goes_through_the_geo_user_permissions(self):
 		with (
 			patch(
-				"da_services.api.v1.farmers.apply_geo_user_permissions",
+				"da_services.services.farmers.apply_geo_user_permissions",
 				return_value={"woreda_name": {"eq": "Bako Tibe"}},
 			) as apply,
 			patch(POST, return_value=_answer()) as post,

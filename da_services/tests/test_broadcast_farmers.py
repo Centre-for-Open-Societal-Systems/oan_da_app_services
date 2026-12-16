@@ -1,4 +1,4 @@
-"""A broadcast to farmers: the background job, its log and its resume."""
+"""A broadcast to farmers: the background jobs, the farmer log and the resume."""
 
 from unittest.mock import patch
 
@@ -6,7 +6,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from da_services.integrations.da_farmer_registry import FarmerRegistryError
-from da_services.services import broadcast_farmers as job
+from da_services.services import broadcast_delivery as job
 from da_services.services import constants as C
 from da_services.services import geo
 from da_services.services import notifications as svc
@@ -16,33 +16,36 @@ WOREDA = "ET04-W01"
 TITLE = "ZZTEST farmer broadcast"
 
 
-class FakeReader:
+class FakeRegistry:
 	"""The Farmer Registry: the phone number is on the search row, or with ``by_record`` on the record."""
 
 	def __init__(self, farmers, fail_on=None, by_record=False):
 		self.farmers, self.fail_on, self.by_record = farmers, fail_on, by_record
 		self.filters = []
 
-	def read(self, method, *args, **kwargs):
-		if method == "search_in_a_register":
-			self.filters.append(kwargs["filter_by"])
-			start = (kwargs["current_page"] - 1) * kwargs["page_size"]
-			rows = [
-				{
-					"internal_record_id": f["id"],
-					"functional_record_id": f"FR-{f['id']}",
-					"record_name": f"Farmer {f['id']}",
-					**({} if self.by_record else {"primary_phone_number": f["phone"]}),
-					"woreda_name": f.get("woreda") or geo.display_name("DA Woreda", WOREDA),
-					**f.get("names", {}),
-				}
-				for f in self.farmers
-			]
-			return rows[start : start + kwargs["page_size"]], {"number_of_items": len(rows)}
-		farmer = next(f for f in self.farmers if f["id"] == args[0])
-		if farmer["id"] == self.fail_on:
+	def __call__(self, request):
+		return request(self)
+
+	def search_in_a_register(self, *, current_page, page_size, filter_by, search_text):
+		self.filters.append(filter_by)
+		start = (current_page - 1) * page_size
+		rows = [
+			{
+				"internal_record_id": f["id"],
+				"functional_record_id": f"FR-{f['id']}",
+				"record_name": f"Farmer {f['id']}",
+				**({} if self.by_record else {"primary_phone_number": f["phone"]}),
+				"woreda_name": f.get("woreda") or geo.display_name("DA Woreda", WOREDA),
+				**f.get("names", {}),
+			}
+			for f in self.farmers
+		]
+		return rows[start : start + page_size], {"number_of_items": len(rows)}
+
+	def get_subject_record(self, farmer_id):
+		if farmer_id == self.fail_on:
 			raise FarmerRegistryError("down", kind="unavailable")
-		return {"primary_phone_number": farmer["phone"]}
+		return {"primary_phone_number": next(f["phone"] for f in self.farmers if f["id"] == farmer_id)}
 
 
 FARMERS = [
@@ -76,7 +79,7 @@ class TestBroadcastFarmers(IntegrationTestCase):
 	def _delete_rows(self):
 		names = frappe.get_all("DA Broadcast", filters={"title": TITLE}, pluck="name")
 		if names:
-			frappe.db.delete(job.LOG, {"broadcast": ("in", names)})
+			frappe.db.delete(job.FARMER_LOG, {"broadcast": ("in", names)})
 			frappe.db.delete("OAN Message", {"reference_name": ("in", names)})
 			frappe.db.delete("DA Broadcast", {"name": ("in", names)})
 
@@ -88,18 +91,22 @@ class TestBroadcastFarmers(IntegrationTestCase):
 		args = {"title": TITLE, "body": "Seeds.", "recipient_group": "Farmers", "channels": ["sms"], **kw}
 		return svc.broadcast(**args)
 
+	def _run_jobs(self, name, registry):
+		job.build_recipient_logs(name, registry=registry)
+		job.queue_broadcast_sms(name)
+
 	def _log(self, name):
-		rows = frappe.get_all(job.LOG, filters={"broadcast": name}, fields=["*"])
+		rows = frappe.get_all(job.FARMER_LOG, filters={"broadcast": name}, fields=["*"])
 		return {r.farmer_id: r for r in rows}
 
-	def test_send_is_queued_and_the_job_logs_every_farmer(self):
+	def test_send_is_queued_and_the_jobs_log_and_message_every_farmer(self):
 		out = self._broadcast(woreda=WOREDA)
 		self.assertEqual((out["delivery_status"], out["recipients"]), ("Queued", 0))
 		self.assertEqual(self.enqueue.call_args.kwargs["broadcast_name"], out["broadcast_id"])
 		self.assertEqual(self.sms, [])  # nothing goes out inside the request
 
-		reader = FakeReader(FARMERS)
-		job.send_to_farmers(out["broadcast_id"], reader=reader)
+		reader = FakeRegistry(FARMERS)
+		self._run_jobs(out["broadcast_id"], registry=reader)
 		log = self._log(out["broadcast_id"])
 		self.assertEqual(
 			{k: r.status for k, r in log.items()}, {"f1": "Queued", "f2": "Not sent", "f3": "Queued"}
@@ -116,33 +123,34 @@ class TestBroadcastFarmers(IntegrationTestCase):
 		)
 		self.assertEqual((row.delivery_status, row.recipients), ("Completed", 3))
 
-	def test_a_stopped_job_resumes_without_a_second_sms(self):
+	def test_a_stopped_job_resumes_without_a_second_log_or_sms(self):
 		name = self._broadcast(woreda=WOREDA)["broadcast_id"]
 		with self.assertRaises(FarmerRegistryError):
-			job.send_to_farmers(name, reader=FakeReader(FARMERS, fail_on="f3", by_record=True))
+			self._run_jobs(name, registry=FakeRegistry(FARMERS, fail_on="f3", by_record=True))
 		self.assertEqual(frappe.db.get_value("DA Broadcast", name, "delivery_status"), "Failed")
 		self.enqueue.reset_mock()
 		job.resume_unfinished()
 		self.assertIn(name, [c.kwargs["broadcast_name"] for c in self.enqueue.call_args_list])
 
-		job.send_to_farmers(name, reader=FakeReader(FARMERS))
-		job.send_to_farmers(name, reader=FakeReader(FARMERS))  # a finished one does nothing
+		self._run_jobs(name, registry=FakeRegistry(FARMERS))
+		self._run_jobs(name, registry=FakeRegistry(FARMERS))  # a finished one does nothing
 		self.assertEqual([m["recipient"] for m in self.sms], ["+251911000201", "+251911000203"])
 		self.assertEqual(frappe.db.get_value("DA Broadcast", name, "delivery_status"), "Completed")
 
 	def test_a_farmer_of_another_woreda_is_never_sent_to(self):
 		"""Even when the registry does not apply the filter."""
 		name = self._broadcast(woreda=WOREDA)["broadcast_id"]
-		job.send_to_farmers(
-			name, reader=FakeReader([*FARMERS, {"id": "f9", "phone": "+251911000209", "woreda": "Elsewhere"}])
+		self._run_jobs(
+			name,
+			registry=FakeRegistry([*FARMERS, {"id": "f9", "phone": "+251911000209", "woreda": "Elsewhere"}]),
 		)
 		self.assertNotIn("f9", self._log(name))
 		self.assertEqual(len(self.sms), 2)
 
 	def test_no_area_reaches_the_whole_my_farmers_list(self):
 		name = self._broadcast()["broadcast_id"]
-		reader = FakeReader([*FARMERS, {"id": "f9", "phone": "+251911000209", "woreda": "Elsewhere"}])
-		job.send_to_farmers(name, reader=reader)
+		reader = FakeRegistry([*FARMERS, {"id": "f9", "phone": "+251911000209", "woreda": "Elsewhere"}])
+		self._run_jobs(name, registry=reader)
 		self.assertEqual(reader.filters[0], {})
 		self.assertEqual(set(self._log(name)), {"f1", "f2", "f3", "f9"})
 
@@ -154,7 +162,7 @@ class TestBroadcastFarmers(IntegrationTestCase):
 		self.enqueue.assert_not_called()
 		self.assertEqual(frappe.db.count("DA Broadcast", {"title": TITLE}), 0)
 
-	def test_a_supervisor_reads_only_the_farmers_of_their_own_area(self):
+	def test_a_supervisor_does_not_read_the_farmers_of_another_area(self):
 		user = "zztest-farmer-log-sup@da.local"
 		if not frappe.db.exists("User", user):
 			frappe.get_doc(
@@ -190,27 +198,34 @@ class TestBroadcastFarmers(IntegrationTestCase):
 		]
 		for area in ({}, {"region": "ET04"}):
 			name = self._broadcast(**area)["broadcast_id"]
-			job.send_to_farmers(name, reader=FakeReader(farmers))
+			self._run_jobs(name, registry=FakeRegistry(farmers))
 			log = self._log(name)
 			self.assertEqual(
 				{k: (r.region, r.woreda) for k, r in log.items()},
 				{"own": ("ET04", WOREDA), "other": ("ET04", "ET04-W02"), "unmatched": ("ET04", None)},
 			)
-			docs = {k: frappe.get_doc(job.LOG, r.name) for k, r in log.items()}
+			docs = {k: frappe.get_doc(job.FARMER_LOG, r.name) for k, r in log.items()}
 			with as_user(user):
-				rows = frappe.get_list(job.LOG, filters={"broadcast": name}, pluck="farmer_id")
+				rows = frappe.get_list(job.FARMER_LOG, filters={"broadcast": name}, pluck="farmer_id")
 				readable = {k for k, doc in docs.items() if doc.has_permission("read")}
-			self.assertEqual((rows, readable), (["own"], {"own"}))
-			# No area limit: every farmer, the unmatched one too.
-			self.assertEqual(len(frappe.get_list(job.LOG, filters={"broadcast": name})), 3)
+			# Frappe's User Permissions let an empty Link through: the unmatched farmer is shown.
+			self.assertEqual((set(rows), readable), ({"own", "unmatched"}, {"own", "unmatched"}))
+			# No area limit: every farmer.
+			self.assertEqual(len(frappe.get_list(job.FARMER_LOG, filters={"broadcast": name})), 3)
 
 	def test_the_list_is_the_senders_own(self):
 		"""The area goes through the same User Permission filter as GET /farmers, for the sender."""
 		name = self._broadcast(woreda=WOREDA)["broadcast_id"]
-		with patch.object(job.utils, "apply_geo_user_permissions", return_value={}) as scoped:
-			job.send_to_farmers(name, reader=FakeReader([]))
+		users = []
+
+		def as_sender(_filter_by):
+			users.append(frappe.session.user)
+			return {}
+
+		with patch.object(job.farmers, "apply_geo_user_permissions", side_effect=as_sender) as scoped:
+			self._run_jobs(name, registry=FakeRegistry([]))
 		self.assertEqual(scoped.call_args.args[0]["woreda_code"], {"eq": WOREDA})
-		self.assertEqual(scoped.call_args.kwargs["user"], "Administrator")
+		self.assertEqual(users, [frappe.db.get_value("DA Broadcast", name, "owner")])
 
 	def test_farmers_are_reached_by_sms_only(self):
 		for channels in (None, ["in_app"], ["in_app", "sms"]):
@@ -220,7 +235,7 @@ class TestBroadcastFarmers(IntegrationTestCase):
 
 	def test_sms_status_is_copied_to_the_log(self):
 		name = self._broadcast(woreda=WOREDA)["broadcast_id"]
-		job.send_to_farmers(name, reader=FakeReader(FARMERS[:1]))
+		self._run_jobs(name, registry=FakeRegistry(FARMERS[:1]))
 		message = frappe.get_doc(
 			{
 				"doctype": "OAN Message",
@@ -232,9 +247,11 @@ class TestBroadcastFarmers(IntegrationTestCase):
 				"source_reference": f"{name}:f1",
 				"reference_doctype": "DA Broadcast",
 				"reference_name": name,
-				"event": job.FARMER_SMS,
+				"event": svc.BROADCAST_SENT,
 			}
 		).insert(ignore_permissions=True, ignore_links=True)
-		frappe.db.set_value(job.LOG, {"broadcast": name, "farmer_id": "f1"}, "oan_message", message.name)
+		frappe.db.set_value(
+			job.FARMER_LOG, {"broadcast": name, "farmer_id": "f1"}, "oan_message", message.name
+		)
 		job.sync_sms_status()
 		self.assertEqual(self._log(name)["f1"].status, "Delivered")

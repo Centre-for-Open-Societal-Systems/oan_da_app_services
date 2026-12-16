@@ -67,14 +67,9 @@ class MasterDataSource:
 		self._client: MasterDataClient | None = None
 
 	def geo_levels(self) -> list[dict]:
-		for attempt in (1, 2):
-			try:
-				rows = self._get_client().get_geo_levels()
-				break
-			except MasterDataError as exc:
-				if exc.kind != "unauthorized" or attempt == 2:
-					raise
-				self._login()
+		rows = utils.retry_unauthorized(
+			lambda: self._get_client().get_geo_levels(), self._login, MasterDataError
+		)
 		return [
 			{"level_id": r["level_id"], "mnemonic": str(r.get("level_mnemonic") or "").strip().lower()}
 			for r in rows
@@ -84,22 +79,25 @@ class MasterDataSource:
 	def geo_level_values_many(self, level_id: str, parents: list[str | None]) -> dict[str | None, list[dict]]:
 		"""{parent: values} for every parent; the calls run in parallel threads."""
 		results: dict[str | None, list[dict]] = {}
-		pending = list(parents)
-		for attempt in (1, 2):
+
+		def read_missing() -> None:
 			client = self._get_client()
+			pending = [p for p in parents if p not in results]
 			with ThreadPoolExecutor(max_workers=min(WORKERS, max(1, len(pending)))) as pool:
 				answers = list(pool.map(lambda p: _all_values_or_unauthorized(client, level_id, p), pending))
-			failed = [p for p, rows in zip(pending, answers, strict=True) if rows is _UNAUTHORIZED]
 			results.update(
 				{p: rows for p, rows in zip(pending, answers, strict=True) if rows is not _UNAUTHORIZED}
 			)
-			if not failed:
-				break
-			if attempt == 2:
-				raise GeoSyncError("Master Data refused the token again after a fresh SSO login")
-			# The token expired mid-run. Log in on this thread: the login reads the database.
-			self._login()
-			pending = failed
+			if any(rows is _UNAUTHORIZED for rows in answers):
+				raise MasterDataError("Master Data refused the token", kind="unauthorized")
+
+		try:
+			# The login runs on this thread: it reads the database.
+			utils.retry_unauthorized(read_missing, self._login, MasterDataError)
+		except MasterDataError as exc:
+			if exc.kind != "unauthorized":
+				raise
+			raise GeoSyncError("Master Data refused the token again after a fresh SSO login") from exc
 		return {p: results[p] for p in parents}
 
 	def _get_client(self) -> MasterDataClient:

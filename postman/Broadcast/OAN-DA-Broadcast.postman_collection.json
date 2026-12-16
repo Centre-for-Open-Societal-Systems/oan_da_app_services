@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-broadcast",
     "name": "OAN DA Broadcast",
-    "description": "Send a Broadcast message to Development Agents, and read it from the DA's side.\n\nBase path: /api/v1/da-services\n\nRoute: POST /notifications/broadcast (Communications Officer or Admin). A broadcast becomes one notification for every Development Agent the sender sees for the area in the My Team list. The area is the lowest of region, zone, woreda and kebele sent; none sent is every area.\n\n## Run order\n1. Login as a Communications Officer or Admin (0. Sign in)\n2. Send a broadcast (1. Send a broadcast)\n3. Requests that are refused (2. Refused requests)\n4. Login as a DA inside the scope, then read the notification (3. DA side)\n\n## Area rule\n- Admin may target anything.\n- A Communications Officer with no Region / Zone / Woreda on their grant is the national desk and may target anything.\n- A Communications Officer with a scoped grant may only target inside that scope; sending no area is refused with 403.\n\n## Auth\nBearer {{access_token}}. These routes are DA Services DocTypes and call no registry, so the local Login token works. SSO login works too and is what a deployed server uses; the collection then also sends X-CSRF-Token.\n\nSaved responses are written from the API contract (da_services/api/v1/notifications.py), not captured live. Tokens, usr and pwd stay empty in the committed environment.",
+    "description": "Send a Broadcast message to Development Agents, and read it from the DA's side.\n\nBase path: /api/v1/da-services\n\nRoute: POST /notifications/broadcast (any role with create on DA Broadcast). A broadcast is saved and then sent by background jobs: one notification for every Development Agent the sender sees for the area in the My Team list. The area is the lowest of region, zone, woreda and kebele sent; none sent is every area.\n\n## Run order\n1. Login as a Communications Officer or Admin (0. Sign in)\n2. Send a broadcast (1. Send a broadcast)\n3. Requests that are refused (2. Refused requests)\n4. Login as a DA inside the scope, then read the notification (3. DA side)\n\n## Area rule\n- Who may send is the create permission on DA Broadcast.\n- Where is the sender's User Permissions on the area: an area outside them is refused with 403, and so is sending no area for a sender limited to some areas.\n\n## Auth\nBearer {{access_token}}. These routes are DA Services DocTypes and call no registry, so the local Login token works. SSO login works too and is what a deployed server uses; the collection then also sends X-CSRF-Token.\n\nSaved responses are written from the API contract (da_services/api/v1/notifications.py), not captured live. Tokens, usr and pwd stay empty in the committed environment.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -67,10 +67,6 @@
     {
       "key": "woreda",
       "value": "ET04-W01"
-    },
-    {
-      "key": "client_op_id",
-      "value": ""
     },
     {
       "key": "notification_id",
@@ -358,7 +354,7 @@
     },
     {
       "name": "1. Send a broadcast",
-      "description": "Body: title (required, 140 characters or fewer), body, href (a portal path such as /notifications), region, zone, woreda, kebele (optional area codes: the lowest one sent is the area reached, none sent is every area, and the levels above it must be its parents) and client_op_id (optional idempotency key).\n\nReturns broadcast_id, scope, scope_value, recipients and duplicate. Every send is recorded as a DA Broadcast row and a DA Audit Event.",
+      "description": "Body: title (required, 140 characters or fewer), body, href (a portal path such as /notifications), region, zone, woreda, kebele (optional area codes: the lowest one sent is the area reached, none sent is every area, and the levels above it must be its parents), source, recipient_group and channels.\n\nReturns broadcast_id, region, zone, woreda, kebele, recipients and delivery_status (Queued). The call saves the DA Broadcast; background jobs then log the recipients, notify the agents and queue the SMS. GET /broadcasts shows how far it is. Every call is a new broadcast. Every send is recorded as a DA Broadcast row and a DA Audit Event.",
       "item": [
         {
           "name": "Send to all DAs",
@@ -407,7 +403,7 @@
                   "pm.test(\"Send to all DAs returns 200\", function () { pm.response.to.have.status(200); });",
                   "const data = (pm.response.json() || {}).data || {};",
                   "pm.test(\"recipients is at least 1\", function () { pm.expect(data.recipients).to.be.at.least(1); });",
-                  "pm.test(\"not a duplicate\", function () { pm.expect(data.duplicate).to.eql(false); });"
+                  "pm.test(\"it is queued\", function () { pm.expect(data.delivery_status).to.eql(\"Queued\"); });"
                 ]
               }
             }
@@ -459,7 +455,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast sent to 12 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": null,\n    \"zone\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 12,\n    \"sms_queued\": 0,\n    \"duplicate\": false\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast queued for 12 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": null,\n    \"zone\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 12,\n    \"delivery_status\": \"Queued\"\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -510,7 +506,7 @@
                   "pm.test(\"Send to a Region returns 200\", function () { pm.response.to.have.status(200); });",
                   "const data = (pm.response.json() || {}).data || {};",
                   "pm.test(\"recipients is at least 1\", function () { pm.expect(data.recipients).to.be.at.least(1); });",
-                  "pm.test(\"not a duplicate\", function () { pm.expect(data.duplicate).to.eql(false); });"
+                  "pm.test(\"it is queued\", function () { pm.expect(data.delivery_status).to.eql(\"Queued\"); });"
                 ]
               }
             }
@@ -562,7 +558,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast sent to 8 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": \"ET04\",\n    \"zone\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 8,\n    \"sms_queued\": 0,\n    \"duplicate\": false\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast queued for 8 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": \"ET04\",\n    \"zone\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 8,\n    \"delivery_status\": \"Queued\"\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -613,7 +609,7 @@
                   "pm.test(\"Send to a Zone returns 200\", function () { pm.response.to.have.status(200); });",
                   "const data = (pm.response.json() || {}).data || {};",
                   "pm.test(\"recipients is at least 1\", function () { pm.expect(data.recipients).to.be.at.least(1); });",
-                  "pm.test(\"not a duplicate\", function () { pm.expect(data.duplicate).to.eql(false); });"
+                  "pm.test(\"it is queued\", function () { pm.expect(data.delivery_status).to.eql(\"Queued\"); });"
                 ]
               }
             }
@@ -665,7 +661,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast sent to 5 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": \"ET04\",\n    \"zone\": \"ET04-Z01\",\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 5,\n    \"sms_queued\": 0,\n    \"duplicate\": false\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast queued for 5 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": \"ET04\",\n    \"zone\": \"ET04-Z01\",\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 5,\n    \"delivery_status\": \"Queued\"\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -716,7 +712,7 @@
                   "pm.test(\"Send to a Woreda returns 200\", function () { pm.response.to.have.status(200); });",
                   "const data = (pm.response.json() || {}).data || {};",
                   "pm.test(\"recipients is at least 1\", function () { pm.expect(data.recipients).to.be.at.least(1); });",
-                  "pm.test(\"not a duplicate\", function () { pm.expect(data.duplicate).to.eql(false); });"
+                  "pm.test(\"it is queued\", function () { pm.expect(data.delivery_status).to.eql(\"Queued\"); });"
                 ]
               }
             }
@@ -768,223 +764,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast sent to 3 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": \"ET04\",\n    \"zone\": \"ET04-Z01\",\n    \"woreda\": \"ET04-W01\",\n    \"kebele\": null,\n    \"recipients\": 3,\n    \"sms_queued\": 0,\n    \"duplicate\": false\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
-            }
-          ]
-        },
-        {
-          "name": "Send with client_op_id",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/api/v1/da-services/notifications/broadcast",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "da-services",
-                "notifications",
-                "broadcast"
-              ]
-            },
-            "description": "A new client_op_id is generated before the request and stored. The broadcast_id in the response is that client_op_id.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"Market price update\",\n  \"woreda\": \"{{woreda}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const id = require(\"uuid\").v4();",
-                  "pm.collectionVariables.set(\"client_op_id\", id);",
-                  "if (pm.environment.name) pm.environment.set(\"client_op_id\", id);"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Send with client_op_id returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "pm.test(\"recipients is at least 1\", function () { pm.expect(data.recipients).to.be.at.least(1); });",
-                  "pm.test(\"not a duplicate\", function () { pm.expect(data.duplicate).to.eql(false); });"
-                ]
-              }
-            }
-          ],
-          "response": [
-            {
-              "name": "Sent with client_op_id",
-              "originalRequest": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Accept",
-                    "value": "application/json"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{base_url}}/api/v1/da-services/notifications/broadcast",
-                  "host": [
-                    "{{base_url}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "da-services",
-                    "notifications",
-                    "broadcast"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"title\": \"Market price update\",\n  \"woreda\": \"{{woreda}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "status": "OK",
-              "code": 200,
-              "_postman_previewlanguage": "json",
-              "header": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json"
-                }
-              ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast sent to 3 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"CLIENT_OP_ID\",\n    \"region\": \"ET04\",\n    \"zone\": \"ET04-Z01\",\n    \"woreda\": \"ET04-W01\",\n    \"kebele\": null,\n    \"recipients\": 3,\n    \"sms_queued\": 0,\n    \"duplicate\": false\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
-            }
-          ]
-        },
-        {
-          "name": "Send again with the same client_op_id",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/api/v1/da-services/notifications/broadcast",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "da-services",
-                "notifications",
-                "broadcast"
-              ]
-            },
-            "description": "Run after 'Send with client_op_id'. The original broadcast is returned with duplicate=true and nobody is notified twice.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"Market price update\",\n  \"woreda\": \"{{woreda}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Send again with the same client_op_id returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "pm.test(\"duplicate is true\", function () { pm.expect(data.duplicate).to.eql(true); });"
-                ]
-              }
-            }
-          ],
-          "response": [
-            {
-              "name": "Already sent",
-              "originalRequest": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Accept",
-                    "value": "application/json"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{base_url}}/api/v1/da-services/notifications/broadcast",
-                  "host": [
-                    "{{base_url}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "da-services",
-                    "notifications",
-                    "broadcast"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"title\": \"Market price update\",\n  \"woreda\": \"{{woreda}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "status": "OK",
-              "code": 200,
-              "_postman_previewlanguage": "json",
-              "header": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json"
-                }
-              ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast already sent.\",\n  \"data\": {\n    \"broadcast_id\": \"CLIENT_OP_ID\",\n    \"region\": \"ET04\",\n    \"zone\": \"ET04-Z01\",\n    \"woreda\": \"ET04-W01\",\n    \"kebele\": null,\n    \"recipients\": 3,\n    \"sms_queued\": 0,\n    \"duplicate\": true\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast queued for 3 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": \"ET04\",\n    \"zone\": \"ET04-Z01\",\n    \"woreda\": \"ET04-W01\",\n    \"kebele\": null,\n    \"recipients\": 3,\n    \"delivery_status\": \"Queued\"\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -1380,7 +1160,7 @@
                 "broadcast"
               ]
             },
-            "description": "Sign in as a Development Agent (or any role other than Communications Officer and Admin) and send: refused with 403 and recorded as a denied DA Audit Event.",
+            "description": "Sign in as a Development Agent limited to some areas and send with no area: refused with 403, as their User Permissions do not cover every area.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"title\": \"Notice\"\n}",

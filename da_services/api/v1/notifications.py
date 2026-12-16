@@ -63,40 +63,32 @@ def broadcast():
 	        "woreda": "ET04-W01",                               //   is every area. The levels above it
 	        "kebele": "ET04-W01-K01",                           //   may be left out.
 	        "recipient_group": "Development Agents",            // optional: Development Agents | Farmers
-	        "channels": ["in_app"],                             // optional: in_app | sms | telegram
-	        "client_op_id": "<uuid>"                            // optional idempotency key
+	        "channels": ["in_app"]                              // optional: in_app | sms | telegram
 	    }
 
 	Codes that do not belong together (a Woreda outside the Zone sent with it) are refused (400).
 	So are the former ``scope`` / ``scope_value``: ignoring them would send to every area.
 
-	Area rule: Admin may target anything; a Communications Officer with no
-	Region/Zone/Woreda on their grant is the national desk and may target
-	anything; one with a scoped grant may only target inside that scope (a Kebele
-	counts as inside its Woreda). A Development Agent may only target a Kebele
-	they are posted to (an Effective DA Kebele Assignment).
+	Who may send is the create permission on DA Broadcast, and where is the sender's User
+	Permissions on the area doctypes: an area outside them is a 403, and so is no area at all for
+	a sender limited to some areas.
 
-	Recipients are the Development Agents the sender sees in that area in the My Team list
-	(POST /da-agents: the DA Hierarchy nodes the sender may read), so ``recipients`` equals
-	that list's total for the area.
+	This call validates the request and saves the DA Broadcast; background jobs do the rest. The
+	first one, running as the sender, logs every recipient: the Development Agents POST /da-agents
+	lists for the area, or the farmers GET /farmers lists for it. ``in_app`` goes to each agent's
+	notification bell there. Once the logs are ready, a second one queues the SMS from them through
+	OAN Messaging. GET /broadcasts shows ``delivery_status``: Queued, Sending, Completed or Failed.
 
-	The record keeps the area as Region / Zone / Woreda / Kebele, the recipient group and the
-	channels. ``in_app`` goes to each agent's notification bell. ``sms`` goes to each agent's
-	mobile number through OAN Messaging (``queue_sms``): the text is ``body`` (``title`` when
-	there is none) and must fit one SMS part, and the site must have SMS set up, else 400.
-	``telegram`` is refused (400).
-
-	``Farmers`` takes ``channels: ["sms"]``, else 400. The recipients are the farmers GET /farmers
-	lists for the sender in that area. A background job reads them and queues one SMS each, so the answer has
-	``delivery_status`` "Queued" and ``recipients`` 0; GET /broadcasts shows how far it is. Each
-	farmer gets a DA Broadcast Farmer Log row.
+	An area with none of the sender's Development Agents is refused (400). The text of an ``sms`` is
+	``body`` (``title`` when there is none); it must fit one SMS part and the site must have SMS set
+	up, else 400. ``telegram`` is refused (400). ``Farmers`` takes ``channels: ["sms"]``, else 400.
 
 	Returns:
 	    {"success": true, "data": {"broadcast_id", "region", "zone", "woreda", "kebele",
-	                               "recipients", "sms_queued", "delivery_status", "duplicate"}}
+	                               "recipients", "delivery_status"}}
 
-	``sms_queued`` is how many SMS were handed to OAN Messaging: an agent with no valid mobile
-	number gets none, so it can be lower than ``recipients``.
+	``recipients`` is the Development Agents the sender's list shows for the area; 0 for farmers,
+	who are counted by the job.
 	"""
 	require_permission("DA Broadcast", "create")
 
@@ -119,15 +111,12 @@ def broadcast():
 		zone=data.get("zone"),
 		woreda=data.get("woreda"),
 		kebele=data.get("kebele"),
-		client_op_id=data.get("client_op_id"),
 		source=data.get("source"),
 		recipient_group=data.get("recipient_group"),
 		channels=data.get("channels"),
 	)
-	if out["duplicate"]:
-		message = "Broadcast already sent."
-	elif out["delivery_status"] == "Queued":
-		message = "Broadcast queued. Farmers will receive it by SMS shortly."
+	if out["recipients"]:
+		message = f"Broadcast queued for {out['recipients']} DA(s)."
 	else:
-		message = f"Broadcast sent to {out['recipients']} DA(s)."
+		message = "Broadcast queued. Farmers will receive it by SMS shortly."
 	return success_response(data=out, message=message)

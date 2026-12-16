@@ -9,14 +9,12 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, now_datetime, today
-from oan_messaging_service.api import queue_sms
+from frappe.utils import now_datetime, today
 from oan_messaging_service.outbox import enabled as sms_enabled
 from oan_messaging_service.sms import fits_one_sms
 
-from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
-from da_services.services import broadcast_farmers, da_service, geo
 from da_services.services import constants as C
+from da_services.services import geo, utils
 from da_services.utils import audit as audit_log
 from da_services.utils.permissions import require_permission
 
@@ -170,17 +168,15 @@ BROADCAST_SOURCES = ("Knowledge", "Emergency", "Weather", "Informational")
 # Who a broadcast is for, and how it goes out, as the Broadcast form offers them.
 BROADCAST_GROUPS = ("Development Agents", "Farmers")
 BROADCAST_CHANNELS = ("in_app", "sms", "telegram")
-BROADCAST_AREA_LEVELS = ("region", "zone", "woreda", "kebele")
 BROADCAST_SENT = "notification.broadcast.sent"
 BROADCAST_FIELDS = [
 	"name",
-	"client_op_id",
 	"owner",
 	"title",
 	"body",
 	"href",
 	"source",
-	*BROADCAST_AREA_LEVELS,
+	*geo.LEVEL_DOCTYPE,
 	"recipient_group",
 	*BROADCAST_CHANNELS,
 	"recipients",
@@ -225,7 +221,7 @@ def _broadcast_recipients(scope: str, scope_value: str | None) -> list[str]:
 	"""Users holding an active Development Agent grant inside the scope, de-duplicated.
 
 	Surveys notify by grant with this. A broadcast goes to the sender's team list instead:
-	see _team_agents.
+	see broadcast_delivery.
 	"""
 	if scope == "kebele":
 		return _kebele_recipients(scope_value)
@@ -253,11 +249,10 @@ def _broadcast_recipients(scope: str, scope_value: str | None) -> list[str]:
 def broadcast_area(scope: str, scope_value: str | None) -> dict:
 	"""Region / Zone / Woreda / Kebele of a broadcast's scope, for the DA Broadcast Link fields.
 
-	The level picked and the levels above it, read from the geo masters. A code the masters
-	do not hold fills nothing: the recipient check refuses a scope nobody is in.
+	The level picked and the levels above it, read from the geo masters.
 	"""
-	area = dict.fromkeys(BROADCAST_AREA_LEVELS)
-	if scope == "all" or not frappe.db.exists(AREA_DOCTYPES[scope], scope_value):
+	area = dict.fromkeys(geo.LEVEL_DOCTYPE)
+	if scope == "all":
 		return area
 	if scope == "kebele":
 		area.update(geo.ancestors_of_kebele(scope_value))
@@ -270,9 +265,9 @@ def broadcast_area(scope: str, scope_value: str | None) -> dict:
 	return area
 
 
-def _requested_area(**codes) -> tuple[str, str | None, dict]:
-	"""(level, code, area) of the area codes a sender named: the lowest level named, its code, and
-	the Region / Zone / Woreda / Kebele to record. ("all", None, ...) when none is named.
+def _requested_area(**codes) -> dict:
+	"""The Region / Zone / Woreda / Kebele to record for the area codes a sender named: the lowest
+	level named and the levels above it. All empty when none is named.
 
 	A code the geo masters do not hold is refused: recorded, its area would be empty, which means
 	every area.
@@ -282,9 +277,9 @@ def _requested_area(**codes) -> tuple[str, str | None, dict]:
 		if code is not None and not isinstance(code, str):
 			frappe.throw(_("{0} must be an area code.").format(level), frappe.ValidationError)
 	named = {level: code.strip() for level, code in codes.items() if code and code.strip()}
-	scope = next((level for level in reversed(BROADCAST_AREA_LEVELS) if level in named), "all")
+	scope = next((level for level in reversed(geo.LEVEL_DOCTYPE) if level in named), "all")
 	code = named.get(scope)
-	if scope != "all" and not frappe.db.exists(AREA_DOCTYPES[scope], code):
+	if scope != "all" and not frappe.db.exists(geo.LEVEL_DOCTYPE[scope], code):
 		frappe.throw(_("{0} {1} was not found.").format(scope.capitalize(), code), frappe.ValidationError)
 	area = broadcast_area(scope, code)
 	for level, parent in named.items():
@@ -293,7 +288,7 @@ def _requested_area(**codes) -> tuple[str, str | None, dict]:
 				_("{0} {1} is not in {2} {3}.").format(scope.capitalize(), code, level.capitalize(), parent),
 				frappe.ValidationError,
 			)
-	return scope, code, area
+	return area
 
 
 def _validate_channels(channels: list[str] | None) -> list[str]:
@@ -318,162 +313,33 @@ def _validate_channels(channels: list[str] | None) -> list[str]:
 	return [c for c in BROADCAST_CHANNELS if c in channels]
 
 
-def _sms_text(title: str, body: str | None) -> str:
-	"""The text of a broadcast's SMS: its message, or its title when it has none.
+def sms_text(title: str, body: str | None) -> str:
+	"""The text of a broadcast's SMS: its message, or its title when it has none."""
+	return (body or "").strip() or title
 
-	Refused before anything is recorded when this site cannot send SMS, or when the text does
-	not fit one SMS part: OAN Messaging queues nothing longer.
-	"""
+
+def _validate_sms(title: str, body: str | None) -> None:
+	"""Refuse an SMS this site cannot send, or one that does not fit one SMS part: OAN Messaging
+	queues nothing longer."""
 	if not sms_enabled("SMS"):
 		frappe.throw(_("SMS is not set up on this site; send In-App instead."), frappe.ValidationError)
-	text = (body or "").strip() or title
-	if not fits_one_sms(text):
+	if not fits_one_sms(sms_text(title, body)):
 		frappe.throw(
 			_("The message is too long for one SMS: 160 characters, or 70 when it has Amharic text."),
 			frappe.ValidationError,
 		)
-	return text
 
 
-def _team_agents(scope: str, scope_value: str | None) -> dict[str, dict]:
-	"""{user: node} (DA-ID, mobile number) of the Development Agents the sender sees in the scope: the rows
-	of the My Team list.
+def _validate_every_area() -> None:
+	"""A broadcast to every area is for a sender no User Permission limits to some areas.
 
-	The same read as POST /da-agents for that area: the DA Hierarchy nodes the sender may read
-	(``frappe.get_list``: DocPerm and User Permissions), without the root, whose designation is
-	an active Development Agent position. So the number a broadcast reports is the number of
-	agents the sender's own list shows for that area, not a count taken from the role grants.
+	Frappe checks the area Links of the record when it is saved, but lets an empty one through
+	unless strict User Permissions are on.
 	"""
-	positions = da_service.development_agent_positions()
-	if not positions:
-		return {}
-	filters: dict = {"name": ("!=", ROOT), "designation": ("in", positions)}
-	if scope != "all":
-		filters[scope] = scope_value  # region / zone / woreda / kebele are the node's own fields
-	rows = frappe.get_list(
-		da_service.HIERARCHY, filters=filters, fields=["user", "da_id", "mobile_number"], limit_page_length=0
-	)
-	return {r.user: r for r in rows if r.user}
-
-
-def _queue_broadcast_sms(broadcast_name: str, text: str, agents: dict[str, dict]) -> set[str]:
-	"""Queue the broadcast's SMS for every agent with a mobile number; returns the users it was queued for.
-
-	One ``queue_sms`` call for each agent (OAN Messaging takes one recipient a call). It never
-	raises: an agent with no number, or a number it does not accept, is not counted. Each
-	OAN Message refers to the DA Broadcast, and its source_reference ends in the agent's row
-	number in the delivery log: sync_broadcast_sms_status reads the delivery state by it.
-	"""
-	queued = set()
-	for index, user in enumerate(sorted(agents), start=1):
-		mobile = agents[user].mobile_number
-		if not mobile:
-			continue
-		message = queue_sms(
-			recipient=mobile,
-			text=text,
-			purpose="broadcast",
-			source_reference=f"{broadcast_name}:{index}",
-			reference_doctype="DA Broadcast",
-			reference_name=broadcast_name,
-			event=BROADCAST_SENT,
-		)
-		if message:
-			queued.add(user)
-	return queued
-
-
-def _delivery_rows(agents: dict[str, dict], *, in_app: bool, sms_users: set[str]) -> list[dict]:
-	"""The delivery log of a broadcast just sent, one row for each agent, in the order of
-	_queue_broadcast_sms.
-
-	In-App is Sent at once. SMS alone starts as Queued, and an agent it could not be queued for
-	(no valid mobile number) is Not sent, with no date.
-	"""
-	now = now_datetime()
-	rows = []
-	for user in sorted(agents):
-		status = "Sent" if in_app else "Queued" if user in sms_users else "Not sent"
-		sent = status != "Not sent"
-		rows.append(
-			{
-				"user": user,
-				"da_id": agents[user].da_id,
-				"status": status,
-				"sent_date": now.date() if sent else None,
-				"sent_time": now.time() if sent else None,
-			}
-		)
-	return rows
-
-
-def sync_broadcast_sms_status() -> None:
-	"""Scheduled: copy the SMS states OAN Messaging recorded in the last day to the delivery logs.
-
-	OAN Messaging updates its rows without document events, so they are read. A broadcast that
-	also went In-App has reached the agent already: only Delivered changes its row.
-	"""
-	messages = frappe.get_all(
-		"OAN Message",
-		filters={
-			"reference_doctype": "DA Broadcast",
-			"event": BROADCAST_SENT,
-			"channel": "SMS",
-			"status": ("!=", "Queued"),
-			"modified": (">=", add_days(now_datetime(), -1)),
-		},
-		fields=["reference_name", "source_reference", "status"],
-	)
-	if not messages:
-		return
-	broadcasts = list({m.reference_name for m in messages})
-	in_app = set(
-		frappe.get_all("DA Broadcast", filters={"name": ("in", broadcasts), "in_app": 1}, pluck="name")
-	)
-	log = {
-		(r.parent, r.idx): r
-		for r in frappe.get_all(
-			"DA Broadcast Delivery Log",
-			filters={"parenttype": "DA Broadcast", "parent": ("in", broadcasts)},
-			fields=["name", "parent", "idx", "status"],
-		)
-	}
-	for m in messages:
-		row = log.get((m.reference_name, int(m.source_reference.rpartition(":")[2])))
-		if not row or row.status == m.status or (m.reference_name in in_app and m.status != "Delivered"):
-			continue
-		frappe.db.set_value("DA Broadcast Delivery Log", row.name, "status", m.status)
-
-
-AREA_DOCTYPES = {"region": "DA Region", "zone": "DA Zone", "woreda": "DA Woreda", "kebele": "DA Kebele"}
-
-
-def _assert_broadcast_scope_allowed(scope: str, scope_value: str | None) -> None:
-	"""A sender may only target an area their User Permissions let them read.
-
-	Who may broadcast at all is DA Broadcast `create` (Role Permission Manager). "all" is
-	for a sender with no User Permission on any area doctype; a named area must be one the
-	sender may read (read on that DA Region / Zone / Woreda / Kebele).
-	"""
-	user = frappe.session.user
-	if scope == "all":
-		restricted = set(frappe.permissions.get_user_permissions(user)) & set(AREA_DOCTYPES.values())
-		if restricted:
-			frappe.throw(
-				_("Your User Permissions limit you to some areas; choose an area you cover."),
-				frappe.PermissionError,
-			)
-		return
-	doctype = AREA_DOCTYPES.get(scope)
-	# An unknown area is left to the recipient check, which refuses a scope with no DA.
-	if (
-		doctype
-		and scope_value
-		and frappe.db.exists(doctype, scope_value)
-		and not frappe.has_permission(doctype, "read", doc=scope_value, user=user)
-	):
+	if any(utils.permitted_geo_values(frappe.session.user, dt) for dt in geo.LEVEL_DOCTYPE.values()):
 		frappe.throw(
-			_("{0} {1} is not in your scope.").format(scope.capitalize(), scope_value), frappe.PermissionError
+			_("Your User Permissions limit you to some areas; choose an area you cover."),
+			frappe.PermissionError,
 		)
 
 
@@ -486,32 +352,22 @@ def broadcast(
 	zone: str | None = None,
 	woreda: str | None = None,
 	kebele: str | None = None,
-	client_op_id: str | None = None,
 	source: str | None = None,
 	recipient_group: str | None = None,
 	channels: list[str] | None = None,
 ) -> dict:
-	"""Send one Broadcast notification to every DA in the area: the lowest of region / zone /
-	woreda / kebele named, or every area when none is.
+	"""Validate a broadcast and save it as a DA Broadcast; returns what the sender is told.
 
-	The record keeps what the form held: the area (Region / Zone / Woreda / Kebele), the
-	recipient group and the channels; the sender and the time are its ``owner`` and ``creation``.
-	Farmers, the ones the sender's My Farmers list shows for the area, are reached by SMS
-	only, by a background job (``broadcast_farmers``): the answer comes back with ``delivery_status`` Queued and no
-	recipients yet. For Development Agents, In-App goes to each agent's bell, SMS to
-	each agent's mobile number through OAN Messaging (``queue_sms``); Telegram is refused.
+	Nothing is sent here: DA Broadcast ``after_insert`` queues the jobs of ``broadcast_delivery``,
+	which build the recipient logs, notify the agents and queue the SMS. The insert runs with the
+	sender's permissions, so Frappe checks the create permission and their User Permissions on the
+	area. Every call is a new broadcast, recorded as a DA Audit Event.
 
-	``delivery_log`` has one row for each agent: User, DA-ID, status, sent date and time.
-
-	Returns {broadcast_id, region, zone, woreda, kebele, recipients, sms_queued, delivery_status,
-	duplicate}:
-	``recipients`` is the agents in the area, ``sms_queued`` the SMS handed to OAN Messaging
-	(an agent with no valid mobile number gets none). With a
-	client_op_id, resending the same request returns the original broadcast
-	instead of notifying everyone twice. The send is recorded as a DA Audit
-	Event (who, what, which area, how many).
+	Returns {broadcast_id, region, zone, woreda, kebele, recipients, delivery_status}.
+	``recipients`` is the Development Agents the sender's My Team list shows for the area; it is 0
+	for farmers, who are counted by the job.
 	"""
-	scope, scope_value, area = _requested_area(region=region, zone=zone, woreda=woreda, kebele=kebele)
+	area = _requested_area(region=region, zone=zone, woreda=woreda, kebele=kebele)
 	title = (title or "").strip()
 	if not title:
 		frappe.throw(_("title is required."), frappe.ValidationError)
@@ -531,21 +387,14 @@ def broadcast(
 			frappe.ValidationError,
 		)
 	channels = _validate_channels(channels)
-	to_farmers = recipient_group == "Farmers"
-	if to_farmers and channels != ["sms"]:
+	if recipient_group == "Farmers" and channels != ["sms"]:
 		frappe.throw(_("Farmers are reached by SMS only; choose the SMS channel."), frappe.ValidationError)
-	sms_text = _sms_text(title, body) if "sms" in channels else None
-
+	if "sms" in channels:
+		_validate_sms(title, body)
 	href = _validate_href(href)
-	_assert_broadcast_scope_allowed(scope, scope_value)
+	if not any(area.values()):
+		_validate_every_area()
 
-	# Idempotency at the database: the DA Broadcast row goes in first and its
-	# client_op_id is unique, so two replays racing each other cannot both pass a
-	# "does it exist yet" check; the second insert blocks on the first and then
-	# fails as a duplicate. Everything after the insert sits behind a savepoint so
-	# a failure half-way through the recipient loop leaves neither the record nor
-	# a partial set of notifications behind (atomic broadcast).
-	frappe.db.savepoint("broadcast")
 	record = frappe.get_doc(
 		{
 			"doctype": "DA Broadcast",
@@ -556,110 +405,28 @@ def broadcast(
 			**area,
 			"recipient_group": recipient_group,
 			**{channel: int(channel in channels) for channel in BROADCAST_CHANNELS},
-			"client_op_id": client_op_id,
-			"delivery_status": "Queued" if to_farmers else "Completed",
+			"delivery_status": "Queued",
 		}
-	)
-	record.flags.ignore_permissions = True
-	try:
-		record.insert()
-	except frappe.UniqueValidationError, frappe.DuplicateEntryError:
-		frappe.db.rollback(save_point="broadcast")
-		return _duplicate_broadcast(client_op_id)
-
-	broadcast_id = client_op_id or record.name
-	event_key = f"broadcast:{broadcast_id}"
-	if to_farmers:
-		return _queue_farmer_broadcast(record, broadcast_id, area)
-	try:
-		agents = _team_agents(scope, scope_value)
-		recipients = sorted(agents)
-		if not recipients:
-			frappe.throw(
-				_("No Development Agent of your team list is in {0} {1}; check the area.")
-				.format(scope, scope_value or "")
-				.strip(),
-				frappe.ValidationError,
-			)
-		if "in_app" in channels:
-			for user in recipients:
-				notify(
-					user, kind="Broadcast", title=title, body=body, href=href, event=event_key, source=source
-				)
-		sms_users = _queue_broadcast_sms(record.name, sms_text, agents) if sms_text else set()
-		sms_queued = len(sms_users)
-		record.recipients = len(recipients)
-		record.set("delivery_log", _delivery_rows(agents, in_app="in_app" in channels, sms_users=sms_users))
-		record.flags.ignore_version = True  # the rest of the same send, not an edit
-		record.save()
-		audit_log.record(
-			BROADCAST_SENT,
-			entity_type="DA Broadcast",
-			entity_name=broadcast_id,
-			details={
-				**area,
-				"title": title,
-				"recipients": len(recipients),
-				"channels": channels,
-				"sms_queued": sms_queued,
-			},
-			user=frappe.session.user,
-		)
-	except Exception:
-		frappe.db.rollback(save_point="broadcast")
-		raise
-
-	return {
-		"broadcast_id": broadcast_id,
-		**area,
-		"recipients": len(recipients),
-		"sms_queued": sms_queued,
-		"delivery_status": record.delivery_status,
-		"duplicate": False,
-	}
-
-
-def _queue_farmer_broadcast(record, broadcast_id: str, area: dict) -> dict:
-	"""Audit a farmer broadcast, hand it to the background job and answer at once."""
+	).insert()
+	saved_area = {level: record.get(level) for level in geo.LEVEL_DOCTYPE}
 	audit_log.record(
 		BROADCAST_SENT,
 		entity_type="DA Broadcast",
-		entity_name=broadcast_id,
-		details={**area, "title": record.title, "recipient_group": "Farmers", "channels": ["sms"]},
+		entity_name=record.name,
+		details={
+			**saved_area,
+			"title": title,
+			"recipient_group": recipient_group,
+			"channels": channels,
+			"recipients": record.recipients,
+		},
 		user=frappe.session.user,
 	)
-	broadcast_farmers.enqueue_send(record.name)
 	return {
-		"broadcast_id": broadcast_id,
-		**area,
-		"recipients": 0,
-		"sms_queued": 0,
+		"broadcast_id": record.name,
+		**saved_area,
+		"recipients": record.recipients,
 		"delivery_status": record.delivery_status,
-		"duplicate": False,
-	}
-
-
-def _duplicate_broadcast(client_op_id: str | None) -> dict:
-	"""The response for a replayed client_op_id: what the original send did."""
-	row = frappe.db.get_value(
-		"DA Broadcast",
-		{"client_op_id": client_op_id},
-		["name", *BROADCAST_AREA_LEVELS, "recipients", "delivery_status"],
-		as_dict=True,
-	)
-	if not row:  # the unique index fired on something else; nothing sensible to replay
-		frappe.throw(
-			_("Broadcast {0} could not be recorded; retry.").format(client_op_id), frappe.ValidationError
-		)
-	return {
-		"broadcast_id": client_op_id or row.name,
-		**{level: row.get(level) for level in BROADCAST_AREA_LEVELS},
-		"recipients": int(row.recipients or 0),
-		"sms_queued": frappe.db.count(
-			"OAN Message", {"reference_doctype": "DA Broadcast", "reference_name": row.name, "channel": "SMS"}
-		),
-		"delivery_status": row.delivery_status,
-		"duplicate": True,
 	}
 
 
@@ -684,12 +451,12 @@ def list_broadcasts(*, limit: int = 20, start: int = 0) -> tuple[list[dict], dic
 	broadcasts = [
 		{
 			"id": r.name,
-			"broadcast_id": r.client_op_id or r.name,
+			"broadcast_id": r.name,
 			"title": r.title,
 			"body": r.body,
 			"href": r.href,
 			"source": r.source,
-			**{level: r.get(level) for level in BROADCAST_AREA_LEVELS},
+			**{level: r.get(level) for level in geo.LEVEL_DOCTYPE},
 			"recipient_group": r.recipient_group,
 			"channels": [channel for channel in BROADCAST_CHANNELS if r.get(channel)],
 			"recipients": int(r.recipients or 0),

@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "format:DA-BCT-{YYYY}-{#######}",
  "creation": "2026-10-26 12:00:00",
- "description": "One broadcast sent by a Communications Officer (or Administrator) to every DA in a scope. The row is written before the per-DA notifications; its unique client_op_id is the idempotency guard, so a replayed request can never notify everyone twice.",
+ "description": "One broadcast to the Development Agents or farmers of an area. Saving it starts the background jobs that build the recipient logs and then queue the SMS.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -15,6 +15,8 @@
   "recipients",
   "recipient_group",
   "delivery_status",
+  "logs_ready",
+  "logs_ready_at",
   "sec_channels",
   "in_app",
   "col_channels_sms",
@@ -26,9 +28,7 @@
   "href",
   "source",
   "sec_delivery",
-  "delivery_log",
-  "sec_device",
-  "client_op_id"
+  "delivery_log"
  ],
  "fields": [
   {
@@ -97,12 +97,26 @@
    "read_only": 1
   },
   {
-   "description": "A broadcast to farmers is sent by a background job; Recipients counts the farmers done so far.",
+   "description": "Queued until the recipient logs are built, Sending while their SMS are queued, then Completed. Failed is taken up again every hour.",
    "fieldname": "delivery_status",
    "fieldtype": "Select",
    "in_standard_filter": 1,
    "label": "Delivery Status",
    "options": "\nQueued\nSending\nCompleted\nFailed",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Every recipient has a log row, so the SMS can be queued.",
+   "fieldname": "logs_ready",
+   "fieldtype": "Check",
+   "label": "Logs Ready for SMS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "logs_ready_at",
+   "fieldtype": "Datetime",
+   "label": "Logs Ready At",
    "read_only": 1
   },
   {
@@ -177,19 +191,6 @@
    "options": "DA Broadcast Delivery Log",
    "permlevel": 1,
    "read_only": 1
-  },
-  {
-   "fieldname": "sec_device",
-   "fieldtype": "Section Break",
-   "label": "Idempotency"
-  },
-  {
-   "description": "Client-chosen idempotency key. Unique: a replayed request finds this row and does not resend.",
-   "fieldname": "client_op_id",
-   "fieldtype": "Data",
-   "label": "Client Op ID",
-   "read_only": 1,
-   "unique": 1
   }
  ],
  "links": [
@@ -199,7 +200,7 @@
    "link_fieldname": "broadcast"
   }
  ],
- "modified": "2026-12-16 18:00:00.000000",
+ "modified": "2026-12-16 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Broadcast",

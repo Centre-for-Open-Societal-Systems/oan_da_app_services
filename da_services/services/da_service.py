@@ -498,6 +498,66 @@ def _hierarchy_das(filters: dict) -> list[DAReference]:
 	]
 
 
+# Filters that take one value or several (comma-separated or a list), matched exactly.
+DA_AGENT_FILTERS = ("region", "zone", "woreda", "kebele", "specialisation", "user", "da_id")
+DA_AGENT_FIELDS = (
+	"name",
+	"user",
+	"full_name",
+	"da_id",
+	"designation",
+	"region",
+	"zone",
+	"woreda",
+	"kebele",
+	"specialisation",
+	"fayda_id",
+	"mobile_number",
+	"farmer_count",
+	"parent_da_hierarchy",
+	"is_group",
+)
+
+
+def query_da_agents(
+	filters: dict[str, list[str]], *, search: str | None = None, limit: int = 0, start: int = 0
+) -> tuple[list[dict], int]:
+	"""One page of the Development Agents the session user may read in the DA Hierarchy, by full
+	name, and how many match: the query of POST /da-agents, also used by DA Broadcast.
+
+	``frappe.get_list`` applies DocPerm and User Permissions. The root is left out, and only nodes
+	whose ``designation`` is an active Development Agent position count. ``filters`` maps
+	DA_AGENT_FILTERS fields to the values to match; an empty list is no filter. ``limit`` 0 is
+	every row.
+	"""
+	positions = development_agent_positions()
+	if not positions:  # "in" with no values: nobody is a Development Agent
+		return [], 0
+	query: dict = {"name": ("!=", ROOT), "designation": ("in", positions)}
+	query.update({field: ("in", values) for field, values in filters.items() if values})
+	search = (search or "").strip()
+	or_filters = {"da_id": ("like", f"%{search}%"), "full_name": ("like", f"%{search}%")} if search else None
+	agents = frappe.get_list(
+		HIERARCHY,
+		filters=query,
+		or_filters=or_filters,
+		fields=list(DA_AGENT_FIELDS),
+		order_by="full_name asc, name asc",
+		offset=start,
+		limit=limit,
+	)
+	# The same permission-aware query, counted. order_by="" drops the default ORDER BY, which
+	# PostgreSQL refuses next to COUNT(*).
+	total = frappe.get_list(
+		HIERARCHY,
+		filters=query,
+		or_filters=or_filters,
+		fields=[{"COUNT": "*", "as": "total"}],
+		order_by="",
+	)[0].total
+	return agents, total
+
+
 def _area_names(nodes: list[dict]) -> dict[tuple[str, str], str]:
 	"""(level, code) -> the area's name in its geo master, for the areas on ``nodes``."""
 	names = {}
