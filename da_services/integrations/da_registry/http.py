@@ -84,7 +84,7 @@ def _log_error(title: str, message: str) -> None:
 		frappe.log_error(title=title, message=message)
 
 
-def _request_credentials() -> tuple[str, str]:
+def _request_credentials(credentials: tuple[str | None, str | None] | None = None) -> tuple[str, str]:
 	"""The signed-in user's staff IAM access token and CSRF value, from the current request.
 
 	The frontend sends the token as ``Authorization: Bearer`` and the IAM's CSRF value as
@@ -92,9 +92,12 @@ def _request_credentials() -> tuple[str, str]:
 	already validated the token before the endpoint runs. A token DA Services issued
 	itself (password sign-in) means nothing to the registry, so it is refused here.
 	Missing CSRF is refused — never invent a token (staff rejects it).
+
+	``credentials`` (token, csrf) are used instead of the headers when a caller passes them
+	(POST /approvals/action); the same checks apply.
 	"""
 	request = getattr(frappe.local, "request", None)
-	token, csrf = caller_credentials()
+	token, csrf = credentials or caller_credentials()
 	if not token:
 		raise DARegistryAuthError("Sign in through the staff IAM to use the DA Registry")
 	issuer = (_jwt_claims(token) or {}).get("iss")
@@ -145,7 +148,7 @@ class HttpDARegistryClient(DARegistryClient):
 		self.import_bucket = import_bucket
 
 	@classmethod
-	def from_conf(cls) -> HttpDARegistryClient:
+	def from_conf(cls, credentials: tuple[str | None, str | None] | None = None) -> HttpDARegistryClient:
 		"""The client for this site, built from Settings host fields + Config buckets/sections.
 
 		DA Services Settings supplies domain, form register id, tab id, timeout, intake/import
@@ -159,7 +162,7 @@ class HttpDARegistryClient(DARegistryClient):
 		except frappe.DoesNotExistError as exc:
 			# Config Single missing before migrate.
 			raise DARegistryNotConfigured([str(exc)]) from exc
-		return cls(
+		client = cls(
 			cfg.base_url,
 			register_id=cfg.register_id,
 			tab_id=cfg.tab_id,
@@ -172,6 +175,9 @@ class HttpDARegistryClient(DARegistryClient):
 			document_bucket=cfg.document_bucket,
 			import_bucket=cfg.import_bucket,
 		)
+		if credentials:
+			client._user_credentials = _request_credentials(credentials)
+		return client
 
 	# ------------------------------------------------------------------ reads
 

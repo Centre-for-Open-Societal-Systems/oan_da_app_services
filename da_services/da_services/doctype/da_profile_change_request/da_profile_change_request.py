@@ -41,4 +41,5 @@ class DAProfileChangeRequest(Document):
 		# Lazy: profile.py imports this module's status constants at load time.
 		from da_services.services.profile import sync_approved_change
 
-		sync_approved_change(self)
+		# Set by POST /approvals/action (workflow_actions.apply_action) from the request headers.
+		sync_approved_change(self, credentials=self.flags.get("caller_credentials"))
