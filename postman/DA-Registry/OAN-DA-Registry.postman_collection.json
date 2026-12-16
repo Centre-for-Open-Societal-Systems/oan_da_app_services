@@ -752,10 +752,10 @@
                 "change-requests"
               ]
             },
-            "description": "FE-owned Contact update (mobile/telegram/email only). Requires user_id (DA User.name from 1.1). Creates Pending PCR. Decide via Desk Workflow / Approvals. No registry get_da on submit. Registry sync runs on Approve (before Approved is saved).",
+            "description": "FE-owned grouped changes (Contact + optional other sections). Requires user_id (DA User.name from 1.1). Creates one Pending PCR with child section/action rows. Decide via Desk Workflow / Approvals. No registry get_da on submit. Approve pushes each distinct section to the registry before Approved is saved.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" },\n    { \"property\": \"email\", \"old\": null, \"new\": \"{{new_email}}\" }\n  ]\n}",
+              "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"section\": \"Contact\",\n      \"action\": \"update\",\n      \"changes\": [\n        { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" },\n        { \"property\": \"email\", \"old\": null, \"new\": \"{{new_email}}\" }\n      ]\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"

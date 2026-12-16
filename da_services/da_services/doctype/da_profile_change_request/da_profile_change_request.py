@@ -22,7 +22,7 @@ REJECTED = "Rejected"
 CANCELLED = "Cancelled"
 
 PENDING_STATES = (PENDING,)
-# Blocks a second change for the same field until the registry has applied it.
+# Shown as open on the DA profile until Rejected / Cancelled / applied_at.
 OPEN_STATES = (PENDING, APPROVED)
 
 

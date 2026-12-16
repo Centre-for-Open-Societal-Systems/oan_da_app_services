@@ -155,12 +155,18 @@ def _same(a, b) -> bool:
 _RECORD_FIELDS = ("education_level", "passout_year")
 
 
-def registry_change(doc, ref: DAReference, *, document_id: str | None, approver: str) -> SectionChange:
+def registry_change(
+	doc, ref: DAReference, *, document_id: str | None, approver: str, section: str | None = None
+) -> SectionChange:
 	"""The registry change request for an approved request, built against the DA's live
 	record. ``document_id`` is the file this request uploaded (certificate or photo)."""
-	entry = next(iter(diff_from_doc(doc).values()))
+	section = (section or request_section(doc) or "").strip()
+	diff = diff_from_doc(doc, section=section)
+	if not diff:
+		frappe.throw(_("No changes for section {0}.").format(section), frappe.ValidationError)
+	entry = next(iter(diff.values()))
 	action = entry.get("action")
-	if request_section(doc) == SECTION_PHOTO:
+	if section == SECTION_PHOTO:
 		rows = [
 			{
 				"internal_record_id": DA_PLACEHOLDER,
@@ -169,7 +175,7 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 			}
 		]
 		return SectionChange(doc.da_id, identity_section_id(), None, rows, approver, doc.name)
-	if request_section(doc) == SECTION_FAMILY:
+	if section == SECTION_FAMILY:
 		row = {"link_internal_record_id": DA_PLACEHOLDER}
 		if action == "add":
 			row.update({"edit_action": "ADD", "internal_record_id": ""})
@@ -188,7 +194,7 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 		return SectionChange(
 			doc.da_id, dependent_section_id(), dependent_register_id(), [row], approver, doc.name
 		)
-	if request_section(doc) == SECTION_RECORDS:
+	if section == SECTION_RECORDS:
 		row = {"link_internal_record_id": DA_PLACEHOLDER}
 		if action == "add":
 			row.update({"edit_action": "ADD", "internal_record_id": ""})
@@ -246,19 +252,31 @@ def registry_change(doc, ref: DAReference, *, document_id: str | None, approver:
 	)
 
 
-def already_applied(doc, ref: DAReference) -> bool:
+def _entry_document_id(entry: dict) -> str | None:
+	"""``document_id`` from a list/photo change's ``to`` payload, if present."""
+	to = entry.get("to")
+	if not isinstance(to, dict):
+		return None
+	return pf._text(to.get("document_id")) or None
+
+
+def already_applied(doc, ref: DAReference, *, section: str | None = None) -> bool:
 	"""True when the DA's live record already shows this request (an earlier attempt whose
 	answer was lost): a retry then marks it applied instead of sending it twice."""
-	entry = next(iter(diff_from_doc(doc).values()))
+	section = (section or request_section(doc) or "").strip()
+	diff = diff_from_doc(doc, section=section)
+	if not diff:
+		return False
+	entry = next(iter(diff.values()))
 	action = entry.get("action")
-	if request_section(doc) == SECTION_PHOTO:
-		uploaded = doc.get("uploaded_document_id")
+	if section == SECTION_PHOTO:
+		expected = _entry_document_id(entry) or doc.get("uploaded_document_id")
 		return (
 			(ref.photo_document_id is None)
 			if action == "remove"
-			else bool(uploaded) and ref.photo_document_id == uploaded
+			else bool(expected) and ref.photo_document_id == expected
 		)
-	if request_section(doc) == SECTION_CERTIFICATES:
+	if section == SECTION_CERTIFICATES:
 		record = next((q for q in ref.qualifications if q.get("id") == entry["record_id"]), None)
 		if not record:
 			return False
@@ -266,11 +284,11 @@ def already_applied(doc, ref: DAReference) -> bool:
 		removed = (entry.get("from") or {}).get("document_id")
 		if action == "remove":
 			return removed not in held
-		uploaded = doc.get("uploaded_document_id")
-		return bool(uploaded) and uploaded in held and (action == "add" or removed not in held)
+		expected = _entry_document_id(entry) or doc.get("uploaded_document_id")
+		return bool(expected) and expected in held and (action == "add" or removed not in held)
 	rows, key_id, keys = (
 		(ref.qualifications, "record_id", pf_keys_core())
-		if request_section(doc) == SECTION_RECORDS
+		if section == SECTION_RECORDS
 		else (ref.dependents, "member_id", ("name", "relationship"))
 	)
 	if action == "delete":
@@ -298,35 +316,57 @@ def _read_cell(value):
 
 
 def request_section(doc) -> str | None:
-	"""The section of a change request (parent field, else first change item)."""
+	"""Primary section: parent field (legacy) or first change item."""
 	section = (doc.get("section") or "").strip()
 	if section:
 		return section
 	items = doc.get("change_items") or []
-	return items[0].get("section") if items else None
+	return (items[0].get("section") or "").strip() or None if items else None
 
 
-def diff_from_doc(doc) -> dict:
+def groups_from_doc(doc) -> list[dict]:
+	"""Section groups from child rows: ``[{section, action, items}]`` in first-seen order."""
+	groups: list[dict] = []
+	index: dict[str, int] = {}
+	for item in doc.get("change_items") or []:
+		section = (item.get("section") or "").strip()
+		if not section:
+			continue
+		if section not in index:
+			index[section] = len(groups)
+			action = (item.get("action") or doc.get("action") or "").strip().lower() or None
+			groups.append({"section": section, "action": action, "items": []})
+		groups[index[section]]["items"].append(item)
+	return groups
+
+
+def diff_from_doc(doc, *, section: str | None = None) -> dict:
 	"""Rebuild ``{property: entry}`` from a request's change items.
 
-	FE-owned rows store ``old`` / ``new`` in ``original_value`` / ``new_value``; parent
-	``action`` is applied to every entry. Legacy rows kept ``from`` in original and the
-	rest of the entry (including ``to`` / ``action``) as JSON in ``new_value``.
+	FE-owned rows store ``old`` / ``new`` in ``original_value`` / ``new_value``; per-row
+	``action`` (else legacy parent ``action``) is applied. Optional ``section`` limits
+	to that group's items. Legacy rows kept ``from`` in original and the rest of the
+	entry (including ``to`` / ``action``) as JSON in ``new_value``.
 	"""
 	diff: dict = {}
 	parent_action = (doc.get("action") or "").strip().lower() or None
 	for item in doc.get("change_items") or []:
+		item_section = (item.get("section") or "").strip()
+		if section and item_section != section:
+			continue
 		prop = item.get("property")
 		old = _read_cell(item.get("original_value"))
 		raw_new = _read_cell(item.get("new_value"))
-		if not parent_action:
+		row_action = (item.get("action") or "").strip().lower() or parent_action
+		if not row_action:
 			# Legacy rows: new_value held the entry minus ``from``.
 			if not isinstance(raw_new, dict):
 				raw_new = {"to": raw_new}
 			diff[prop] = {"from": old, **raw_new}
 			continue
-		mapped = parent_action
-		if parent_action == "delete" and request_section(doc) in FILE_SECTIONS:
+		mapped = row_action
+		sec = item_section or request_section(doc)
+		if row_action == "delete" and sec in FILE_SECTIONS:
 			mapped = "remove"
 		entry = {"from": old, "to": raw_new, "action": mapped}
 		if prop == "family":

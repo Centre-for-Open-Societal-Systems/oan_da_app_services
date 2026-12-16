@@ -12,6 +12,7 @@ from da_services.services.da_registry_config import DEFAULT_SECTION_SEED
 # Integration tests reload them so the DB columns and Select options match the app.
 _SCHEMA_DOCTYPES = (
 	("da_profile_change_request", "DA Profile Change Request"),
+	("da_profile_change_item", "DA Profile Change Item"),
 	("da_integration_event", "DA Integration Event"),
 	("da_survey_parameter", "DA Survey Parameter"),
 	("da_task", "DA Task"),
@@ -407,7 +408,9 @@ def da_registry_settings(
 					},
 				)
 		# Tests may clear required scalars to exercise fail-closed from_conf.
+		# section_id is Data in JSON; older sites may still treat it as a Link.
 		doc.flags.ignore_mandatory = True
+		doc.flags.ignore_links = True
 		doc.save(ignore_permissions=True)
 		frappe.clear_cache(doctype="DA Registry Config")
 

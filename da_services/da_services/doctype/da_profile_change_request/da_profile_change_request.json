@@ -1,7 +1,7 @@
 {
  "actions": [],
  "autoname": "format:DA-PCR-{YYYY}-{#######}",
- "creation": "2026-12-07 16:54:37.514441",
+ "creation": "2026-12-16 12:31:19.036823",
  "description": "A request to change a DA's profile. Approvals follow the site Workflow; registry sync runs before Approved is saved.",
  "doctype": "DocType",
  "editable_grid": 1,
@@ -11,8 +11,6 @@
   "da_id",
   "status",
   "col_main",
-  "section",
-  "action",
   "reason",
   "sec_changes",
   "change_items",
@@ -70,24 +68,6 @@
   {
    "fieldname": "col_main",
    "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "section",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Section",
-   "options": "Contact\nQualifications\nIdentity\nLocation\nEducation records\nCertificates\nFamily members\nPhoto",
-   "reqd": 1
-  },
-  {
-   "fieldname": "action",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Action",
-   "options": "add\nupdate\ndelete\nset",
-   "reqd": 1
   },
   {
    "fieldname": "reason",
@@ -227,7 +207,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-07 19:32:02.884977",
+ "modified": "2026-12-16 14:04:09.547356",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Profile Change Request",

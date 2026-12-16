@@ -58,8 +58,18 @@ def _chg(prop, old, new):
 	return {"property": prop, "old": old, "new": new}
 
 
+def _group0(data: dict) -> dict:
+	"""First section group from a grouped ``changes`` response."""
+	return (data.get("changes") or [{}])[0]
+
+
+def _prop0(data: dict) -> dict:
+	"""First property change of the first section group."""
+	return (_group0(data).get("changes") or [{}])[0]
+
+
 def _contact(**kwargs):
-	"""FE Contact update body (defaults match mock DA-000001)."""
+	"""FE Contact update body (legacy single-section shape; defaults match mock DA-000001)."""
 	body = {
 		"section": "Contact",
 		"action": "update",
@@ -119,7 +129,7 @@ def _grant(user, role, **kw):
 class TestProfileChangeRequest(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		ensure_doctype_schema("DA Profile Change Request")
+		ensure_doctype_schema("DA Profile Change Request", "DA Profile Change Item")
 		others = frappe.get_all(
 			"DA RBAC Assignment",
 			filters={"da_id": ("in", TEST_DAS), "user": ("not in", TEST_USERS), "active": 1},
@@ -437,9 +447,11 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		self.assertEqual(out["status"], "success", out)
 		r = out["data"]
 		self.assertEqual(r["status"], PENDING)
-		self.assertEqual((r["da_id"], r["section"], r["action"]), ("DA-000001", "Qualifications", "update"))
-		self.assertEqual(r["changes"][0]["property"], "specialisation")
-		self.assertEqual(r["changes"][0]["new"], "LIVESTOCK")
+		self.assertEqual(r["da_id"], "DA-000001")
+		g = _group0(r)
+		self.assertEqual((g["section"], g["action"]), ("Qualifications", "update"))
+		self.assertEqual(_prop0(r)["property"], "specialisation")
+		self.assertEqual(_prop0(r)["new"], "LIVESTOCK")
 		self.assertTrue(any("requested" in t.lower() for t in self._notified(DA1)))
 		# Approve syncs to the registry before Approved is saved (mock accepts the push).
 		d = self._set_status(ADMIN, r["name"], APPROVED)
@@ -584,23 +596,185 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		d = self._set_status(ADMIN, name, REJECTED)
 		self.assertEqual(d["status"], REJECTED)
 
-	def test_a_second_open_request_for_the_same_field_is_refused(self):
-		self._submit_as(
+	def test_a_second_open_request_for_the_same_field_succeeds(self):
+		first = self._submit_as(
 			SUP,
 			section="Contact",
 			action="update",
 			changes=[_chg("mobile", "+251911000001", "+251911222333")],
 			user_id=DA1,
 		)
-		out = self._submit_as(
+		self.assertEqual(first["status"], "success", first)
+		second = self._submit_as(
 			SUP,
 			section="Contact",
 			action="update",
 			changes=[_chg("mobile", "+251911000001", "+251911222444")],
 			user_id=DA1,
 		)
-		self._error(out, 400)
-		self.assertEqual(out["code"], "OPEN_REQUEST_EXISTS")
+		self.assertEqual(second["status"], "success", second)
+		self.assertNotEqual(first["data"]["name"], second["data"]["name"])
+
+	def test_multi_section_submit_groups_changes(self):
+		out = self._submit_as(
+			SUP,
+			changes=[
+				{
+					"section": "Contact",
+					"action": "update",
+					"changes": [_chg("mobile", "+251911000001", "+251911888777")],
+				},
+				{
+					"section": "Qualifications",
+					"action": "update",
+					"changes": [_chg("specialisation", "CROP_PRODUCTION", "LIVESTOCK")],
+				},
+			],
+			reason="Two sections",
+			user_id=DA1,
+		)
+		self.assertEqual(out["status"], "success", out)
+		r = out["data"]
+		self.assertEqual(len(r["changes"]), 2)
+		self.assertEqual(
+			[(g["section"], g["action"]) for g in r["changes"]],
+			[("Contact", "update"), ("Qualifications", "update")],
+		)
+		self.assertEqual(r["changes"][0]["changes"][0]["property"], "mobile")
+		self.assertEqual(r["changes"][1]["changes"][0]["property"], "specialisation")
+		doc = frappe.get_doc(PCR, r["name"])
+		rows = {(it.section, it.action, it.property) for it in doc.change_items}
+		self.assertEqual(
+			rows,
+			{("Contact", "update", "mobile"), ("Qualifications", "update", "specialisation")},
+		)
+
+	def test_approve_multi_section_cert_and_photo_use_distinct_document_ids(self):
+		"""Certificates + Photo in one PCR must push each section's own document_id."""
+		frappe.set_user(SUP)
+		cert_up = api.upload_document(filename="multi-cert.png", content=_PNG)
+		photo_up = api.upload_document(filename="multi-photo.png", content=_PNG)
+		cert_id = cert_up["data"]["document_id"]
+		photo_id = photo_up["data"]["document_id"]
+		self.assertNotEqual(cert_id, photo_id)
+		# Seed parent uploaded_document_id with the certificate (legacy single-file field)
+		# so Approve must still prefer Photo's to.document_id for the photo push.
+		out = self._submit_as(
+			SUP,
+			changes=[
+				{
+					"section": "Certificates",
+					"action": "add",
+					"changes": [
+						_chg(
+							"certificates:qual-000001-1",
+							None,
+							{
+								"record_id": "qual-000001-1",
+								"title": "Multi cert",
+								"document_id": cert_id,
+								"file_name": "multi-cert.png",
+							},
+						)
+					],
+				},
+				{
+					"section": "Photo",
+					"action": "set",
+					"changes": [
+						_chg(
+							"photo",
+							None,
+							{"document_id": photo_id, "file_name": "multi-photo.png"},
+						)
+					],
+				},
+			],
+			reason="Cert + photo distinct ids",
+			user_id=DA1,
+		)
+		self.assertEqual(out["status"], "success", out)
+		name = out["data"]["name"]
+		frappe.db.set_value(PCR, name, "uploaded_document_id", cert_id, update_modified=False)
+		d = self._set_status(ADMIN, name, APPROVED)
+		self.assertEqual(d["status"], APPROVED)
+		self.assertEqual(d["registry_sync_state"], "Accepted")
+		section_pushes = MockDARegistryClient.shared().section_changes
+		# Last two pushes for this PCR: Certificates then Photo (group order).
+		ours = [c for c in section_pushes if c.reference == name]
+		self.assertGreaterEqual(len(ours), 2, ours)
+		cert_push = next(c for c in ours if c.section_register_id is not None)
+		photo_push = next(c for c in ours if c.section_register_id is None)
+		certs = (cert_push.rows[0] or {}).get("certificates") or []
+		self.assertTrue(any(c.get("document_id") == cert_id for c in certs), certs)
+		self.assertEqual(photo_push.rows[0].get("record_image_document_id"), photo_id)
+		ref = MockDARegistryClient.shared().get_da("DA-000001")
+		self.assertEqual(ref.photo_document_id, photo_id)
+
+	def test_approve_multi_section_pushes_each_section(self):
+		from da_services.integrations.da_registry.schemas import IntegrationResult
+
+		out = self._submit_as(
+			SUP,
+			changes=[
+				{
+					"section": "Contact",
+					"action": "update",
+					"changes": [_chg("mobile", "+251911000001", "+251911777666")],
+				},
+				{
+					"section": "Qualifications",
+					"action": "update",
+					"changes": [_chg("specialisation", "CROP_PRODUCTION", "LIVESTOCK")],
+				},
+			],
+			reason="Approve both",
+			user_id=DA1,
+		)
+		name = out["data"]["name"]
+		d = self._set_status(ADMIN, name, APPROVED)
+		self.assertEqual(d["status"], APPROVED)
+		self.assertEqual(d["registry_sync_state"], "Accepted")
+		self.assertEqual(len(MockDARegistryClient.shared().pushed), 2)
+		refs = [r.strip() for r in (d.get("registry_reference") or "").split(",") if r.strip()]
+		self.assertEqual(len(refs), 2)
+
+		# Second PCR: first section push ok, second refuses → Approve blocked.
+		blocked = self._submit_as(
+			SUP,
+			changes=[
+				{
+					"section": "Contact",
+					"action": "update",
+					"changes": [_chg("telegram", None, "+251911111222")],
+				},
+				{
+					"section": "Identity",
+					"action": "update",
+					"changes": [_chg("marital_status", "MARRIED", "SINGLE")],
+				},
+			],
+			user_id=DA1,
+		)["data"]["name"]
+		refuse = IntegrationResult(accepted=False, message="refused", error_code="REQ-VAL-001")
+		calls = {"n": 0}
+		real_push = MockDARegistryClient.push_profile_update
+
+		def push(self, update):
+			calls["n"] += 1
+			if calls["n"] >= 2:
+				return refuse
+			return real_push(self, update)
+
+		frappe.set_user(ADMIN)
+		doc = frappe.get_doc(PCR, blocked)
+		with patch.object(MockDARegistryClient, "push_profile_update", push):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				svc.sync_approved_change(doc)
+			self.assertIn("Unable to save", str(ctx.exception))
+		row = frappe.get_doc(PCR, blocked)
+		self.assertEqual(row.status, PENDING)
+		self.assertNotEqual(row.registry_sync_state, "Accepted")
 
 	# -- list / file sections -------------------------------------------------------------
 
@@ -615,8 +789,8 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		)
 		self.assertEqual(out["status"], "success", out)
 		r = out["data"]
-		self.assertEqual((r["section"], r["action"]), ("Education records", "add"))
-		self.assertEqual(r["changes"][0]["property"], "record:new")
+		self.assertEqual((_group0(r)["section"], _group0(r)["action"]), ("Education records", "add"))
+		self.assertEqual(_prop0(r)["property"], "record:new")
 		self.assertEqual(r["status"], PENDING)
 
 		fam = self._submit_as(
@@ -629,8 +803,8 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			client_op_id="fam-add-1",
 		)
 		self.assertEqual(fam["status"], "success", fam)
-		self.assertEqual(fam["data"]["section"], "Family members")
-		self.assertEqual(fam["data"]["changes"][0]["property"], "family:new")
+		self.assertEqual(_group0(fam["data"])["section"], "Family members")
+		self.assertEqual(_prop0(fam["data"])["property"], "family:new")
 		# Same client_op_id returns the same row
 		again = self._submit_as(
 			SUP,
@@ -669,7 +843,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			user_id=DA1,
 		)
 		self.assertEqual(out["status"], "success", out)
-		change = out["data"]["changes"][0]
+		change = _prop0(out["data"])
 		self.assertEqual(change["property"], "family")
 		self.assertEqual(change["new"]["record_id"], member_id)
 
@@ -691,8 +865,8 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		)
 		self._error(missing, 400)
 
-	def test_family_open_lock_is_per_record_id(self):
-		self._submit_as(
+	def test_family_second_open_request_for_same_member_succeeds(self):
+		first = self._submit_as(
 			SUP,
 			section="Family members",
 			action="update",
@@ -705,6 +879,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			],
 			user_id=DA1,
 		)
+		self.assertEqual(first["status"], "success", first)
 		other = self._submit_as(
 			SUP,
 			section="Family members",
@@ -732,8 +907,8 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			],
 			user_id=DA1,
 		)
-		self._error(again, 400)
-		self.assertEqual(again["code"], "OPEN_REQUEST_EXISTS")
+		self.assertEqual(again["status"], "success", again)
+		self.assertNotEqual(first["data"]["name"], again["data"]["name"])
 
 	def test_family_delete_uses_record_id_in_old(self):
 		member_id = "mem-del-001"
@@ -752,13 +927,13 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			user_id=DA1,
 		)
 		self.assertEqual(out["status"], "success", out)
-		change = out["data"]["changes"][0]
+		change = _prop0(out["data"])
 		self.assertEqual(change["property"], "family")
 		self.assertEqual(change["old"]["record_id"], member_id)
 		self.assertIsNone(change["new"])
 
-	def test_list_section_open_lock(self):
-		self._submit_as(
+	def test_list_section_second_open_request_succeeds(self):
+		first = self._submit_as(
 			SUP,
 			section="Education records",
 			action="update",
@@ -771,6 +946,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			],
 			user_id=DA1,
 		)
+		self.assertEqual(first["status"], "success", first)
 		out = self._submit_as(
 			SUP,
 			section="Education records",
@@ -784,8 +960,8 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			],
 			user_id=DA1,
 		)
-		self._error(out, 400)
-		self.assertEqual(out["code"], "OPEN_REQUEST_EXISTS")
+		self.assertEqual(out["status"], "success", out)
+		self.assertNotEqual(first["data"]["name"], out["data"]["name"])
 
 	def test_upload_then_certificate_and_photo(self):
 		frappe.set_user(SUP)
@@ -818,9 +994,9 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			user_id=DA1,
 		)
 		self.assertEqual(cert["status"], "success", cert)
-		self.assertEqual(cert["data"]["section"], "Certificates")
-		self.assertEqual(cert["data"]["action"], "add")
-		self.assertEqual(cert["data"]["changes"][0]["new"]["document_id"], doc_id)
+		self.assertEqual(_group0(cert["data"])["section"], "Certificates")
+		self.assertEqual(_group0(cert["data"])["action"], "add")
+		self.assertEqual(_prop0(cert["data"])["new"]["document_id"], doc_id)
 		self.assertTrue(
 			frappe.db.exists(
 				"DA Certificate",
@@ -849,9 +1025,9 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			user_id=DA1,
 		)
 		self.assertEqual(photo["status"], "success", photo)
-		self.assertEqual(photo["data"]["section"], "Photo")
-		self.assertEqual(photo["data"]["action"], "set")
-		self.assertEqual(photo["data"]["changes"][0]["property"], "photo")
+		self.assertEqual(_group0(photo["data"])["section"], "Photo")
+		self.assertEqual(_group0(photo["data"])["action"], "set")
+		self.assertEqual(_prop0(photo["data"])["property"], "photo")
 
 		rm_cert = self._submit_as(
 			SUP,
@@ -876,7 +1052,7 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			user_id=DA1,
 		)
 		self.assertEqual(rm_photo["status"], "success", rm_photo)
-		self.assertEqual(rm_photo["data"]["changes"][0]["property"], "photo")
+		self.assertEqual(_prop0(rm_photo["data"])["property"], "photo")
 
 	# -- list / mine ----------------------------------------------------------------------
 

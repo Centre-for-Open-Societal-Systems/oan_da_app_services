@@ -3,7 +3,8 @@
 The DA Registry owns the DA record. Nobody edits it from DA Services directly: each edit
 is a `DA Profile Change Request`. The parent row names the DA (``user``, with ``da_id``
 fetched from ``user.username``); its child ``change_items`` carry the edit, one row per
-property (``section``, ``property``, ``original_value``, ``new_value``).
+property (``section``, ``action``, ``property``, ``original_value``, ``new_value``).
+One request may cover multiple sections.
 
 A request starts ``Pending`` and moves to ``Approved``, ``Rejected`` or ``Cancelled``
 via the site Workflow / Approvals. Nobody decides a request they sent.
@@ -44,7 +45,7 @@ from da_services.services import constants as C
 from da_services.services import profile_fields, profile_lists, registry_documents
 from da_services.services.da_lookup import get_da_reference
 from da_services.services.notifications import notify, notify_da
-from da_services.services.profile_lists import diff_from_doc, request_section
+from da_services.services.profile_lists import diff_from_doc, groups_from_doc, request_section
 from da_services.utils import audit
 
 REGISTRY_SYNC_UNABLE = _("Unable to save. Please try again.")
@@ -52,12 +53,6 @@ REGISTRY_SYNC_UNABLE = _("Unable to save. Please try again.")
 DOCTYPE = "DA Profile Change Request"
 # A profile view asks the registry about a sent change at most this often (per request).
 REGISTRY_CHECK_INTERVAL_SECONDS = 60
-
-
-class OpenRequestExists(frappe.ValidationError):
-	"""The DA already has an open change request for one of the fields."""
-
-	api_code = "OPEN_REQUEST_EXISTS"
 
 
 # What the DA (and the portal) is shown for each state
@@ -73,8 +68,6 @@ FIELDS = [
 	"user",
 	"da_id",
 	"status",
-	"section",
-	"action",
 	"reason",
 	"registry_sync_state",
 	"registry_reference",
@@ -96,7 +89,7 @@ FIELDS = [
 	"modified",
 ]
 
-# Parent ``action`` values (FE-owned submit). Photo uses ``set`` instead of ``add``.
+# Per-section ``action`` values (FE-owned submit). Photo uses ``set`` instead of ``add``.
 ACTIONS = ("add", "update", "delete", "set")
 ALL_SECTIONS = profile_fields.SECTIONS + profile_lists.SECTIONS
 _DATETIMES = (
@@ -124,7 +117,7 @@ def _change_items(names) -> dict[str, list]:
 	rows = frappe.get_all(
 		"DA Profile Change Item",
 		filters={"parenttype": DOCTYPE, "parent": ("in", list(names))},
-		fields=["parent", "section", "property", "original_value", "new_value"],
+		fields=["parent", "section", "action", "property", "original_value", "new_value"],
 		order_by="parent, idx",
 	)
 	out: dict[str, list] = {}
@@ -144,14 +137,15 @@ def _cell(value) -> str:
 	return frappe.as_json(value)
 
 
-def change_items_from_fe(section: str, changes: list[dict]) -> list[dict]:
-	"""Child rows from FE ``[{property, old, new}, …]`` (old → original_value, new → new_value)."""
+def change_items_from_fe(section: str, action: str, changes: list[dict]) -> list[dict]:
+	"""Child rows from one section group (section + action + ``[{property, old, new}]``)."""
 	rows = []
 	for item in changes:
 		prop = (item.get("property") or "").strip()
 		rows.append(
 			{
 				"section": section,
+				"action": action,
 				"property": prop,
 				"original_value": _cell(item.get("old")),
 				"new_value": _cell(item.get("new")),
@@ -161,7 +155,7 @@ def change_items_from_fe(section: str, changes: list[dict]) -> list[dict]:
 
 
 def _fe_changes(items) -> list[dict]:
-	"""API ``changes`` array from child rows."""
+	"""Property-level ``changes`` array from child rows of one section."""
 	return [
 		{
 			"property": it.get("property"),
@@ -169,6 +163,17 @@ def _fe_changes(items) -> list[dict]:
 			"new": profile_lists._read_cell(it.get("new_value")),
 		}
 		for it in items
+	]
+
+
+def _fe_groups(doc_or_items) -> list[dict]:
+	"""Grouped API ``changes``: ``[{section, action, changes[{property,old,new}]}]``."""
+	if isinstance(doc_or_items, list):
+		groups = groups_from_doc({"change_items": doc_or_items})
+	else:
+		groups = groups_from_doc(doc_or_items)
+	return [
+		{"section": g["section"], "action": g["action"], "changes": _fe_changes(g["items"])} for g in groups
 	]
 
 
@@ -190,9 +195,7 @@ def serialize(row, names: dict[str, str] | None = None, items=None) -> dict:
 	out["owner_name"] = names.get(out.get("owner")) if out.get("owner") else None
 	if items is None:
 		items = row.get("change_items") or []
-	out["changes"] = _fe_changes(items)
-	if not out.get("section") and items:
-		out["section"] = items[0].get("section")
+	out["changes"] = _fe_groups(items)
 	out.update(_actions(out))
 	return out
 
@@ -489,15 +492,12 @@ def _reuse_client_op(client_op_id: str | None) -> tuple[str | None, dict | None]
 
 def serialize_submit(doc) -> dict:
 	"""Success body for ``POST /profile/change-requests`` (FE echo shape)."""
-	items = doc.get("change_items") or []
 	out = {
 		"name": doc.name,
 		"da_id": doc.da_id,
-		"section": doc.get("section") or (items[0].get("section") if items else None),
-		"action": doc.get("action"),
 		"status": doc.status,
 		"reason": doc.reason,
-		"changes": _fe_changes(items),
+		"changes": _fe_groups(doc),
 	}
 	if doc.get("client_op_id"):
 		out["client_op_id"] = doc.client_op_id
@@ -513,12 +513,12 @@ def submit_change_request(
 	client_op_id: str | None = None,
 	user_id: str | None = None,
 ) -> dict:
-	"""Create one Pending PCR from FE-owned ``section`` + ``action`` + ``changes[{property,old,new}]``.
+	"""Create one Pending PCR from FE-owned grouped ``changes``.
 
-	Does not call the registry (no ``get_da``). FE supplies ``old`` / ``new`` and required
-	``user_id`` (the DA's User.name — never inferred from the session, so a Supervisor
-	cannot stamp themselves). ``da_id`` comes from DocType ``fetch_from: user.username``.
-	Create/list scope stay on DocPerm, User Permissions, and Desk Workflow.
+	Preferred body: ``changes: [{section, action, changes[{property,old,new}]}]``.
+	Legacy single-section body (top-level ``section`` + ``action`` + flat property
+	``changes``) is wrapped into one group. Does not call the registry (no ``get_da``).
+	``user_id`` is required (DA User.name). ``da_id`` comes from DocType ``fetch_from``.
 	"""
 	client_op_id, done = _reuse_client_op(client_op_id)
 	if done:
@@ -528,8 +528,62 @@ def submit_change_request(
 	if not user:
 		frappe.throw(_("user_id is required."), frappe.ValidationError)
 
-	section = (section or "").strip()
-	action = (action or "").strip().lower()
+	groups = _parse_change_groups(changes, section=section, action=action)
+	normalized = [
+		{
+			"section": g["section"],
+			"action": g["action"],
+			"changes": _validate_fe_changes(section=g["section"], action=g["action"], changes=g["changes"]),
+		}
+		for g in groups
+	]
+	return _submit(user, normalized, reason, client_op_id)
+
+
+def _parse_change_groups(
+	changes: list | None, *, section: str | None = None, action: str | None = None
+) -> list[dict]:
+	"""Normalize submit body to ``[{section, action, changes}]``.
+
+	Legacy: top-level ``section`` + ``action`` + flat ``changes[{property,old,new}]``
+	(elements lack ``section``) → one group.
+	"""
+	if not isinstance(changes, list) or not changes:
+		frappe.throw(_("changes must be a non-empty array."), frappe.ValidationError)
+
+	first = changes[0] if isinstance(changes[0], dict) else None
+	legacy = first is not None and "section" not in first and "property" in first
+	if legacy:
+		section = (section or "").strip()
+		action = (action or "").strip().lower()
+		_require_section_action(section, action)
+		return [{"section": section, "action": action, "changes": changes}]
+
+	seen: set[str] = set()
+	groups: list[dict] = []
+	for raw in changes:
+		if not isinstance(raw, dict):
+			frappe.throw(
+				_("Each changes entry must be a section group with section, action, and changes."),
+				frappe.ValidationError,
+			)
+		sec = (raw.get("section") or "").strip()
+		act = (raw.get("action") or "").strip().lower()
+		nested = raw.get("changes")
+		_require_section_action(sec, act)
+		if sec in seen:
+			frappe.throw(_("Duplicate section in changes: {0}.").format(sec), frappe.ValidationError)
+		seen.add(sec)
+		if not isinstance(nested, list) or not nested:
+			frappe.throw(
+				_("Section {0} needs a non-empty changes array.").format(sec),
+				frappe.ValidationError,
+			)
+		groups.append({"section": sec, "action": act, "changes": nested})
+	return groups
+
+
+def _require_section_action(section: str, action: str) -> None:
 	if section == "Location":
 		frappe.throw(
 			_("Location is not editable via profile change requests; use assignments."),
@@ -545,15 +599,6 @@ def submit_change_request(
 			_("action must be one of {0}.").format(", ".join(ACTIONS)),
 			frappe.ValidationError,
 		)
-	if not isinstance(changes, list) or not changes:
-		frappe.throw(_("changes must be a non-empty array."), frappe.ValidationError)
-
-	normalized = _validate_fe_changes(
-		section=section,
-		action=action,
-		changes=changes,
-	)
-	return _submit(user, section, action, normalized, reason, client_op_id)
 
 
 def _validate_fe_changes(
@@ -732,9 +777,7 @@ def _validate_photo_change(action: str, prop: str, old, new) -> None:
 
 def _submit(
 	user: str,
-	section: str,
-	action: str,
-	changes: list[dict],
+	groups: list[dict],
 	reason: str | None,
 	client_op_id: str | None,
 ) -> dict:
@@ -746,7 +789,7 @@ def _submit(
 		existing = frappe.db.get_value(DOCTYPE, {"client_op_id": client_op_id}, "name")
 		if existing:
 			return serialize_submit(frappe.get_doc(DOCTYPE, existing))
-	out = _create_request(user, section, action, changes, reason, client_op_id)
+	out = _create_request(user, groups, reason, client_op_id)
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	return out
 
@@ -855,79 +898,16 @@ def _content_type(file_name: str) -> str:
 	)
 
 
-def _family_lock_key(old, new, *, property_name: str | None = None) -> str | None:
-	"""Open-lock key for one family change: ``family:new`` or ``family:<record_id>``."""
-	if property_name == "family:new":
-		return "family:new"
-	record_id = _family_record_id(old, new)
-	if record_id:
-		return f"family:{record_id}"
-	if property_name and property_name.startswith("family:") and property_name != "family:new":
-		return property_name  # legacy stored rows
-	return None
-
-
-def _lock_keys(section: str, changes: list[dict]) -> set[str]:
-	"""Keys that block a second open PCR for the same field / family member."""
-	if section != profile_lists.SECTION_FAMILY:
-		return {c["property"] for c in changes}
-	keys: set[str] = set()
-	for change in changes:
-		key = _family_lock_key(change.get("old"), change.get("new"), property_name=change.get("property"))
-		if key:
-			keys.add(key)
-	return keys
-
-
-def _lock_keys_from_doc(doc) -> set[str]:
-	"""Same lock keys as ``_lock_keys``, rebuilt from a stored PCR."""
-	section = request_section(doc)
-	diff = diff_from_doc(doc)
-	if section != profile_lists.SECTION_FAMILY:
-		return set(diff)
-	keys: set[str] = set()
-	for prop, entry in diff.items():
-		member_id = entry.get("member_id")
-		if member_id:
-			keys.add(f"family:{member_id}")
-			continue
-		key = _family_lock_key(entry.get("from"), entry.get("to"), property_name=prop)
-		if key:
-			keys.add(key)
-	return keys
-
-
 def _create_request(
 	user: str,
-	section: str,
-	action: str,
-	changes: list[dict],
+	groups: list[dict],
 	reason: str | None,
 	client_op_id: str | None,
 ) -> dict:
-	# One open request per property (or family member): a new request may change other
-	# properties, never one that is already in an open request (Pending, or Approved until
-	# the registry applies it — ``applied_at`` set releases the lock).
-	props = _lock_keys(section, changes)
-	for name in frappe.get_all(
-		DOCTYPE,
-		filters={
-			"user": user,
-			"status": ("in", list(OPEN_STATES)),
-			"applied_at": ["is", "not set"],
-		},
-		pluck="name",
-		order_by="creation asc",
-	):
-		open_request = frappe.get_doc(DOCTYPE, name)
-		taken = sorted(props & _lock_keys_from_doc(open_request))
-		if taken:
-			label = STATUS_LABELS.get(open_request.status, open_request.status)
-			raise OpenRequestExists(
-				_(
-					"User {0} already has an open change request for {1} ({2}: {3}). It must be finished first."
-				).format(user, ", ".join(taken), open_request.name, label)
-			)
+	"""Insert one PCR with all section groups as child rows (no open-field lock)."""
+	items: list[dict] = []
+	for group in groups:
+		items.extend(change_items_from_fe(group["section"], group["action"], group["changes"]))
 
 	doc = frappe.get_doc(
 		{
@@ -935,22 +915,23 @@ def _create_request(
 			# da_id is read-only, fetched from user.username.
 			"user": user,
 			"status": PENDING,
-			"section": section,
-			"action": action,
 			"reason": (reason or "").strip() or None,
 			"client_op_id": client_op_id,
-			"change_items": change_items_from_fe(section, changes),
+			"change_items": items,
 		}
 	)
 	doc.insert()
-	_after_create_certificate(doc, section, action, changes)
+	for group in groups:
+		_after_create_certificate(doc, group["section"], group["action"], group["changes"])
+	sections = [g["section"] for g in groups]
 	audit.record(
 		"profile_change_requested",
 		entity_type=doc.doctype,
 		entity_name=doc.name,
-		details={"section": section, "action": action, "changes": changes},
+		details={"sections": sections, "groups": groups},
 	)
-	_tell_da(doc, _("A change to your {0} was requested").format((section or "profile").lower()))
+	label = sections[0].lower() if len(sections) == 1 else _("profile")
+	_tell_da(doc, _("A change to your {0} was requested").format(label))
 	_tell_administrators(doc)
 	return serialize_submit(doc)
 
@@ -1037,18 +1018,20 @@ def list_change_requests(
 # -- registry sync on Approve ----------------------------------------------------------
 
 
-def _document_id_from_doc(doc) -> str | None:
-	"""Reuse an existing registry document_id from the PCR (no re-upload on approve)."""
-	uploaded = (doc.get("uploaded_document_id") or "").strip()
-	if uploaded:
-		return uploaded
-	for entry in diff_from_doc(doc).values():
+def _document_id_from_doc(doc, *, section: str | None = None) -> str | None:
+	"""Reuse a registry document_id already on the PCR (no re-upload on approve).
+
+	Prefer ``to.document_id`` on this section's change rows so a multi-section PCR that
+	carries both a certificate and a photo does not push the certificate id as the photo.
+	Fall back to ``uploaded_document_id`` for older single-file PCRs.
+	"""
+	for entry in diff_from_doc(doc, section=section).values():
 		to = entry.get("to")
 		if isinstance(to, dict):
 			doc_id = profile_fields._text(to.get("document_id"))
 			if doc_id:
 				return doc_id
-	return None
+	return (doc.get("uploaded_document_id") or "").strip() or None
 
 
 def _mark_sync_accepted(
@@ -1101,45 +1084,69 @@ def sync_approved_change(doc, *, client=None) -> None:
 		_block_approve_on_sync_error(doc, exc)
 
 
-def _prepare_approve_push(doc, client):
-	"""Build the registry push for one PCR, or mark already-applied and return None.
-
-	Returns ``(\"profile\"|\"section\", payload)`` when an HTTP push is needed.
-	"""
-	section = request_section(doc) or ""
-	approver = frappe.session.user
-	document_id = _document_id_from_doc(doc)
-	ref = get_da_reference(doc.da_id)
-	diff = diff_from_doc(doc)
+def _prepare_section_push(doc, client, *, section: str, ref, approver: str, document_id: str | None):
+	"""Build one registry push for a PCR section, or None when already applied."""
+	diff = diff_from_doc(doc, section=section)
+	if not diff:
+		return None
 	if section in profile_fields.SECTIONS or section == "Location":
 		if profile_fields.already_applied(section, diff, ref):
-			_mark_sync_accepted(doc, document_id=document_id, already_applied=True)
 			return None
 		changes = profile_fields.registry_changes(section, diff, client)
 		return (
 			"profile",
 			ProfileUpdate(da_id=doc.da_id, changes=changes, approver=approver, reference=doc.name),
 		)
-	if profile_lists.already_applied(doc, ref):
-		_mark_sync_accepted(doc, document_id=document_id, already_applied=True)
+	if profile_lists.already_applied(doc, ref, section=section):
 		return None
-	change = profile_lists.registry_change(doc, ref, document_id=document_id, approver=approver)
+	change = profile_lists.registry_change(
+		doc, ref, document_id=document_id, approver=approver, section=section
+	)
 	return ("section", change)
 
 
 def _run_approve_sync(doc, client) -> None:
-	"""Build payload and push; mark Accepted or raise. No exception mapping here."""
-	job = _prepare_approve_push(doc, client)
-	if job is None:
-		return
-	kind, payload = job
-	result = client.push_profile_update(payload) if kind == "profile" else client.push_section_change(payload)
-	if not result.accepted:
-		_fail_approve_sync(doc, result.error_code, result.message or str(REGISTRY_SYNC_UNABLE))
+	"""Push every distinct PCR section; all must accept before Accepted. No exception mapping."""
+	groups = groups_from_doc(doc)
+	if not groups:
+		frappe.throw(_("Change request has no section changes."), frappe.ValidationError)
 
-	doc.push_attempts = int(doc.push_attempts or 0) + 1
+	ref = get_da_reference(doc.da_id)
+	approver = frappe.session.user
+	jobs = []
+	first_document_id: str | None = None
+	for group in groups:
+		section = group["section"]
+		document_id = _document_id_from_doc(doc, section=section)
+		if document_id and not first_document_id:
+			first_document_id = document_id
+		job = _prepare_section_push(
+			doc,
+			client,
+			section=section,
+			ref=ref,
+			approver=approver,
+			document_id=document_id,
+		)
+		if job is not None:
+			jobs.append(job)
+
+	if not jobs:
+		_mark_sync_accepted(doc, document_id=first_document_id, already_applied=True)
+		return
+
+	refs: list[str] = []
+	for kind, payload in jobs:
+		result = (
+			client.push_profile_update(payload) if kind == "profile" else client.push_section_change(payload)
+		)
+		if not result.accepted:
+			_fail_approve_sync(doc, result.error_code, result.message or str(REGISTRY_SYNC_UNABLE))
+		refs.append((result.external_reference or "").strip())
+		doc.push_attempts = int(doc.push_attempts or 0) + 1
+
 	doc.last_push_at = now_datetime()
-	_mark_sync_accepted(doc, result.external_reference or "", _document_id_from_doc(doc))
+	_mark_sync_accepted(doc, ",".join(refs), first_document_id)
 
 
 def _block_approve_on_sync_error(doc, exc: Exception) -> None:
@@ -1251,30 +1258,48 @@ def _read_back(doc, client, *, notify_outcome: bool) -> str | None:
 
 
 def _record_registry_answer(doc, client, *, notify_outcome: bool) -> str | None:
+	"""Poll registry status for one or more comma-separated ``registry_reference`` ids.
+
+	``applied_at`` is set only when **all** references are Approved. Any Rejected refuses.
+	"""
 	if not doc.registry_reference:
 		_push_failed(doc, "Refused", None, "The DA Registry gave no change request id")
 		outcome = "Rejected"
 	else:
-		try:
-			outcome = client.change_request_status(doc.registry_reference)
-		except DANotFound:
-			_push_failed(doc, "Refused", None, "The DA Registry no longer has this change request")
+		refs = [r.strip() for r in str(doc.registry_reference).split(",") if r.strip()]
+		if not refs:
+			_push_failed(doc, "Refused", None, "The DA Registry gave no change request id")
 			outcome = "Rejected"
-		except DARegistryError:
-			# Down, or this caller may not read it: try again on the next call.
-			frappe.log_error(title=f"{DOCTYPE} {doc.name}: registry status check failed")
-			return None
-		if outcome == "Pending":
-			return None
-		if outcome == "Approved":
-			_mark_applied(doc)
 		else:
-			doc.db_set("registry_approval", "Rejected", update_modified=False)
-			_push_failed(doc, "Refused", None, "The DA Registry rejected the change request")
+			outcome = _poll_registry_refs(doc, client, refs)
+			if outcome is None:
+				return None
 	doc.reload()
 	if notify_outcome:
 		_tell_da_outcome(doc, event="profile_change_registry_decided")
 	return outcome
+
+
+def _poll_registry_refs(doc, client, refs: list[str]) -> str | None:
+	"""Return Approved / Rejected when every ref has a final answer; None while any is Pending."""
+	for ref in refs:
+		try:
+			status = client.change_request_status(ref)
+		except DANotFound:
+			_push_failed(doc, "Refused", None, "The DA Registry no longer has this change request")
+			return "Rejected"
+		except DARegistryError:
+			# Down, or this caller may not read it: try again on the next call.
+			frappe.log_error(title=f"{DOCTYPE} {doc.name}: registry status check failed")
+			return None
+		if status == "Pending":
+			return None
+		if status != "Approved":
+			doc.db_set("registry_approval", "Rejected", update_modified=False)
+			_push_failed(doc, "Refused", None, "The DA Registry rejected the change request")
+			return "Rejected"
+	_mark_applied(doc)
+	return "Approved"
 
 
 def _mark_applied(doc) -> None:

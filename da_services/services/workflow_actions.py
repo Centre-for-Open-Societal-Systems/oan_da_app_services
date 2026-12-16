@@ -223,8 +223,7 @@ def apply_action(
 def apply_bulk_action(documents: list, update_action: str, remark: str | None = None) -> dict:
 	"""The same action and remark on several documents, each with every rule of
 	``apply_action``. Each document is applied on its own: one that fails is rolled back and
-	reported, the others go on. FE derives mixed outcomes from ``summary.succeeded`` /
-	``summary.failed``.
+	reported, the others go on.
 	"""
 	_workflow_action(update_action)  # an unknown action refuses the whole call
 	if not isinstance(documents, list) or not documents:
@@ -233,42 +232,39 @@ def apply_bulk_action(documents: list, update_action: str, remark: str | None = 
 		frappe.throw(_("Update at most {0} documents at once.").format(BULK_LIMIT), frappe.ValidationError)
 
 	succeeded, failed, seen = [], [], set()
-	for raw in documents:
-		raw = raw if isinstance(raw, dict) else {}
+	for item in documents:
+		item = item if isinstance(item, dict) else {}
 		key = (
-			str(raw.get("reference_doctype") or "").strip(),
-			str(raw.get("reference_name") or "").strip(),
+			str(item.get("reference_doctype") or "").strip(),
+			str(item.get("reference_name") or "").strip(),
 		)
-		if not key[0] or not key[1] or key in seen:
+		if key in seen:
 			continue
 		seen.add(key)
-		_bulk_one(key, update_action, remark, succeeded, failed)
-
+		frappe.db.savepoint("approval_action")
+		try:
+			succeeded.append(apply_action(*key, update_action, remark))
+		except Exception as exc:
+			frappe.db.rollback(save_point="approval_action")
+			if not isinstance(
+				exc, frappe.ValidationError | frappe.PermissionError | frappe.DoesNotExistError
+			):
+				frappe.log_error(title=f"Approval {update_action} failed for {key[0]} {key[1]}")
+			failed.append(
+				{
+					"reference_doctype": key[0],
+					"reference_name": key[1],
+					"error": _error_message(exc),
+					"code": _error_code(exc),
+				}
+			)
+		finally:
+			frappe.clear_messages()  # one document's messages are not the next one's
 	return {
 		"succeeded": succeeded,
 		"failed": failed,
 		"summary": {"total": len(seen), "succeeded": len(succeeded), "failed": len(failed)},
 	}
-
-
-def _bulk_one(key, update_action, remark, succeeded, failed) -> None:
-	frappe.db.savepoint("approval_action")
-	try:
-		succeeded.append(apply_action(*key, update_action, remark))
-	except Exception as exc:
-		frappe.db.rollback(save_point="approval_action")
-		if not isinstance(exc, frappe.ValidationError | frappe.PermissionError | frappe.DoesNotExistError):
-			frappe.log_error(title=f"Approval {update_action} failed for {key[0]} {key[1]}")
-		failed.append(
-			{
-				"reference_doctype": key[0],
-				"reference_name": key[1],
-				"error": _error_message(exc),
-				"code": _error_code(exc),
-			}
-		)
-	finally:
-		frappe.clear_messages()
 
 
 def _workflow_action(update_action: str) -> str:
