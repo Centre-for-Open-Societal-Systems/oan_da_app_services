@@ -41,6 +41,7 @@
     { "key": "farmer_id", "value": "FRM-000123" },
     { "key": "submitter_name", "value": "Abebe Bikila" },
     { "key": "contact_mobile", "value": "0911000000" },
+    { "key": "contact_email", "value": "farmer@example.com" },
     { "key": "administrative_area", "value": "kebele-ET140108101008" },
     { "key": "administrative_unit", "value": "Kebele 01 Center" },
     { "key": "service_category", "value": "Water & Resources" },
@@ -215,7 +216,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"subject\": \"{{subject}}\",\n  \"description\": \"{{description}}\",\n  \"priority\": \"{{priority}}\",\n  \"raised_for\": \"{{raised_for}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"submitter_type\": \"{{submitter_type}}\",\n  \"submitter_name\": \"{{submitter_name}}\",\n  \"contact_mobile\": \"{{contact_mobile}}\",\n  \"administrative_area\": \"{{administrative_area}}\",\n  \"administrative_unit\": \"{{administrative_unit}}\",\n  \"service_category\": \"{{service_category}}\",\n  \"grievance_type\": \"{{grievance_type}}\",\n  \"desired_outcome\": \"{{desired_outcome}}\",\n  \"consent_given\": {{consent_given}},\n  \"is_anonymous\": {{is_anonymous}}\n}",
+              "raw": "{\n  \"subject\": \"{{subject}}\",\n  \"description\": \"{{description}}\",\n  \"priority\": \"{{priority}}\",\n  \"raised_for\": \"{{raised_for}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"submitter_type\": \"{{submitter_type}}\",\n  \"submitter_name\": \"{{submitter_name}}\",\n  \"contact_mobile\": \"{{contact_mobile}}\",\n  \"contact_email\": \"{{contact_email}}\",\n  \"administrative_area\": \"{{administrative_area}}\",\n  \"administrative_unit\": \"{{administrative_unit}}\",\n  \"service_category\": \"{{service_category}}\",\n  \"grievance_type\": \"{{grievance_type}}\",\n  \"desired_outcome\": \"{{desired_outcome}}\",\n  \"consent_given\": {{consent_given}},\n  \"is_anonymous\": {{is_anonymous}}\n}",
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{base_url}}/v1/da-services/grievances",
@@ -277,6 +278,7 @@
                 { "key": "submitter_type", "type": "text", "value": "{{submitter_type}}" },
                 { "key": "submitter_name", "type": "text", "value": "{{submitter_name}}" },
                 { "key": "contact_mobile", "type": "text", "value": "{{contact_mobile}}" },
+                { "key": "contact_email", "type": "text", "value": "{{contact_email}}" },
                 { "key": "administrative_area", "type": "text", "value": "{{administrative_area}}" },
                 { "key": "administrative_unit", "type": "text", "value": "{{administrative_unit}}" },
                 { "key": "service_category", "type": "text", "value": "{{service_category}}" },

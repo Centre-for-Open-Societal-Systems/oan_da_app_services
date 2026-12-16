@@ -39,6 +39,7 @@ class GrievanceSubmission:
 	submitter_type: str = ""
 	submitter_name: str | None = None
 	contact_mobile: str | None = None
+	contact_email: str | None = None
 	administrative_area: str | None = None
 	administrative_unit: str | None = None
 	service_category: str | None = None
