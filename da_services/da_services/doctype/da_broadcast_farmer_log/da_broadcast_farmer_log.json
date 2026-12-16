@@ -1,0 +1,169 @@
+{
+ "actions": [],
+ "autoname": "format:{broadcast}-{farmer_id}",
+ "creation": "2026-12-16 18:00:00.000000",
+ "description": "One farmer a DA Broadcast was sent to by SMS. The area Links limit a reader to their own areas through User Permissions.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "broadcast",
+  "farmer_id",
+  "reg_id",
+  "farmer_name",
+  "phone",
+  "status",
+  "sent_date",
+  "sent_time",
+  "oan_message",
+  "sec_area",
+  "region",
+  "zone",
+  "woreda",
+  "kebele"
+ ],
+ "fields": [
+  {
+   "fieldname": "broadcast",
+   "fieldtype": "Link",
+   "label": "Broadcast",
+   "options": "DA Broadcast",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "farmer_id",
+   "fieldtype": "Data",
+   "label": "Farmer ID",
+   "reqd": 1,
+   "description": "The farmer's internal record id in the Farmer Registry.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reg_id",
+   "fieldtype": "Data",
+   "label": "Registration ID",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "farmer_name",
+   "fieldtype": "Data",
+   "label": "Farmer Name",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "phone",
+   "fieldtype": "Data",
+   "label": "Phone",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Queued\nSent\nDelivered\nFailed\nUnknown\nNot sent",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_date",
+   "fieldtype": "Date",
+   "label": "Sent Date",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_time",
+   "fieldtype": "Time",
+   "label": "Sent Time",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "oan_message",
+   "fieldtype": "Data",
+   "label": "OAN Message",
+   "search_index": 1,
+   "description": "The OAN Message row of the SMS.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_area",
+   "fieldtype": "Section Break",
+   "label": "Area"
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Link",
+   "label": "Region",
+   "options": "DA Region",
+   "read_only": 1
+  },
+  {
+   "fieldname": "zone",
+   "fieldtype": "Link",
+   "label": "Zone",
+   "options": "DA Zone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "woreda",
+   "fieldtype": "Link",
+   "label": "Woreda",
+   "options": "DA Woreda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kebele",
+   "fieldtype": "Link",
+   "label": "Kebele",
+   "options": "DA Kebele",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "DA Broadcast Farmer Log",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "OAN Administrator"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Communications Officer"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Supervisor"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "farmer_name"
+}

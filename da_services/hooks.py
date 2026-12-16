@@ -168,9 +168,13 @@ scheduler_events = {
 		"*/5 * * * *": [
 			"da_services.integrations.grievance.queue.process_pending",
 			"da_services.services.farmer_updates.process_pending_farmer_updates",
+			# DA Broadcast logs: the SMS states OAN Messaging has recorded since the send.
+			"da_services.services.broadcast_delivery.sync_sms_status",
 		],
 	},
 	"hourly": [
+		# Farmer broadcasts whose background job stopped part-way: carry on with the farmers left.
+		"da_services.services.broadcast_delivery.resume_unfinished",
 		# Password OTPs (forgot and change): mark lapsed ones Expired, delete rows older than a day.
 		"da_services.da_services.doctype.da_password_reset_otp.da_password_reset_otp.cleanup_expired",
 		# Planned visits whose scheduled_at has passed → Missed + in-app notify.

@@ -11,6 +11,7 @@ A user only ever sees and changes their own rows; the service enforces it.
 from __future__ import annotations
 
 import frappe
+from frappe import _
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
@@ -49,7 +50,7 @@ def read_one(notification_id: str):
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def broadcast():
-	"""Send a Broadcast notification to every DA in a scope (Communications Officer, Admin, DA).
+	"""Send a Broadcast notification to every DA in an area (DA Broadcast `create`).
 
 	Request body (JSON):
 	    {
@@ -57,19 +58,37 @@ def broadcast():
 	        "body": "Collect vouchers at the Woreda office.",   // optional
 	        "href": "/notifications",                           // optional deep link
 	        "source": "Weather",                                // optional: Knowledge | Emergency | Weather | Informational
-	        "scope": "all" | "region" | "zone" | "woreda" | "kebele",  // default "all"
-	        "scope_value": "ET04-W01",                          // required unless scope is "all"
-	        "client_op_id": "<uuid>"                            // optional idempotency key
+	        "region": "ET04",                                   // optional area codes: the lowest one
+	        "zone": "ET04-Z01",                                 //   sent is the area reached; none sent
+	        "woreda": "ET04-W01",                               //   is every area. The levels above it
+	        "kebele": "ET04-W01-K01",                           //   may be left out.
+	        "recipient_group": "Development Agents",            // optional: Development Agents | Farmers
+	        "channels": ["in_app"]                              // optional: in_app | sms | telegram
 	    }
 
-	Scope rule: Admin may target anything; a Communications Officer with no
-	Region/Zone/Woreda on their grant is the national desk and may target
-	anything; one with a scoped grant may only target inside that scope (a Kebele
-	counts as inside its Woreda). A Development Agent may only target a Kebele
-	they are posted to (an Effective DA Kebele Assignment).
+	Codes that do not belong together (a Woreda outside the Zone sent with it) are refused (400).
+	So are the former ``scope`` / ``scope_value``: ignoring them would send to every area.
+
+	Who may send is the create permission on DA Broadcast, and where is the sender's User
+	Permissions on the area doctypes: an area outside them is a 403, and so is no area at all for
+	a sender limited to some areas.
+
+	This call validates the request and saves the DA Broadcast; background jobs do the rest. The
+	first one, running as the sender, logs every recipient: the Development Agents POST /da-agents
+	lists for the area, or the farmers GET /farmers lists for it. ``in_app`` goes to each agent's
+	notification bell there. Once the logs are ready, a second one queues the SMS from them through
+	OAN Messaging. GET /broadcasts shows ``delivery_status``: Queued, Sending, Completed or Failed.
+
+	An area with none of the sender's Development Agents is refused (400). The text of an ``sms`` is
+	``body`` (``title`` when there is none); it must fit one SMS part and the site must have SMS set
+	up, else 400. ``telegram`` is refused (400). ``Farmers`` takes ``channels: ["sms"]``, else 400.
 
 	Returns:
-	    {"success": true, "data": {"broadcast_id", "scope", "scope_value", "recipients", "duplicate"}}
+	    {"success": true, "data": {"broadcast_id", "region", "zone", "woreda", "kebele",
+	                               "recipients", "delivery_status"}}
+
+	``recipients`` is the Development Agents the sender's list shows for the area; 0 for farmers,
+	who are counted by the job.
 	"""
 	require_permission("DA Broadcast", "create")
 
@@ -78,17 +97,26 @@ def broadcast():
 		framework_keys = {"cmd", "_", "sid"}
 		data = {k: v for k, v in frappe.form_dict.items() if k not in framework_keys}
 	data = data or {}
+	if "scope" in data or "scope_value" in data:
+		frappe.throw(
+			_("scope and scope_value are no longer accepted; send region, zone, woreda or kebele."),
+			frappe.ValidationError,
+		)
 
 	out = svc.broadcast(
 		title=data.get("title"),
 		body=data.get("body"),
 		href=data.get("href"),
-		scope=data.get("scope") or "all",
-		scope_value=data.get("scope_value"),
-		client_op_id=data.get("client_op_id"),
+		region=data.get("region"),
+		zone=data.get("zone"),
+		woreda=data.get("woreda"),
+		kebele=data.get("kebele"),
 		source=data.get("source"),
+		recipient_group=data.get("recipient_group"),
+		channels=data.get("channels"),
 	)
-	message = (
-		"Broadcast already sent." if out["duplicate"] else f"Broadcast sent to {out['recipients']} DA(s)."
-	)
+	if out["recipients"]:
+		message = f"Broadcast queued for {out['recipients']} DA(s)."
+	else:
+		message = "Broadcast queued. Farmers will receive it by SMS shortly."
 	return success_response(data=out, message=message)

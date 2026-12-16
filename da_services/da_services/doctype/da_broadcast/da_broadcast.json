@@ -2,23 +2,33 @@
  "actions": [],
  "autoname": "format:DA-BCT-{YYYY}-{#######}",
  "creation": "2026-10-26 12:00:00",
- "description": "One broadcast sent by a Communications Officer (or Administrator) to every DA in a scope. The row is written before the per-DA notifications; its unique client_op_id is the idempotency guard, so a replayed request can never notify everyone twice.",
+ "description": "One broadcast to the Development Agents or farmers of an area. Saving it starts the background jobs that build the recipient logs and then queue the SMS.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "title",
-  "scope",
-  "scope_value",
+  "region",
+  "zone",
+  "woreda",
+  "kebele",
   "col_main",
-  "sent_by",
-  "sent_at",
   "recipients",
+  "recipient_group",
+  "delivery_status",
+  "logs_ready",
+  "logs_ready_at",
+  "sec_channels",
+  "in_app",
+  "col_channels_sms",
+  "sms",
+  "col_channels_telegram",
+  "telegram",
   "sec_content",
   "body",
   "href",
   "source",
-  "sec_device",
-  "client_op_id"
+  "sec_delivery",
+  "delivery_log"
  ],
  "fields": [
   {
@@ -31,21 +41,39 @@
    "reqd": 1
   },
   {
-   "fieldname": "scope",
-   "fieldtype": "Select",
+   "fieldname": "region",
+   "fieldtype": "Link",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Scope",
-   "options": "all\nregion\nzone\nworeda\nkebele",
-   "read_only": 1,
-   "reqd": 1
+   "label": "Region",
+   "options": "DA Region",
+   "read_only": 1
   },
   {
-   "fieldname": "scope_value",
-   "fieldtype": "Data",
+   "fieldname": "zone",
+   "fieldtype": "Link",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Scope Value",
+   "label": "Zone",
+   "options": "DA Zone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "woreda",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Woreda",
+   "options": "DA Woreda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kebele",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Kebele",
+   "options": "DA Kebele",
    "read_only": 1
   },
   {
@@ -53,25 +81,76 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "sent_by",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "label": "Sent By",
-   "options": "User",
-   "read_only": 1,
-   "reqd": 1
-  },
-  {
-   "fieldname": "sent_at",
-   "fieldtype": "Datetime",
-   "label": "Sent At",
-   "read_only": 1
-  },
-  {
    "default": "0",
    "fieldname": "recipients",
    "fieldtype": "Int",
    "label": "Recipients",
+   "read_only": 1
+  },
+  {
+   "default": "Development Agents",
+   "fieldname": "recipient_group",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Recipient Group",
+   "options": "Development Agents\nFarmers",
+   "read_only": 1
+  },
+  {
+   "description": "Queued until the recipient logs are built, Sending while their SMS are queued, then Completed. Failed is taken up again every hour.",
+   "fieldname": "delivery_status",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Delivery Status",
+   "options": "\nQueued\nSending\nCompleted\nFailed",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Every recipient has a log row, so the SMS can be queued.",
+   "fieldname": "logs_ready",
+   "fieldtype": "Check",
+   "label": "Logs Ready for SMS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "logs_ready_at",
+   "fieldtype": "Datetime",
+   "label": "Logs Ready At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_channels",
+   "fieldtype": "Section Break",
+   "label": "Channels"
+  },
+  {
+   "default": "1",
+   "fieldname": "in_app",
+   "fieldtype": "Check",
+   "label": "In-App",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_channels_sms",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "sms",
+   "fieldtype": "Check",
+   "label": "SMS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_channels_telegram",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "telegram",
+   "fieldtype": "Check",
+   "label": "Telegram",
    "read_only": 1
   },
   {
@@ -100,21 +179,28 @@
    "read_only": 1
   },
   {
-   "fieldname": "sec_device",
+   "fieldname": "sec_delivery",
    "fieldtype": "Section Break",
-   "label": "Idempotency"
+   "label": "Delivery Log",
+   "permlevel": 1
   },
   {
-   "description": "Client-chosen idempotency key. Unique: a replayed request finds this row and does not resend.",
-   "fieldname": "client_op_id",
-   "fieldtype": "Data",
-   "label": "Client Op ID",
-   "read_only": 1,
-   "unique": 1
+   "fieldname": "delivery_log",
+   "fieldtype": "Table",
+   "label": "Delivery Log",
+   "options": "DA Broadcast Delivery Log",
+   "permlevel": 1,
+   "read_only": 1
   }
  ],
- "links": [],
- "modified": "2026-11-21 12:00:00.000000",
+ "links": [
+  {
+   "group": "Delivery",
+   "link_doctype": "DA Broadcast Farmer Log",
+   "link_fieldname": "broadcast"
+  }
+ ],
+ "modified": "2026-12-16 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Broadcast",
@@ -151,6 +237,35 @@
    "role": "Development Agent",
    "read": 1,
    "create": 1
+  },
+  {
+   "role": "Supervisor",
+   "read": 1,
+   "create": 1
+  },
+  {
+   "role": "Executive",
+   "read": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "OAN Administrator"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Communications Officer"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Supervisor"
   }
  ],
  "row_format": "Dynamic",
