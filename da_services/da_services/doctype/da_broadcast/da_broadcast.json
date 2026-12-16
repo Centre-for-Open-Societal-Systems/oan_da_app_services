@@ -1,4 +1,4 @@
-{
+﻿{
  "actions": [],
  "autoname": "format:DA-BCT-{YYYY}-{#######}",
  "creation": "2026-10-26 12:00:00",
@@ -27,6 +27,8 @@
   "body",
   "href",
   "source",
+  "sec_evidence",
+  "evidence",
   "sec_delivery",
   "delivery_log"
  ],
@@ -177,6 +179,18 @@
    "fieldtype": "Data",
    "label": "Signal source",
    "read_only": 1
+  },
+  {
+   "fieldname": "sec_evidence",
+   "fieldtype": "Section Break",
+   "label": "Evidence"
+  },
+  {
+   "description": "Garage evidence blobs (s3:// pointers). Child row name is the document_id for GET /documents?registry=da-services.",
+   "fieldname": "evidence",
+   "fieldtype": "Table",
+   "label": "Evidence",
+   "options": "DA Broadcast Attachment"
   },
   {
    "fieldname": "sec_delivery",

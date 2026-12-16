@@ -1,4 +1,4 @@
-"""In-app notifications (data-model 5.10): the bell on the portal and mobile app.
+﻿"""In-app notifications (data-model 5.10): the bell on the portal and mobile app.
 
 Other services call ``notify(...)`` (or ``notify_da(...)`` when they only know the DA-ID);
 the API reads a user's own rows. SMS / Telegram delivery is a later concern recorded on
@@ -7,6 +7,9 @@ the same row (channel, delivery_status) so one event can go out on several chann
 
 from __future__ import annotations
 
+import hashlib
+from typing import NamedTuple
+
 import frappe
 from frappe import _
 from frappe.utils import now_datetime, today
@@ -14,9 +17,17 @@ from oan_messaging_service.outbox import enabled as sms_enabled
 from oan_messaging_service.sms import fits_one_sms
 
 from da_services.services import constants as C
-from da_services.services import geo, utils
+from da_services.services import geo, storage, utils
 from da_services.utils import audit as audit_log
 from da_services.utils.permissions import require_permission
+
+
+class BroadcastEvidenceFile(NamedTuple):
+	"""One multipart evidence part for a broadcast send."""
+
+	filename: str
+	content: bytes
+
 
 KINDS = (
 	"Visit",
@@ -55,7 +66,24 @@ def serialize(row) -> dict:
 	for f in ("at", "read_at"):
 		if out.get(f) is not None and hasattr(out[f], "isoformat"):
 			out[f] = out[f].isoformat()
+	if (
+		out.get("kind") == "Broadcast"
+		and out.get("reference_doctype") == "DA Broadcast"
+		and out.get("reference_name")
+	):
+		out["evidence"] = _evidence_list(out["reference_name"])
 	return out
+
+
+def _evidence_list(broadcast_name: str) -> list[dict]:
+	"""Public evidence rows for a DA Broadcast: document_id + file_name only."""
+	rows = frappe.get_all(
+		"DA Broadcast Attachment",
+		filters={"parent": broadcast_name, "parenttype": "DA Broadcast", "parentfield": "evidence"},
+		fields=["name", "file_name"],
+		order_by="idx asc",
+	)
+	return [{"document_id": r.name, "file_name": r.file_name or ""} for r in rows]
 
 
 def user_for_da(da_id: str) -> str | None:
@@ -351,6 +379,7 @@ def broadcast(
 	source: str | None = None,
 	recipient_group: str | None = None,
 	channels: list[str] | None = None,
+	files: list[BroadcastEvidenceFile] | None = None,
 ) -> dict:
 	"""Validate a broadcast and save it as a DA Broadcast; returns what the sender is told.
 
@@ -359,7 +388,10 @@ def broadcast(
 	sender's permissions, so Frappe checks the create permission and their User Permissions on the
 	area. Every call is a new broadcast, recorded as a DA Audit Event.
 
-	Returns {broadcast_id, region, zone, woreda, kebele, recipients, delivery_status}.
+	Evidence files go to Garage (DA Storage Settings); child row names are document_ids for
+	GET /documents?registry=da-services.
+
+	Returns {broadcast_id, region, zone, woreda, kebele, recipients, delivery_status, evidence}.
 	``recipients`` is the Development Agents the sender's My Team list shows for the area; it is 0
 	for farmers, who are counted by the job.
 	"""
@@ -390,6 +422,8 @@ def broadcast(
 	href = _validate_href(href)
 	if not any(area.values()):
 		_validate_every_area()
+	files = list(files or [])
+	_validate_evidence_files(files)
 
 	record = frappe.get_doc(
 		{
@@ -404,6 +438,7 @@ def broadcast(
 			"delivery_status": "Queued",
 		}
 	).insert()
+	_attach_evidence(record, files)
 	saved_area = {level: record.get(level) for level in geo.LEVEL_DOCTYPE}
 	audit_log.record(
 		BROADCAST_SENT,
@@ -415,6 +450,7 @@ def broadcast(
 			"recipient_group": recipient_group,
 			"channels": channels,
 			"recipients": record.recipients,
+			"evidence_count": len(record.get("evidence") or []),
 		},
 		user=frappe.session.user,
 	)
@@ -423,7 +459,47 @@ def broadcast(
 		**saved_area,
 		"recipients": record.recipients,
 		"delivery_status": record.delivery_status,
+		"evidence": _evidence_list(record.name),
 	}
+
+
+def _validate_evidence_files(files: list[BroadcastEvidenceFile]) -> None:
+	"""Refuse invalid evidence before the DA Broadcast row is created."""
+	if not files:
+		return
+	# Lazy import: visits ↔ notifications would otherwise cycle at module load.
+	from da_services.services.visits import validate_evidence
+
+	for part in files:
+		validate_evidence(part.content, part.filename)
+
+
+def _attach_evidence(record, files: list[BroadcastEvidenceFile]) -> None:
+	"""Store each upload in Garage and append DA Broadcast Attachment rows."""
+	if not files:
+		return
+	from da_services.services.visits import EVIDENCE_MIME
+
+	for part in files:
+		digest = hashlib.sha256(part.content).hexdigest()
+		safe_name = part.filename or f"{record.name}-{digest[:8]}"
+		ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+		stored = storage.store_bytes(
+			record.name,
+			safe_name,
+			part.content,
+			EVIDENCE_MIME.get(ext, "application/octet-stream"),
+		)
+		record.append(
+			"evidence",
+			{
+				"file": stored.file_url,
+				"file_name": safe_name,
+				"content_hash": digest,
+			},
+		)
+	record.flags.ignore_permissions = True
+	record.save()
 
 
 def list_broadcasts(*, limit: int = 20, start: int = 0) -> tuple[list[dict], dict]:
@@ -459,6 +535,7 @@ def list_broadcasts(*, limit: int = 20, start: int = 0) -> tuple[list[dict], dic
 			"delivery_status": r.delivery_status,
 			"sent_by_me": r.owner == frappe.session.user,
 			"at": r.creation.isoformat(),
+			"evidence": _evidence_list(r.name),
 		}
 		for r in rows
 	]

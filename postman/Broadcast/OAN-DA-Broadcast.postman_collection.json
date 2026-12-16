@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-broadcast",
     "name": "OAN DA Broadcast",
-    "description": "Send a Broadcast message to Development Agents, and read it from the DA's side.\n\nBase path: /api/v1/da-services\n\nRoute: POST /notifications/broadcast (any role with create on DA Broadcast). A broadcast is saved and then sent by background jobs: one notification for every Development Agent the sender sees for the area in the My Team list. The area is the lowest of region, zone, woreda and kebele sent; none sent is every area.\n\n## Run order\n1. Login as a Communications Officer or Admin (0. Sign in)\n2. Send a broadcast (1. Send a broadcast)\n3. Requests that are refused (2. Refused requests)\n4. Login as a DA inside the scope, then read the notification (3. DA side)\n\n## Area rule\n- Who may send is the create permission on DA Broadcast.\n- Where is the sender's User Permissions on the area: an area outside them is refused with 403, and so is sending no area for a sender limited to some areas.\n\n## Auth\nBearer {{access_token}}. These routes are DA Services DocTypes and call no registry, so the local Login token works. SSO login works too and is what a deployed server uses; the collection then also sends X-CSRF-Token.\n\nSaved responses are written from the API contract (da_services/api/v1/notifications.py), not captured live. Tokens, usr and pwd stay empty in the committed environment.",
+    "description": "Send a Broadcast message to Development Agents, and read it from the DA's side.\n\nBase path: /api/v1/da-services\n\nRoute: POST /notifications/broadcast (any role with create on DA Broadcast). A broadcast is saved and then sent by background jobs: one notification for every Development Agent the sender sees for the area in the My Team list. The area is the lowest of region, zone, woreda and kebele sent; none sent is every area.\n\n## Run order\n1. Login as a Communications Officer or Admin (0. Sign in)\n2. Send a broadcast (1. Send a broadcast)\n3. Requests that are refused (2. Refused requests)\n4. Login as a DA inside the scope, then read the notification (3. DA side)\n\n## Area rule\n- Who may send is the create permission on DA Broadcast.\n- Where is the sender's User Permissions on the area: an area outside them is refused with 403, and so is sending no area for a sender limited to some areas.\n\n\nEvidence: multipart \file / \files uploads go to Garage (Desk DA Storage Settings). Response evidence[{document_id, file_name}]. Open with GET /documents/{{document_id}}?registry=da-services.\n\n## Auth\nBearer {{access_token}}. These routes are DA Services DocTypes and call no registry, so the local Login token works. SSO login works too and is what a deployed server uses; the collection then also sends X-CSRF-Token.\n\nSaved responses are written from the API contract (da_services/api/v1/notifications.py), not captured live. Tokens, usr and pwd stay empty in the committed environment.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -354,7 +354,7 @@
     },
     {
       "name": "1. Send a broadcast",
-      "description": "Body: title (required, 140 characters or fewer), body, href (a portal path such as /notifications), region, zone, woreda, kebele (optional area codes: the lowest one sent is the area reached, none sent is every area, and the levels above it must be its parents), source, recipient_group and channels.\n\nReturns broadcast_id, region, zone, woreda, kebele, recipients and delivery_status (Queued). The call saves the DA Broadcast; background jobs then log the recipients, notify the agents and queue the SMS. GET /broadcasts shows how far it is. Every call is a new broadcast. Every send is recorded as a DA Broadcast row and a DA Audit Event.",
+      "description": "Body: title (required, 140 characters or fewer), body, href (a portal path such as /notifications), region, zone, woreda, kebele (optional area codes: the lowest one sent is the area reached, none sent is every area, and the levels above it must be its parents), source, recipient_group and channels.\n\nReturns broadcast_id, region, zone, woreda, kebele, recipients and delivery_status (Queued). The call saves the DA Broadcast; background jobs then log the recipients, notify the agents and queue the SMS. GET /broadcasts shows how far it is. Every call is a new broadcast. Every send is recorded as a DA Broadcast row and a DA Audit Event. Multipart may include file/files evidence (Garage). Response includes evidence[{document_id, file_name}] (empty when none).",
       "item": [
         {
           "name": "Send to all DAs",
@@ -455,7 +455,226 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast queued for 12 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": null,\n    \"zone\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 12,\n    \"delivery_status\": \"Queued\"\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast queued for 12 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": null,\n    \"zone\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 12,\n    \"delivery_status\": \"Queued\",\n    \"evidence\": []\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Send with evidence (multipart)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/notifications/broadcast",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "notifications",
+                "broadcast"
+              ]
+            },
+            "description": "Multipart form: title, optional body/href/source/region/zone/woreda/kebele/recipient_group/channels, plus file or files. Evidence is stored in Garage (DA Storage Settings). Saves document_id on {{broadcast_evidence_id}} for the view request.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "title",
+                  "value": "Fertiliser distribution starts Monday",
+                  "type": "text"
+                },
+                {
+                  "key": "body",
+                  "value": "Collect vouchers at the Woreda office.",
+                  "type": "text"
+                },
+                {
+                  "key": "href",
+                  "value": "/notifications",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/Broadcast/fixtures/evidence.png",
+                  "description": "Attach a jpg/png/webp/pdf/mp3 under DA Storage Settings da_evidence_max_mb. CLI fixture: postman/Broadcast/fixtures/evidence.png"
+                },
+                {
+                  "key": "woreda",
+                  "value": "{{woreda}}",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Send with evidence returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"evidence has document_id\", function () {",
+                  "  pm.expect(data.evidence).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(data.evidence[0].document_id).to.be.ok;",
+                  "  const id = data.evidence[0].document_id;",
+                  "  pm.collectionVariables.set('broadcast_evidence_id', id);",
+                  "  if (pm.environment.name) pm.environment.set('broadcast_evidence_id', id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Sent with evidence",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/v1/da-services/notifications/broadcast",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "da-services",
+                    "notifications",
+                    "broadcast"
+                  ]
+                },
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "title",
+                      "value": "Fertiliser distribution starts Monday",
+                      "type": "text"
+                    },
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": []
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast queued for 1 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": \"ET04\",\n    \"zone\": \"ET04-Z01\",\n    \"woreda\": \"ET04-W01\",\n    \"kebele\": null,\n    \"recipients\": 1,\n    \"delivery_status\": \"Queued\",\n    \"evidence\": [\n      {\n        \"document_id\": \"ATTACH_ID\",\n        \"file_name\": \"evidence.png\"\n      }\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Open broadcast evidence (registry=da-services)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/documents/{{broadcast_evidence_id}}?registry=da-services",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "documents",
+                "{{broadcast_evidence_id}}"
+              ],
+              "query": [
+                {
+                  "key": "registry",
+                  "value": "da-services"
+                }
+              ]
+            },
+            "description": "Common documents API. registry=da-services resolves a DA Broadcast Attachment child name to a short-lived Garage URL (DA Storage Settings). Run after Send with evidence."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Open broadcast evidence returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const d = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"registry is da-services\", function () {",
+                  "  pm.expect(d.registry).to.eql('da-services');",
+                  "  pm.expect(d.url).to.be.a('string').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Evidence link",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/api/v1/da-services/documents/{{broadcast_evidence_id}}?registry=da-services",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "da-services",
+                    "documents",
+                    "{{broadcast_evidence_id}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "registry",
+                      "value": "da-services"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"OK\",\n  \"data\": {\n    \"document_id\": \"EVIDENCE_CHILD_ID\",\n    \"url\": \"https://garage.example/presigned\",\n    \"registry\": \"da-services\"\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },

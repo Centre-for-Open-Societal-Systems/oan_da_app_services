@@ -3243,7 +3243,70 @@
                 }
               ]
             },
-            "description": "Common pluggable document link. registry query param is required (no default). Only registry=da is implemented. Uses the signed-in user Bearer + CSRF."
+            "description": "Common pluggable document link. registry query param is required (no default). Supported: da (DA Registry) and da-services (Garage / DA Storage Settings). Uses the signed-in user Bearer + CSRF."
+          }
+        },
+        {
+          "name": "4.15b Open document by id (common, registry=da-services)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data || {};",
+                  "pm.test('document_id and url', () => {",
+                  "  pm.expect(d.document_id).to.be.ok;",
+                  "  pm.expect(d.url).to.be.a('string');",
+                  "  pm.expect(d.registry).to.eql('da-services');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/documents/{{broadcast_evidence_id}}?registry=da-services",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "documents",
+                "{{broadcast_evidence_id}}"
+              ],
+              "query": [
+                {
+                  "key": "registry",
+                  "value": "da-services"
+                }
+              ]
+            },
+            "description": "Garage evidence (e.g. DA Broadcast Attachment child name). Uses DA Storage Settings, not DA Registry buckets. Set broadcast_evidence_id from Broadcast collection Send with evidence."
           }
         },
         {
