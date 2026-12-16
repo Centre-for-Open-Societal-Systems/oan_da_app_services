@@ -11,8 +11,9 @@ PCR-submittable scalar fields (only these may be edited via profile change-reque
 - Qualifications: specialisation
 - Identity: marital_status
 
-Region / zone / woreda / kebele and reports_to are assignment-owned (not PCR-editable).
-Deferred Location helpers remain for historically Approved Location PCRs.
+Region / zone / woreda / kebele are not PCR-editable; Kebele Assignment (or callers) push
+them with ``build_geo_chain`` / ``registry_changes`` + ``client.push_profile_update``.
+``reports_to`` and other identity/contact extras stay locked on profile edit.
 """
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ from da_services.integrations.da_registry.client import (
 from da_services.integrations.da_registry.schemas import DAReference
 
 SECTIONS = ("Contact", "Qualifications", "Identity")
-# Assignment-driven posting / reporting line — shown on profile read, not PCR-editable.
+SECTION_LOCATION = "Location"
+# Shown on profile read; not PCR-editable (geo is Location section, not these extras).
 LOCKED_FIELDS = (
 	"reports_to",
 	"region",
@@ -206,7 +208,7 @@ def build_geo_chain(client: DARegistryClient, codes: dict[str, str]) -> dict:
 
 	Level ids, mnemonics and names come from Master Data. Each level must be a child of
 	the one above, or the request is refused (400). Raises the registry error when
-	Master Data cannot be read. Kept for deferred sync of historically Approved Location PCRs.
+	Master Data cannot be read. Used when pushing a kebele/location change to the registry.
 	"""
 	levels = {lvl["mnemonic"]: lvl for lvl in client.geo_levels()}
 	missing = [m for m in ("country", *GEO_LEVELS) if m not in levels]
@@ -253,7 +255,7 @@ def already_applied(section: str, diff: dict, ref: DAReference) -> bool:
 	"""True when the DA's record already holds every value the request asks for."""
 	if not diff:
 		return False
-	if section == "Location":
+	if section == SECTION_LOCATION:
 		return _same(ref.kebele, (diff.get("kebele") or {}).get("to"))
 	for field, entry in diff.items():
 		spec = FIELDS.get(field)
@@ -268,10 +270,9 @@ def registry_changes(section: str, diff: dict, client: DARegistryClient) -> dict
 	"""ProfileUpdate.changes for an approved request: only the changed fields.
 
 	A location change is sent as the Kebele id plus the full chain, rebuilt from Master
-	Data with the sender's token so it matches Master Data at the moment it is sent.
-	Kept for deferred sync of historically Approved Location PCRs.
+	Data with the caller's token so it matches Master Data at the moment it is sent.
 	"""
-	if section == "Location":
+	if section == SECTION_LOCATION:
 		codes = {level: diff[level]["to"] for level in GEO_LEVELS}
 		return {"kebele": codes["kebele"], "geo_code_hierarchy_json": build_geo_chain(client, codes)}
 	return {FIELDS[field].key: entry["to"] for field, entry in diff.items() if field in FIELDS}

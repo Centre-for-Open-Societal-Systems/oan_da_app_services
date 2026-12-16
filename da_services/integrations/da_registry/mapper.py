@@ -2,62 +2,56 @@
 
 ``registry_record_to_da_reference`` and ``profile_changes_to_change_request`` speak the
 DA Registry staff API (DA register, ``da_details_tab``). Registry field names live here
-and nowhere else.
+and nowhere else. Section and register ids come from Desk **DA Registry Config**.
 """
 
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime
 
 from da_services.services import constants as C
+from da_services.services.da_registry_config import (
+	SEC_CONTACT,
+	SEC_DEPENDENT,
+	SEC_IDENTITY,
+	SEC_QUALIFICATION,
+	SEC_SERVICE,
+	section_id,
+	section_register_id,
+)
 
 from .schemas import DAReference
 
-# Staff API: the DA register's one profile tab and its four sections. DA Services
-# decides each change once via Desk Workflow / Approvals before it is sent; the registry
-# checks formats and duplicates, never who asked. PCR-submittable scalars are guarded in
-# services/profile_fields.FIELDS; this map is the full registry ProfileUpdate key set
-# (including assignment-owned geo / reports_to and deferred legacy fields).
-DA_TAB = "da_details_tab"
-SECTION_IDENTITY = "da_identity_section_01"
-SECTION_SERVICE = "da_service_section_02"
-SECTION_LOCATION = "da_location_section_03"
-SECTION_CONTACT = "da_contact_section_04"
-# List sections of the same tab (DA Registry #66). Each row is a record of its own
-# register, linked to the DA by link_internal_record_id.
-SECTION_QUALIFICATION = "da_qualification_section_05"
-SECTION_DEPENDENT = "da_dependent_section_06"
-QUALIFICATION_REGISTER = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3fa0"
-DEPENDENT_REGISTER = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3fb0"
-
-# ProfileUpdate.changes key (services/profile_fields.py) -> (section, registry field)
+# ProfileUpdate.changes key (services/profile_fields.py) -> (logical section, registry field).
+# Logical keys resolve to Config section ids at push time. Kebele/geo use the service section
+# (registry merged designation/location into that section).
 PROFILE_FIELDS: dict[str, tuple[str, str]] = {
-	"phone": (SECTION_CONTACT, "mobile_number"),
-	"telegram_number": (SECTION_CONTACT, "telegram_number"),
-	"alternate_number": (SECTION_CONTACT, "alternate_number"),
-	"email": (SECTION_CONTACT, "email"),
-	"home_address": (SECTION_CONTACT, "address_line_1"),
+	"phone": (SEC_CONTACT, "mobile_number"),
+	"telegram_number": (SEC_CONTACT, "telegram_number"),
+	"alternate_number": (SEC_CONTACT, "alternate_number"),
+	"email": (SEC_CONTACT, "email"),
+	"home_address": (SEC_CONTACT, "address_line_1"),
 	# Position and reporting. The DA record's education_level and passout_year are filled
 	# by the registry from the main education record: changed only through that list.
-	"specialisation": (SECTION_SERVICE, "specialisation"),
-	"position": (SECTION_SERVICE, "position"),
-	"joined_date": (SECTION_SERVICE, "joined_date"),
-	"reports_to": (SECTION_SERVICE, "reports_to"),
-	"prefix": (SECTION_IDENTITY, "prefix"),
-	"first_name": (SECTION_IDENTITY, "first_name"),
-	"father_name": (SECTION_IDENTITY, "middle_name"),
-	"grandfather_name": (SECTION_IDENTITY, "last_name"),
-	"fayda_id": (SECTION_IDENTITY, "foundational_id"),
-	"gender": (SECTION_IDENTITY, "gender"),
-	"marital_status": (SECTION_IDENTITY, "marital_status"),
-	"birth_month_ec": (SECTION_IDENTITY, "birth_month_ec"),
-	"birth_year_ec": (SECTION_IDENTITY, "birth_year_ec"),
+	"specialisation": (SEC_SERVICE, "specialisation"),
+	"position": (SEC_SERVICE, "position"),
+	"joined_date": (SEC_SERVICE, "joined_date"),
+	"reports_to": (SEC_SERVICE, "reports_to"),
+	"prefix": (SEC_IDENTITY, "prefix"),
+	"first_name": (SEC_IDENTITY, "first_name"),
+	"father_name": (SEC_IDENTITY, "middle_name"),
+	"grandfather_name": (SEC_IDENTITY, "last_name"),
+	"fayda_id": (SEC_IDENTITY, "foundational_id"),
+	"gender": (SEC_IDENTITY, "gender"),
+	"marital_status": (SEC_IDENTITY, "marital_status"),
+	"birth_month_ec": (SEC_IDENTITY, "birth_month_ec"),
+	"birth_year_ec": (SEC_IDENTITY, "birth_year_ec"),
 	# The registry derives region / zone / woreda / kebele names and codes itself.
-	"kebele": (SECTION_LOCATION, "geo_lowest_level_value_id"),
-	"geo_code_hierarchy_json": (SECTION_LOCATION, "geo_code_hierarchy_json"),
+	"kebele": (SEC_SERVICE, "geo_lowest_level_value_id"),
+	"geo_code_hierarchy_json": (SEC_SERVICE, "geo_code_hierarchy_json"),
 }
+_LOCATION_KEYS = frozenset({"kebele", "geo_code_hierarchy_json"})
 _INT_FIELDS = ("birth_month_ec", "birth_year_ec")
 # Coded fields (education level, position, gender ...) arrive as Master Data codes:
 # services/profile_fields.py checks each against its list. They are sent unchanged.
@@ -118,17 +112,21 @@ def _int(value) -> int | None:
 
 
 def _files(value) -> list[dict]:
-	"""A list cell of stored files, [{"document_id", "name"}] (sent as JSON text or as a list)."""
+	"""A list cell of stored files, [{"document_id", "name", "title"?}] (JSON text or list)."""
 	if isinstance(value, str):
 		try:
 			value = json.loads(value)
 		except ValueError:
 			return []
-	return [
-		{"document_id": str(f["document_id"]), "name": f.get("name") or None}
-		for f in value or []
-		if isinstance(f, dict) and f.get("document_id")
-	]
+	out = []
+	for f in value or []:
+		if not isinstance(f, dict) or not f.get("document_id"):
+			continue
+		row = {"document_id": str(f["document_id"]), "name": f.get("name") or None}
+		if f.get("title"):
+			row["title"] = f["title"]
+		out.append(row)
+	return out
 
 
 def qualification_rows(rows) -> list[dict]:
@@ -242,11 +240,11 @@ def profile_changes_to_change_request(changes: dict) -> tuple[str, dict]:
 	unknown = sorted(set(changes) - set(PROFILE_FIELDS))
 	if unknown:
 		raise ValueError(f"Not editable in the DA Registry: {', '.join(unknown)}")
-	sections = {PROFILE_FIELDS[f][0] for f in changes}
-	if len(sections) != 1:
+	logicals = {PROFILE_FIELDS[f][0] for f in changes}
+	if len(logicals) != 1:
 		raise ValueError("Profile changes must stay within one registry section")
-	section = sections.pop()
-	if section == SECTION_LOCATION and set(changes) != {"kebele", "geo_code_hierarchy_json"}:
+	logical = logicals.pop()
+	if set(changes) & _LOCATION_KEYS and set(changes) != _LOCATION_KEYS:
 		raise ValueError("A location change needs the Kebele and its full geo chain")
 	fields = {}
 	for key, value in changes.items():
@@ -254,4 +252,24 @@ def profile_changes_to_change_request(changes: dict) -> tuple[str, dict]:
 		if field in _INT_FIELDS and value not in (None, ""):
 			value = int(value)
 		fields[field] = value
-	return section, fields
+	return section_id(logical), fields
+
+
+def qualification_register_id() -> str:
+	return section_register_id(SEC_QUALIFICATION)
+
+
+def dependent_register_id() -> str:
+	return section_register_id(SEC_DEPENDENT)
+
+
+def identity_section_id() -> str:
+	return section_id(SEC_IDENTITY)
+
+
+def qualification_section_id() -> str:
+	return section_id(SEC_QUALIFICATION)
+
+
+def dependent_section_id() -> str:
+	return section_id(SEC_DEPENDENT)

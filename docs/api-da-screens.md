@@ -348,9 +348,10 @@ description (≥10), attachments[]`; offline → "QUEUED — case ID assigned on
 
 | Element | API | Source |
 |---|---|---|
+| Form options | `GET /grievances/options` → upstream types include `is_sensitive` (boolean) as sent; FE uses it for PIN-critical success UI | Grievance Service |
 | List + stats + facets | `GET /grievances?…&farmer_id=` → upstream `{items, pagination}` as sent (each row carries `farmer_id`, null when not filed with one) | Grievance Service via adapter; DA Grievance Link for raised_by / farmer link |
 | Detail + thread + SLA | `GET /grievances/{ticket_id}` → upstream timeline envelope as sent, incl. `submitter {name, submitter_type, farmer_id, is_anonymous}` | Grievance Service |
-| Raise | `POST /grievances` JSON **or** multipart with the same fields (`submitter_type` required, `farmer_id` + farmer's name as `submitter_name` when raised for a farmer; optional `contact_mobile`, `contact_email`) + optional `files`/`file` (JPG/PNG/PDF/MP3; `client_op_id` required with files, reused on retry) → upstream response `data` as sent (201) | Grievance Service via adapter; ours: local Settings limits (default 10 files/request, 10 MB/file) |
+| Raise | `POST /grievances` JSON **or** multipart with the same fields (`submitter_type` required, `farmer_id` + farmer's name as `submitter_name` when raised for a farmer; optional `contact_mobile`, `contact_email`) + optional `files`/`file` (JPG/PNG/PDF/MP3; `client_op_id` required with files, reused on retry) → upstream `data` as sent (201); sensitive types may include `status_pin` (show ticket + PIN like the portal; no pre-submit OTP; guest view is Grievance Service SMS/email, not DA) | Grievance Service via adapter; ours: local Settings limits (default 10 files/request, 10 MB/file) |
 | Upload evidence (after filing) | `POST /grievances/{ticket_id}/attachments` multipart `files`, `document_type` → upstream rows as sent `[{attachment, file_name, mime_type, size_bytes, document_type, scan_status, scanned_at, creation, timeline_entry}]` | Grievance Service; ours: same local Settings limits |
 | Evidence list in the detail | `GET /grievances/{ticket_id}/attachments` → the same upstream rows (id named `name`); `scan_status` Pending / Clean / Infected | Grievance Service |
 | Open / download evidence | `GET /grievances/{ticket_id}/attachments/{attachment_id}/view[?download=1]` → the file | Grievance Service; ours: the attachment must be on that ticket |
@@ -532,8 +533,9 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 | Header, stats, learning summary | `GET /profile/my_profile` | Registry projection + ours (certificates, kebeles) + Agrilearn mirror |
 | Photo, Education & Professional records (certificates), family members | `GET /profile/my_profile` (`photo`, `qualifications[]` with the `name` and `document_id` of each certificate, `family_members[]`); the link to a certificate, when the DA opens it: `GET /profile/documents/{document_id}` | DA Registry (#66) |
 | Upload certificate / photo file | `POST /profile/uploads` multipart `file` → `{document_id, file_name, url?}` (DA Registry document store; not attached to the DA yet) | DA Registry |
-| Change photo, education records, certificates, family members | `POST /profile/change-requests` JSON `{section, action, changes[{property,old,new}], reason?, user_id}` (`user_id` required). Family update/delete: `property: family` + `record_id` in old/new. Cert/photo: put `document_id` from `/profile/uploads` in `new`. → `Pending` → Desk Workflow/Approvals. Preview: `GET /profile/documents/{document_id}`. Pending/verified list: `GET /profile/certificates` | ours: DA Profile Change Request, DA Certificate |
-| Edit profile (Contact: mobile/telegram/email; Qualifications: specialisation; Identity: marital_status) | Same `POST /profile/change-requests` with required `user_id` (DA User.name), `action: update`, FE-owned `changes[{property,old,new}]` → `Pending` → Desk Workflow/Approvals. No registry `get_da` on submit; no session-user fallback. Location / reports_to not editable here (assignments). Registry sync not on approve (`docs/da-registry-integration.md`). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
+| Change photo, education records, certificates, family members | `POST /profile/change-requests` JSON `{changes: [{section, action, changes[{property,old,new}]}], reason?, user_id}` (`user_id` required; multiple sections allowed). Family update/delete: `property: family` + `record_id` in old/new. Cert/photo: put `document_id` from `/profile/uploads` in `new`. → `Pending` → Desk Workflow/Approvals. Preview: `GET /profile/documents/{document_id}`. Pending/verified list: `GET /profile/certificates` | ours: DA Profile Change Request, DA Certificate |
+| Edit profile (Contact: mobile/telegram/email; Qualifications: specialisation; Identity: marital_status) | Same `POST /profile/change-requests` with required `user_id` (DA User.name), grouped `changes[{section, action, changes}]` (legacy single-section body still wraps). Multiple open PCRs may target the same field. → `Pending` → Desk Workflow/Approvals. Approve pushes **each** distinct section to the registry **before** `Approved` (`docs/da-registry-integration.md`). Location / reports_to not editable here (assignments). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
+| Open a registry file by document_id | `GET /documents/{document_id}?registry=da` (common; `registry` required); or `GET /profile/documents/{document_id}` (DA-owned) | DA Registry `get_documents` |
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
 | Certificates | `GET /profile/certificates`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
 | Leave | `GET /profile/leave` → balances + history; `POST /profile/leave-requests {leave_type, from_date, to_date, reason, coverage}` | ours: DA Leave Balance, DA Leave Request (6.3) |
@@ -542,7 +544,7 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 Use Desk **Workflow / Approvals** for profile change decisions (`GET /approvals`,
 `POST /approvals/action`, `docs/workflow-actions-integration.md`). PCR statuses are
 `Pending` / `Approved` / `Rejected` / `Cancelled` only. HTTP decide / cancel / retry /
-close / bulk-decide / sync-local are removed; approve does not sync to the DA Registry.
+close / bulk-decide / sync-local are removed; Approve syncs to the DA Registry before `Approved` (approver staff Bearer + CSRF).
 
 ### Attendance punches
 
@@ -701,7 +703,7 @@ permission or an out-of-scope Link → 403.
 | 18 | `GET /performance/me`, goals, `GET /performance/agents`, tiers, KPI records + import | performance | Nikky |
 | 19 | `GET /surveys`, `GET /surveys/{id}`, `POST /surveys/{id}/responses`, `GET /surveys/{id}/responses`, `GET /surveys/{id}/results`, `POST/GET/PATCH /surveys/templates` | surveys | Nikky |
 | 20 | `POST /sync/operations`, `/attachments`, `GET /sync/status`, `/operations`, `/conflicts/{id}`, `POST /conflicts/{id}/resolve`, `POST /operations/{id}/retry` | sync | Pushkar |
-| 21 | `GET /profile/my_profile`, `POST /profile/uploads`, `POST/GET /profile/change-requests` (section + action + changes old/new), certificates, dependents, leave | profile | Nikky |
+| 21 | `GET /profile/my_profile`, `POST /profile/uploads`, `POST/GET /profile/change-requests` (grouped changes[{section,action,changes}]), certificates, dependents, leave | profile | Nikky |
 | 22 | `GET /approvals`, `POST /approvals/action` (Desk Workflow; PCR + Kebele Assignment) | supervisor / admin approvals | Nikky |
 | 23 | `POST /files` | uploads | Frappe built-in |
 | 24 | `POST /farmer-assignments`, `GET /farmer-assignments` | Assign Farmer (§2.2) | ours |

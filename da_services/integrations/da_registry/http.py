@@ -14,15 +14,15 @@ Staff API endpoints used:
     change-requests/create_change_request  -> push_profile_update, push_section_change
     change-requests/get_change_request     -> change_request_status
 
-Where the registry and Master Data are, and the ids of the register, comes from DA Services
-Settings (``from_conf``). Nothing is read from site_config.json.
+Host / register / tab / timeout come from Desk **DA Services Settings**; document/import
+buckets and section rows from Desk **DA Registry Config** (``from_conf``). Nothing is
+read from site_config.json.
 """
 
 from __future__ import annotations
 
 import base64
 import json
-import secrets
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -30,10 +30,15 @@ from datetime import UTC, datetime
 
 import frappe
 import requests
-from frappe.utils import cint
 
 from da_services.services import constants as C
-from da_services.services.utils import caller_credentials
+from da_services.services.da_registry_config import (
+	SEC_DEPENDENT,
+	SEC_QUALIFICATION,
+	get_config,
+	section_register_id,
+)
+from da_services.services.utils import StaffAPIError, caller_credentials
 
 from .client import (
 	DANotFound,
@@ -45,10 +50,7 @@ from .client import (
 	DARegistryUnavailable,
 )
 from .mapper import (
-	DA_TAB,
-	DEPENDENT_REGISTER,
 	PROFILE_FIELDS,
-	QUALIFICATION_REGISTER,
 	profile_changes_to_change_request,
 	registry_record_to_da_reference,
 )
@@ -61,10 +63,6 @@ from .schemas import (
 	SectionChange,
 )
 
-# Fixed on every environment (registry seed data)
-DEFAULT_REGISTER_ID = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
-IMPORT_BUCKET = "import-files"
-DOCUMENT_BUCKET = "documents"  # photos and certificates (DA Registry #66)
 PAGE_SIZE = 100
 
 # Lists (My Teams, assignments, Region views) read each DA's record once more; those
@@ -78,17 +76,6 @@ DEFAULT_TIMEOUT_SECONDS = 10
 
 # Registry messages that mean "no such record" rather than a failure
 _NOT_FOUND_MARKERS = ("not found", "does not exist", "no record")
-
-SETTINGS_DOCTYPE = "DA Services Settings"
-
-
-def _base_url(domain: str | None) -> str:
-	"""``host.example.org`` and ``https://host.example.org/`` both give ``https://host.example.org``;
-	an empty string for a domain that is not set."""
-	domain = (domain or "").strip().rstrip("/")
-	if domain and not domain.startswith(("http://", "https://")):
-		domain = f"https://{domain}"
-	return domain
 
 
 def _log_error(title: str, message: str) -> None:
@@ -104,6 +91,7 @@ def _request_credentials() -> tuple[str, str]:
 	``X-CSRF-Token`` (or the browser sends it as the cookie of that name). DA Services has
 	already validated the token before the endpoint runs. A token DA Services issued
 	itself (password sign-in) means nothing to the registry, so it is refused here.
+	Missing CSRF is refused — never invent a token (staff rejects it).
 	"""
 	request = getattr(frappe.local, "request", None)
 	token, csrf = caller_credentials()
@@ -114,25 +102,32 @@ def _request_credentials() -> tuple[str, str]:
 		raise DARegistryAuthError(
 			"The DA Registry needs the staff IAM (Keycloak) sign-in, not a DA Services password sign-in"
 		)
-	csrf = csrf or (request.cookies.get("X-CSRF-Token") if request is not None else None)
-	# The registry only checks that the header and the cookie carry the same value.
-	return token, csrf or secrets.token_urlsafe(24)
+	# Header from caller_credentials; cookie is the double-submit pair the browser may send.
+	if not csrf and request is not None:
+		csrf = (request.cookies.get("X-CSRF-Token") or "").strip() or None
+	if not csrf:
+		raise DARegistryAuthError("Missing X-CSRF-Token header or cookie for the DA Registry")
+	return token, csrf
 
 
 class HttpDARegistryClient(DARegistryClient):
-	# Full registry ProfileUpdate key set (deferred sync); PCR submit allow-list is narrower.
+	# Full registry ProfileUpdate key set; PCR submit allow-list is narrower.
 	editable_profile_fields = frozenset(PROFILE_FIELDS)
 
 	def __init__(
 		self,
 		base_url: str,
 		*,
-		register_id: str = DEFAULT_REGISTER_ID,
-		tab_id: str = DA_TAB,
+		register_id: str = "",
+		tab_id: str = "",
 		intake_form_id: str | None = None,
 		import_data_model_id: str | None = None,
 		timeout: float = DEFAULT_TIMEOUT_SECONDS,
 		master_data_url: str | None = None,
+		qualification_register_id: str = "",
+		dependent_register_id: str = "",
+		document_bucket: str = "",
+		import_bucket: str = "",
 	):
 		self._user_credentials: tuple[str, str] | None = None
 		self._attribute_lists: dict[str, dict[str, str]] = {}
@@ -143,38 +138,39 @@ class HttpDARegistryClient(DARegistryClient):
 		self.intake_form_id = intake_form_id or None
 		self.import_data_model_id = import_data_model_id or None
 		self.timeout = timeout
+		# List register ids resolved in from_conf (request thread); list workers have no ORM.
+		self.qualification_register_id = qualification_register_id
+		self.dependent_register_id = dependent_register_id
+		self.document_bucket = document_bucket
+		self.import_bucket = import_bucket
 
 	@classmethod
 	def from_conf(cls) -> HttpDARegistryClient:
-		"""The client for this site, built from DA Services Settings.
+		"""The client for this site, built from Settings host fields + Config buckets/sections.
 
-		"DA Registry Domain", "DA Registry Form Register ID" and "DA Registry Tab ID" are
-		required. "Master Data Domain" and the two import ids are asked for by the calls
-		that need them.
+		DA Services Settings supplies domain, form register id, tab id, timeout, intake/import
+		ids and Master Data Domain. DA Registry Config supplies document/import buckets and
+		section rows. Auth is always the FE Bearer + CSRF from the request.
 		"""
-		settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
-		base_url = _base_url(settings.get("da_registry_domain"))
-		register_id = (settings.get("da_registry_form_register_id") or "").strip()
-		tab_id = (settings.get("da_registry_tab_id") or "").strip()
-		missing = [
-			label
-			for label, value in (
-				("DA Registry Domain", base_url),
-				("DA Registry Form Register ID", register_id),
-				("DA Registry Tab ID", tab_id),
-			)
-			if not value
-		]
-		if missing:
-			raise DARegistryNotConfigured(missing)
+		try:
+			cfg = get_config()
+		except StaffAPIError as exc:
+			raise DARegistryNotConfigured([str(exc)]) from exc
+		except frappe.DoesNotExistError as exc:
+			# Config Single missing before migrate.
+			raise DARegistryNotConfigured([str(exc)]) from exc
 		return cls(
-			base_url,
-			register_id=register_id,
-			tab_id=tab_id,
-			intake_form_id=(settings.get("da_registry_intake_form_id") or "").strip(),
-			import_data_model_id=(settings.get("da_registry_import_data_model_id") or "").strip(),
-			timeout=cint(settings.get("da_registry_timeout_seconds")) or DEFAULT_TIMEOUT_SECONDS,
-			master_data_url=_base_url(settings.get("master_data_domain")),
+			cfg.base_url,
+			register_id=cfg.register_id,
+			tab_id=cfg.tab_id,
+			intake_form_id=cfg.intake_form_id,
+			import_data_model_id=cfg.import_data_model_id,
+			timeout=cfg.timeout_seconds or DEFAULT_TIMEOUT_SECONDS,
+			master_data_url=cfg.master_data_url,
+			qualification_register_id=section_register_id(SEC_QUALIFICATION, cfg),
+			dependent_register_id=section_register_id(SEC_DEPENDENT, cfg),
+			document_bucket=cfg.document_bucket,
+			import_bucket=cfg.import_bucket,
 		)
 
 	# ------------------------------------------------------------------ reads
@@ -379,7 +375,10 @@ class HttpDARegistryClient(DARegistryClient):
 		)
 		# The tab answers the DA register's section with the DA's own row, and the list
 		# sections (DA Registry #66) with rows of their own registers linked to the DA.
-		record, lists = None, {QUALIFICATION_REGISTER: [], DEPENDENT_REGISTER: []}
+		# Register ids are set on the client in from_conf (request thread).
+		qual_reg = self.qualification_register_id
+		dep_reg = self.dependent_register_id
+		record, lists = None, {qual_reg: [], dep_reg: []}
 		for section in body.get("response_payload") or []:
 			register = section.get("section_register_id")
 			rows = section.get("records") or []
@@ -392,8 +391,8 @@ class HttpDARegistryClient(DARegistryClient):
 				)
 		if record is None:
 			raise DANotFound(da_id or internal_id)
-		record["_qualifications"] = lists[QUALIFICATION_REGISTER]
-		record["_dependents"] = lists[DEPENDENT_REGISTER]
+		record["_qualifications"] = lists[qual_reg]
+		record["_dependents"] = lists[dep_reg]
 		return record
 
 	# ------------------------------------------------------------------ commands
@@ -501,14 +500,17 @@ class HttpDARegistryClient(DARegistryClient):
 		"""Store a photo or a certificate in the registry's document store; its document_id.
 
 		Only the id this call returns is ever sent in a change request: the registry does
-		not check that a document_id it is given exists.
+		not check that a document_id it is given exists. ``bucket`` comes from Desk
+		**DA Registry Config** ``document_bucket``.
 		"""
+		if not (self.document_bucket or "").strip():
+			raise DARegistryNotConfigured(["DA Registry Config: set Document Bucket"])
 		body = self._post(
 			"/documents/upload_documents",
 			{},
 			action="upload a document",
 			files={"documents": (filename, content, content_type)},
-			form={"bucket": DOCUMENT_BUCKET},
+			form={"bucket": self.document_bucket},
 		)
 		documents = (body.get("response_payload") or {}).get("documents") or []
 		document_id = documents[0].get("document_id") if documents else None
@@ -536,6 +538,7 @@ class HttpDARegistryClient(DARegistryClient):
 			for label, value in (
 				("DA Registry Intake Form ID", self.intake_form_id),
 				("DA Registry Import Data Model ID", self.import_data_model_id),
+				("DA Registry Config: Import Bucket", self.import_bucket),
 			)
 			if not value
 		]
@@ -546,7 +549,7 @@ class HttpDARegistryClient(DARegistryClient):
 			{},
 			action="upload the import file",
 			files={"documents": (filename, content)},
-			form={"bucket": IMPORT_BUCKET},
+			form={"bucket": self.import_bucket},
 		)
 		documents = (body.get("response_payload") or {}).get("documents") or []
 		document_id = documents[0].get("document_id") if documents else None

@@ -15,6 +15,9 @@ current state allowed to one of the caller's roles (``get_transitions``, which a
 read permission and the caller's User Permissions). The transition's role is the approval
 right, so the save that moves the state does not also ask for write permission on the
 document (an approver often only reads it). A remark is added to the document's comments.
+
+Product side effects on Approve (for example DA Profile Change Request registry sync) live
+on that DocType's ``before_save``, not in this service.
 """
 
 from __future__ import annotations
