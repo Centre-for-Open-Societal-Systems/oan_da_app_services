@@ -2,6 +2,8 @@
 
 GET /api/v1/da-services/dashboard/summary?from=&to=
   [&da_id=][&woreda=&kebele=&status=&agents=&q=&limit=&start=]
+GET /api/v1/da-services/dashboard/geography-breakdown?level=woreda|kebele
+  [&region=&zone=&woreda=&search=&sort_by=&sort_order=&limit=&start=]
 GET /api/v1/da-services/dashboard/today?date=YYYY-MM-DD
 
 Role comes from the access token (the session user), not from the client:
@@ -10,6 +12,7 @@ Role comes from the access token (the session user), not from the client:
 - Supervisor / Admin with no ``da_id`` → woreda programme health + kebele filters.
 - Officer with ``da_id`` → that DA's agent tiles (must be in scope).
 - Today: items = visits + gatherings + tasks via scoped ``get_list`` (no query ``da_id``).
+- Geography breakdown: required ``level`` selects row shape; visibility via ``get_list``.
 """
 
 from __future__ import annotations
@@ -48,6 +51,39 @@ def summary(**_kwargs):
 			q=q["q"],
 			limit=q["limit"],
 			start=q["start"],
+		)
+	)
+
+
+@route(
+	"/dashboard/geography-breakdown",
+	methods=("GET",),
+	summary="Geography breakdown by level (woreda or kebele codes)",
+)
+@frappe.whitelist()
+@handle_api_errors
+def geography_breakdown(limit=50, start=0, **_kwargs):
+	"""``limit`` / ``start`` default here (50 / 0); FE may override via query string."""
+	q = _query(
+		"level",
+		"region",
+		"zone",
+		"woreda",
+		"search",
+		"sort_by",
+		"sort_order",
+	)
+	return success_response(
+		data=svc.geography_breakdown(
+			level=q["level"],
+			region=q["region"],
+			zone=q["zone"],
+			woreda=q["woreda"],
+			search=q["search"],
+			sort_by=q["sort_by"],
+			sort_order=q["sort_order"],
+			limit=limit,
+			start=start,
 		)
 	)
 

@@ -12,6 +12,7 @@
   "col_break_1",
   "is_active",
   "farmer_count",
+  "grievance_count",
   "sec_sync",
   "level_id",
   "col_break_2",
@@ -67,6 +68,15 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "description": "Standing grievance total from the daily charts sync (services/hierarchy_grievance_count.py, grvByAdminLevel).",
+   "fieldname": "grievance_count",
+   "fieldtype": "Int",
+   "label": "Grievance Count",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "sec_sync",
    "fieldtype": "Section Break",
    "label": "Sync"
@@ -90,7 +100,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-04 18:00:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Master",
  "name": "DA Kebele",
