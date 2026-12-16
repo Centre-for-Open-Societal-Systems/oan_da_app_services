@@ -81,7 +81,7 @@ def caller_credentials() -> tuple[str | None, str | None]:
 	try:
 		auth = frappe.get_request_header("Authorization") or ""
 		csrf = frappe.get_request_header("X-CSRF-Token") or ""
-	except (AttributeError, RuntimeError):  # no bound request
+	except AttributeError, RuntimeError:  # no bound request
 		return None, None
 	scheme, _sep, token = str(auth).strip().partition(" ")
 	token = token.strip() if scheme.lower() == "bearer" else ""
