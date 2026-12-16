@@ -61,28 +61,34 @@ class RegistryCounter:
 		self._client = None
 
 	def count(self, filter_by: dict) -> int:
-		if self._client is None:
-			self._login()
-		_rows, pagination = utils.retry_unauthorized(
-			lambda: self._client.search_in_a_register(current_page=1, page_size=1, filter_by=filter_by),
-			self._login,
-			da_farmer_registry.FarmerRegistryError,
-		)
+		for attempt in (1, 2):
+			client = self._get_client()
+			try:
+				_rows, pagination = client.search_in_a_register(
+					current_page=1, page_size=1, filter_by=filter_by
+				)
+				break
+			except da_farmer_registry.FarmerRegistryError as exc:
+				if exc.kind != "unauthorized" or attempt == 2:
+					raise
+				self._client = None  # the token expired mid-run: log in again
 		return int((pagination or {}).get("number_of_items") or 0)
 
-	def _login(self) -> None:
-		settings = frappe.get_cached_doc(utils.SETTINGS_DOCTYPE)
-		try:
-			result = utils.sync_account_login(
-				also_required={
-					"Farmer Registry Domain": settings.farmer_registry_domain,
-					"Farmer Registry Form Register ID": settings.farmer_registry_form_register_id,
-				},
-				login=self._sso_login,
-			)
-		except utils.StaffAPIError as exc:
-			raise FarmerCountSyncError(f"{exc} for the farmer count sync") from exc
-		self._client = self._client_factory(result.access_token, result.csrf_token)
+	def _get_client(self):
+		if self._client is None:
+			settings = frappe.get_cached_doc(utils.SETTINGS_DOCTYPE)
+			try:
+				result = utils.sync_account_login(
+					also_required={
+						"Farmer Registry Domain": settings.farmer_registry_domain,
+						"Farmer Registry Form Register ID": settings.farmer_registry_form_register_id,
+					},
+					login=self._sso_login,
+				)
+			except utils.StaffAPIError as exc:
+				raise FarmerCountSyncError(f"{exc} for the farmer count sync") from exc
+			self._client = self._client_factory(result.access_token, result.csrf_token)
+		return self._client
 
 
 def sync_farmer_counts(counter: RegistryCounter | None = None) -> dict:

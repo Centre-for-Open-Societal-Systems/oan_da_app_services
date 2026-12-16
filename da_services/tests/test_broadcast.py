@@ -223,13 +223,13 @@ class TestBroadcast(IntegrationTestCase):
 		with as_user(COMMS_W01):
 			name = svc.broadcast(title="As sender", woreda="ET04-W01")["broadcast_id"]
 		readers = []
-		query = delivery.da_service.query_da_agents
+		query = delivery.team_agents
 
 		def spy(*args, **kw):
 			readers.append(frappe.session.user)
 			return query(*args, **kw)
 
-		with patch.object(delivery.da_service, "query_da_agents", side_effect=spy):
+		with patch.object(delivery, "team_agents", side_effect=spy):
 			delivery.build_recipient_logs(name)
 		self.assertEqual(readers, [COMMS_W01])
 		self.assertEqual(frappe.session.user, "Administrator")

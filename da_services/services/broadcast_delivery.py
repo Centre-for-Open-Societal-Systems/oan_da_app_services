@@ -17,8 +17,9 @@ import frappe
 from frappe.utils import add_to_date, create_batch, now_datetime
 from oan_messaging_service.api import queue_sms
 
+from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
 from da_services.integrations import da_farmer_registry
-from da_services.services import da_service, farmers, geo, notifications, utils
+from da_services.services import da_service, geo, notifications, utils
 
 BROADCAST = "DA Broadcast"
 AGENT_LOG = "DA Broadcast Delivery Log"
@@ -31,7 +32,8 @@ PHONE = "primary_phone_number"
 
 
 class SyncAccountRegistry:
-	"""Runs requests on a Farmer Registry client signed in with the Master Data Sync account."""
+	"""Runs requests on a Farmer Registry client signed in with the Master Data Sync account; signs
+	in again once when the token expires."""
 
 	def __init__(self):
 		self._client = None
@@ -39,13 +41,35 @@ class SyncAccountRegistry:
 	def __call__(self, request):
 		if self._client is None:
 			self._login()
-		return utils.retry_unauthorized(
-			lambda: request(self._client), self._login, da_farmer_registry.FarmerRegistryError
-		)
+		try:
+			return request(self._client)
+		except da_farmer_registry.FarmerRegistryError as exc:
+			if exc.kind != "unauthorized":
+				raise
+		self._login()
+		return request(self._client)
 
 	def _login(self) -> None:
 		tokens = utils.sync_account_login()
 		self._client = da_farmer_registry.client_from_settings(tokens.access_token, tokens.csrf_token)
+
+
+def team_agents(area: dict[str, str]) -> list[dict]:
+	"""The Development Agents the session user sees in ``area`` ({level: code}; empty is every area).
+
+	The rows of POST /da-agents: ``frappe.get_list`` applies DocPerm and User Permissions, the root
+	is left out, and the designation is an active Development Agent position.
+	"""
+	positions = da_service.development_agent_positions()
+	if not positions:  # "in" with no values: nobody is a Development Agent
+		return []
+	return frappe.get_list(
+		da_service.HIERARCHY,
+		filters={"name": ("!=", ROOT), "designation": ("in", positions), **area},
+		fields=["user", "da_id", "mobile_number"],
+		order_by="full_name asc, name asc",
+		limit=0,
+	)
 
 
 def enqueue_job(method: str, broadcast_name: str) -> None:
@@ -95,7 +119,7 @@ def build_recipient_logs(broadcast_name: str, registry: SyncAccountRegistry | No
 
 def _build_delivery_log(broadcast) -> int:
 	"""One Delivery Log row, and the In-App notification, for each agent of the sender's My Team list."""
-	agents, _total = da_service.query_da_agents(broadcast.area_filter())
+	agents = team_agents(broadcast.area_filter())
 	now = now_datetime()
 	for agent in agents:
 		if broadcast.in_app:
@@ -127,14 +151,17 @@ def _build_delivery_log(broadcast) -> int:
 
 def _build_farmer_log(broadcast, registry: SyncAccountRegistry) -> int:
 	"""One DA Broadcast Farmer Log row for each farmer of the sender's My Farmers list in the area."""
-	asked = {
-		f"{level}_code": {"eq": broadcast.get(level)} for level in geo.LEVEL_DOCTYPE if broadcast.get(level)
-	}
+	# As GET /farmers: the area asked for, limited to the sender's User Permissions.
+	filter_by = utils.apply_geo_user_permissions(
+		{f"{level}_code": {"eq": broadcast.get(level)} for level in geo.LEVEL_DOCTYPE if broadcast.get(level)}
+	)
 	done = set(frappe.get_all(FARMER_LOG, filters={"broadcast": broadcast.name}, pluck="farmer_id"))
 	page, outside = 1, 0
 	while True:
-		rows, pagination, filter_by = farmers.search_register(
-			registry, filter_by=asked, current_page=page, page_size=PAGE_SIZE
+		rows, pagination = registry(
+			lambda client, page=page: client.search_in_a_register(
+				current_page=page, page_size=PAGE_SIZE, filter_by=filter_by
+			)
 		)
 		rows = [r for r in rows or [] if isinstance(r, dict)]
 		for row in rows:

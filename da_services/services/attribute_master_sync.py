@@ -35,7 +35,6 @@ from frappe.utils import cint, now_datetime
 
 from da_services.integrations.master import MasterDataError
 from da_services.integrations.sso import SSOLoginError
-from da_services.services import utils
 from da_services.services.geo_master_sync import GeoSyncError, MasterDataSource
 
 PAGE_SIZE = 500
@@ -62,9 +61,14 @@ class AttributeSource(MasterDataSource):
 	"""Master Data code lists, read with the Master Data Sync account's SSO tokens."""
 
 	def attribute_values(self, attribute_id: str) -> list[dict]:
-		return utils.retry_unauthorized(
-			lambda: _all_values(self._get_client(), attribute_id), self._login, MasterDataError
-		)
+		for attempt in (1, 2):
+			try:
+				return _all_values(self._get_client(), attribute_id)
+			except MasterDataError as exc:
+				if exc.kind != "unauthorized" or attempt == 2:
+					raise
+				self._login()  # the token expired: log in again once
+		return []
 
 
 def _all_values(client, attribute_id: str) -> list[dict]:

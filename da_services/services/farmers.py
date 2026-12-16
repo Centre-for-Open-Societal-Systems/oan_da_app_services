@@ -27,7 +27,6 @@ from da_services.integrations.farmer_registry.mapper import (
 from da_services.services import constants as C
 from da_services.services.da_lookup import get_da_reference
 from da_services.services.pending_actions import derive_pending_actions_batch
-from da_services.services.utils import apply_geo_user_permissions
 from da_services.utils.permissions import require_permission
 
 
@@ -208,25 +207,6 @@ def get_farmer_change_requests(farmer_id: str, *, status: str | None = None, tab
 		"change_requests": [change_request_to_dict(r) for r in rows],
 		"total": len(rows),
 	}
-
-
-def search_register(
-	registry, *, filter_by: dict, current_page: int, page_size: int, search_text: str = ""
-) -> tuple[list, dict, dict]:
-	"""One page of the Farmer Registry register the session user may see: the search of GET
-	/farmers, also used by the broadcast job.
-
-	``registry`` runs a request on a signed-in registry client: with the caller's own tokens for
-	the endpoint, with the Master Data Sync account for a job. ``filter_by`` goes through
-	``apply_geo_user_permissions``. Returns the rows, the registry's pagination and the filter sent.
-	"""
-	filter_by = apply_geo_user_permissions(filter_by)
-	rows, pagination = registry(
-		lambda client: client.search_in_a_register(
-			current_page=current_page, page_size=page_size, filter_by=filter_by, search_text=search_text
-		)
-	)
-	return rows, pagination, filter_by
 
 
 def search_farmers(

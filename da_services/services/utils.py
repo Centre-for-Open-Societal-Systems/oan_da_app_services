@@ -9,7 +9,6 @@ sync (``da_registry_assignment_sync.py``):
 - ``base_url_from_domain`` turns a settings domain (``host.example.org`` or a full URL)
   into a base URL (used by Grievance, Crop Sown, DA Registry sync, …).
 - ``required_setting_value`` requires a non-empty Settings string (e.g. a register id).
-- ``retry_unauthorized`` signs in again and repeats a request once when its token was refused.
 - ``post_staff_api`` makes one staff-envelope POST with those tokens: the access token as
   ``Authorization: Bearer`` and the CSRF token as ``X-CSRF-Token``, header and cookie
   (double submit; a server-to-server call has no browser cookie).
@@ -124,18 +123,6 @@ def sync_account_login(*, also_required: dict[str, str | None] | None = None, lo
 		return_url=conf.get("sso_return_url") or get_url(),
 		timeout=int(conf.get("sso_timeout_seconds") or 20),
 	)
-
-
-def retry_unauthorized(request, login, error: type[Exception]):
-	"""``request()``; when it raises ``error`` of kind ``unauthorized`` (the token expired), run
-	``login`` and ask once more."""
-	try:
-		return request()
-	except error as exc:
-		if exc.kind != "unauthorized":
-			raise
-	login()
-	return request()
 
 
 def post_staff_api(

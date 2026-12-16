@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from da_services.services import broadcast_delivery, da_service, geo
+from da_services.services import broadcast_delivery, geo
 
 
 class DABroadcast(Document):
@@ -23,7 +23,7 @@ class DABroadcast(Document):
 		"""Refuse an area with no agent of the sender's My Team list: it would reach nobody."""
 		if self.recipient_group == "Farmers":
 			return
-		_agents, self.recipients = da_service.query_da_agents(self.area_filter(), limit=1)
+		self.recipients = len(broadcast_delivery.team_agents(self.area_filter()))
 		if not self.recipients:
 			frappe.throw(
 				_("No Development Agent of your team list is in this area; check the area."),
@@ -33,7 +33,7 @@ class DABroadcast(Document):
 	def after_insert(self):
 		broadcast_delivery.enqueue_job("build_recipient_logs", self.name)
 
-	def area_filter(self) -> dict[str, list[str]]:
-		"""The lowest area level filled, as ``{level: [code]}``; empty for every area."""
+	def area_filter(self) -> dict[str, str]:
+		"""The lowest area level filled, as ``{level: code}``; empty for every area."""
 		level = next((level for level in reversed(geo.LEVEL_DOCTYPE) if self.get(level)), None)
-		return {level: [self.get(level)]} if level else {}
+		return {level: self.get(level)} if level else {}

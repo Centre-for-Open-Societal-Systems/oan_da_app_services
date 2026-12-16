@@ -218,11 +218,7 @@ def _kebele_recipients(kebele: str) -> list[str]:
 
 
 def _broadcast_recipients(scope: str, scope_value: str | None) -> list[str]:
-	"""Users holding an active Development Agent grant inside the scope, de-duplicated.
-
-	Surveys notify by grant with this. A broadcast goes to the sender's team list instead:
-	see broadcast_delivery.
-	"""
+	"""Users holding an active Development Agent grant inside the scope, de-duplicated."""
 	if scope == "kebele":
 		return _kebele_recipients(scope_value)
 	filters: dict = {

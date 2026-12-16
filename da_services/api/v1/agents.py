@@ -351,6 +351,27 @@ def my_team_tree():
 
 # ---------------------------------------------------------------- DA Hierarchy list
 
+HIERARCHY = "DA Hierarchy"
+# Filters that take one value or several (comma-separated or a list), matched exactly.
+DA_AGENT_FILTERS = ("region", "zone", "woreda", "kebele", "specialisation", "user", "da_id")
+DA_AGENT_FIELDS = (
+	"name",
+	"user",
+	"full_name",
+	"da_id",
+	"designation",
+	"region",
+	"zone",
+	"woreda",
+	"kebele",
+	"specialisation",
+	"fayda_id",
+	"mobile_number",
+	"farmer_count",
+	"parent_da_hierarchy",
+	"is_group",
+)
+
 
 def _filter_values(field: str, value) -> list[str]:
 	"""A /da-agents filter: a list of strings, or one string; None or empty is no filter."""
@@ -399,17 +420,44 @@ def list_da_agents(**kwargs):
 	Returns the nodes as ``data``, with ``meta``: ``count`` (rows on this page), ``limit``, ``start``
 	and ``total`` (rows matching the filters).
 	"""
-	body = request_fields(
-		kwargs, *da_service.DA_AGENT_FILTERS, "search", "limit", "start", "include_attendance"
-	)
-	filters = {field: _filter_values(field, body.get(field)) for field in da_service.DA_AGENT_FILTERS}
+	from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
+
+	body = request_fields(kwargs, *DA_AGENT_FILTERS, "search", "limit", "start", "include_attendance")
+	positions = da_service.development_agent_positions()
+	filters: dict = {"name": ("!=", ROOT), "designation": ("in", positions)}
+	for field in DA_AGENT_FILTERS:
+		values = _filter_values(field, body.get(field))
+		if values:
+			filters[field] = ("in", values)
 	search = body.get("search")
 	if search is not None and not isinstance(search, str):
 		frappe.throw(_("search must be a string."), frappe.ValidationError)
+	search = (search or "").strip()
+	or_filters = {"da_id": ("like", f"%{search}%"), "full_name": ("like", f"%{search}%")} if search else None
 	limit, start = _parse_page(body.get("limit"), body.get("start"))
-	agents, total = da_service.query_da_agents(filters, search=search, limit=limit, start=start)
+	if not positions:  # "in" with no values: nobody is a Development Agent
+		return success_response(data=[], meta={"count": 0, "limit": limit, "start": start, "total": 0})
+
+	agents = frappe.get_list(
+		HIERARCHY,
+		filters=filters,
+		or_filters=or_filters,
+		fields=list(DA_AGENT_FIELDS),
+		order_by="full_name asc, name asc",
+		offset=start,
+		limit=limit,
+	)
 	if truthy(body.get("include_attendance")):
 		da_service.add_today_punches(agents)
+	# The same permission-aware query, counted. order_by="" drops the default ORDER BY, which
+	# PostgreSQL refuses next to COUNT(*).
+	total = frappe.get_list(
+		HIERARCHY,
+		filters=filters,
+		or_filters=or_filters,
+		fields=[{"COUNT": "*", "as": "total"}],
+		order_by="",
+	)[0].total
 	return success_response(
 		data=agents, meta={"count": len(agents), "limit": limit, "start": start, "total": total}
 	)

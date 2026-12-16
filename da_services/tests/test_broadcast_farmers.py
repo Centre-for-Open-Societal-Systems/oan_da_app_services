@@ -26,7 +26,7 @@ class FakeRegistry:
 	def __call__(self, request):
 		return request(self)
 
-	def search_in_a_register(self, *, current_page, page_size, filter_by, search_text):
+	def search_in_a_register(self, *, current_page, page_size, filter_by):
 		self.filters.append(filter_by)
 		start = (current_page - 1) * page_size
 		rows = [
@@ -222,7 +222,7 @@ class TestBroadcastFarmers(IntegrationTestCase):
 			users.append(frappe.session.user)
 			return {}
 
-		with patch.object(job.farmers, "apply_geo_user_permissions", side_effect=as_sender) as scoped:
+		with patch.object(job.utils, "apply_geo_user_permissions", side_effect=as_sender) as scoped:
 			self._run_jobs(name, registry=FakeRegistry([]))
 		self.assertEqual(scoped.call_args.args[0]["woreda_code"], {"eq": WOREDA})
 		self.assertEqual(users, [frappe.db.get_value("DA Broadcast", name, "owner")])
