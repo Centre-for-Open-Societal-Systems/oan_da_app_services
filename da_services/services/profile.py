@@ -913,7 +913,9 @@ def _create_request(
 		{
 			"doctype": DOCTYPE,
 			# da_id is read-only, fetched from user.username.
+			# da_hierarchy equals user (DA Hierarchy user nodes are named as User.name).
 			"user": user,
+			"da_hierarchy": user,
 			"status": PENDING,
 			"reason": (reason or "").strip() or None,
 			"client_op_id": client_op_id,

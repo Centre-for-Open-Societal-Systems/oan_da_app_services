@@ -1,7 +1,7 @@
 {
  "actions": [],
  "autoname": "format:DA-PCR-{YYYY}-{#######}",
- "creation": "2026-12-16 12:31:19.036823",
+ "creation": "2026-12-16 14:51:03.332435",
  "description": "A request to change a DA's profile. Approvals follow the site Workflow; registry sync runs before Approved is saved.",
  "doctype": "DocType",
  "editable_grid": 1,
@@ -10,6 +10,8 @@
   "user",
   "da_id",
   "status",
+  "da_hierarchy",
+  "da_position",
   "col_main",
   "reason",
   "sec_changes",
@@ -204,10 +206,27 @@
    "fieldtype": "Data",
    "label": "Client Op ID",
    "unique": 1
+  },
+  {
+   "description": "Set from User on validate (DA Hierarchy name = User.name).",
+   "fieldname": "da_hierarchy",
+   "fieldtype": "Link",
+   "label": "DA Hierarchy",
+   "options": "DA Hierarchy",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fetch_from": "da_hierarchy.designation",
+   "fieldname": "da_position",
+   "fieldtype": "Link",
+   "label": "DA Position",
+   "options": "DA Position",
+   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-12-16 14:04:09.547356",
+ "modified": "2026-12-16 14:56:57.840626",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Profile Change Request",

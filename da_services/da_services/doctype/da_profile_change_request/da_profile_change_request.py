@@ -27,6 +27,11 @@ OPEN_STATES = (PENDING, APPROVED)
 
 
 class DAProfileChangeRequest(Document):
+	def validate(self):
+		# DA Hierarchy user nodes are named as User.name — keep the Link aligned with ``user``.
+		if self.user:
+			self.da_hierarchy = self.user
+
 	def before_save(self):
 		if self.is_new() or self.status != APPROVED:
 			return

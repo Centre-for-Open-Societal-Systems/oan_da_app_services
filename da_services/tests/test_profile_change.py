@@ -433,6 +433,25 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		self.assertEqual(out["status"], "success", out)
 		get_da.assert_not_called()
 
+	def test_submit_sets_da_hierarchy_from_user(self):
+		"""PCR.da_hierarchy equals PCR.user (hierarchy doc name); da_position fetches designation."""
+		self._ensure_hierarchy(
+			DA1,
+			full_name="Abebe Bekele",
+			region="ET04",
+			zone="ET04-Z01",
+			woreda="ET04-W01",
+			kebele="ET04-W01-K03",
+			designation="SUPERVISOR",
+		)
+		frappe.db.commit()  # nosemgrep
+		out = self._submit_as(SUP, **_contact())
+		self.assertEqual(out["status"], "success", out)
+		doc = frappe.get_doc(PCR, out["data"]["name"])
+		self.assertEqual(doc.user, DA1)
+		self.assertEqual(doc.da_hierarchy, DA1)
+		self.assertEqual(doc.da_position, "SUPERVISOR")
+
 	# -- Desk Workflow decide (HTTP decide/cancel removed) --------------------------------
 
 	def test_a_supervisor_requests_and_an_administrator_approves(self):
