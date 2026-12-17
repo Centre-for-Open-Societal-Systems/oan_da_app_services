@@ -92,3 +92,38 @@ it and who last changed it, and when:
 | `modified_by_full_name` | that User's full name (`null` when the User has none) |
 
 The full names come from one `User` query per response (`services/utils.user_full_names`).
+
+## Send to farmers
+
+`POST /knowledge-base/articles/<article_id>/send-to-farmers`: the "Send to Farmers" modal.
+
+```json
+{
+  "message": "Daily update on weather",
+  "language": "EN",
+  "channels": ["sms", "telegram"],
+  "region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01", "kebele": null
+}
+```
+
+201 → `{"data": {"send_request_id": "KB-REQ-2026-0000001", "article", "language", "channels", "region", "zone", "woreda", "kebele", "delivery_status": "Queued"}}`.
+
+| Rule | Error |
+| --- | --- |
+| Caller needs create on **KB Send Request** (System Manager, OAN Administrator, Communications Officer, Supervisor, Executive, Development Agent) and must see the article | 403 / 404 |
+| Article must be `Published` | 400 |
+| `message` required and must fit one SMS part: 160 GSM-7 characters, or 70 when it has Amharic text (OAN Messaging sends nothing longer) | 400 |
+| `channels`: non-empty list of `sms`, `telegram`; must include `sms`. `telegram` is stored but not sent (no farmer has a Telegram chat id yet) | 400 |
+| `language`: one of the article's versions (`EN`, `አማ`); default the first | 400 |
+| Area: the lowest code sent is the area; levels above are optional and must be its parents; an unknown code is 400. Outside the caller's User Permissions, or no area for a caller limited to some areas | 400 / 403 |
+
+Nothing is sent inside the request. The flow (`services/kb_send_delivery.py`, same design as farmer broadcasts):
+
+1. **KB Send Request** is saved (article, message, language, `sms` / `telegram`, Region / Zone / Woreda / Kebele) and recorded as the `knowledge_base.article.sent` audit event. Its `after_insert` queues job 1.
+2. **Job 1 `build_farmer_logs`** runs as the sender: pages through the `GET /farmers` search (Master Data Sync account) for the area within the sender's User Permissions, and writes one **KB Send Log** row per farmer: `send_request`, `farmer_id`, `reg_id`, `farmer_name`, `phone`, area Links, `status` = `Queued` (has a phone) or `Not sent`. Then it recounts `KB Article.send_count` and sets `recipients`, `logs_ready`.
+3. **Job 2 `queue_farmer_sms`** queues one SMS per `Queued` row with a phone (`queue_sms`, purpose `broadcast`, in the chosen language) and keeps the OAN Message on the row; when OAN Messaging queues nothing, the row is `Not sent`.
+4. **Every 5 minutes** `sync_sms_status` copies the OAN Message state (`Sent` / `Delivered` / `Failed` / `Unknown`) to the row.
+
+`delivery_status` goes `Queued` → `Sending` → `Completed`, or `Failed` (reason in the Error Log); an unfinished request is resumed hourly for 6 hours without a second row or SMS per farmer.
+
+`send_count` = the KB Send Log rows of the article: every farmer it was sent to, over all requests.

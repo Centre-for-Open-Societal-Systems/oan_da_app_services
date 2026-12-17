@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "format:KB-SND-{#######}",
  "creation": "2026-11-09 12:00:00",
- "description": "One send of a KB Article to one recipient. KB Article.send_count is derived from these rows.",
+ "description": "One send of a KB Article to one recipient: a farmer of a KB Send Request, with the state of their SMS. KB Article.send_count is derived from these rows.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -11,7 +11,20 @@
   "channel",
   "col_a",
   "sent_by",
-  "sent_on"
+  "sent_on",
+  "send_request",
+  "status",
+  "oan_message",
+  "sec_farmer",
+  "farmer_id",
+  "reg_id",
+  "farmer_name",
+  "phone",
+  "col_farmer",
+  "region",
+  "zone",
+  "woreda",
+  "kebele"
  ],
  "fields": [
   {
@@ -61,10 +74,97 @@
    "fieldtype": "Datetime",
    "label": "Sent On",
    "read_only": 1
+  },
+  {
+   "fieldname": "send_request",
+   "fieldtype": "Link",
+   "label": "Send Request",
+   "options": "KB Send Request",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Queued\nSent\nDelivered\nFailed\nUnknown\nNot sent",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "The SMS state, copied from its OAN Message."
+  },
+  {
+   "fieldname": "oan_message",
+   "fieldtype": "Data",
+   "label": "OAN Message",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sec_farmer",
+   "fieldtype": "Section Break",
+   "label": "Farmer"
+  },
+  {
+   "fieldname": "farmer_id",
+   "fieldtype": "Data",
+   "label": "Farmer ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reg_id",
+   "fieldtype": "Data",
+   "label": "Registration ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "farmer_name",
+   "fieldtype": "Data",
+   "label": "Farmer Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "phone",
+   "fieldtype": "Data",
+   "label": "Phone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_farmer",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Link",
+   "label": "Region",
+   "options": "DA Region",
+   "read_only": 1
+  },
+  {
+   "fieldname": "zone",
+   "fieldtype": "Link",
+   "label": "Zone",
+   "options": "DA Zone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "woreda",
+   "fieldtype": "Link",
+   "label": "Woreda",
+   "options": "DA Woreda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kebele",
+   "fieldtype": "Link",
+   "label": "Kebele",
+   "options": "DA Kebele",
+   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-11-20 22:01:15.822562",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "KB Send Log",

@@ -14,6 +14,7 @@ OAN Message. The farmer search uses the Master Data Sync account, as a job has n
 from __future__ import annotations
 
 import frappe
+import requests
 from frappe.utils import add_to_date, create_batch, now_datetime
 from oan_messaging_service.api import queue_sms
 
@@ -37,6 +38,7 @@ class SyncAccountRegistry:
 
 	def __init__(self):
 		self._client = None
+		self._session = requests.Session()  # one open connection for the whole job
 
 	def __call__(self, request):
 		if self._client is None:
@@ -51,7 +53,9 @@ class SyncAccountRegistry:
 
 	def _login(self) -> None:
 		tokens = utils.sync_account_login()
-		self._client = da_farmer_registry.client_from_settings(tokens.access_token, tokens.csrf_token)
+		self._client = da_farmer_registry.client_from_settings(
+			tokens.access_token, tokens.csrf_token, session=self._session
+		)
 
 
 def team_agents(area: dict[str, str]) -> list[dict]:
@@ -153,11 +157,20 @@ def _build_delivery_log(broadcast) -> int:
 
 def _build_farmer_log(broadcast, registry: SyncAccountRegistry) -> int:
 	"""One DA Broadcast Farmer Log row for each farmer of the sender's My Farmers list in the area."""
-	# As GET /farmers: the area asked for, limited to the sender's User Permissions.
-	filter_by = utils.apply_geo_user_permissions(
-		{f"{level}_code": {"eq": broadcast.get(level)} for level in geo.LEVEL_DOCTYPE if broadcast.get(level)}
-	)
 	done = set(frappe.get_all(FARMER_LOG, filters={"broadcast": broadcast.name}, pluck="farmer_id"))
+	return log_area_farmers(broadcast, registry, done, lambda row: _log_farmer(broadcast, row, registry))
+
+
+def log_area_farmers(record, registry: SyncAccountRegistry, done: set, log_farmer) -> int:
+	"""Call ``log_farmer(row)`` for each farmer of the session user's My Farmers list in the area of
+	``record`` (its Region / Zone / Woreda / Kebele) whose ``internal_record_id`` is not in ``done``.
+
+	As GET /farmers: the area asked for, limited to the session user's User Permissions. Commits
+	after each page, so a job that stops carries on from there. Returns how many are logged in all.
+	"""
+	filter_by = utils.apply_geo_user_permissions(
+		{f"{level}_code": {"eq": record.get(level)} for level in geo.LEVEL_DOCTYPE if record.get(level)}
+	)
 	page, outside = 1, 0
 	while True:
 		rows, pagination = registry(
@@ -170,27 +183,27 @@ def _build_farmer_log(broadcast, registry: SyncAccountRegistry) -> int:
 			farmer_id = row.get("internal_record_id")
 			if not farmer_id or farmer_id in done:
 				continue
-			if not _in_area(row, filter_by):
+			if not in_area(row, filter_by):
 				outside += 1
 				continue
-			_log_farmer(broadcast, row, registry)
+			log_farmer(row)
 			done.add(farmer_id)
-		# A page at a time, so a job that stops carries on from there.
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		if not rows or page * PAGE_SIZE >= int((pagination or {}).get("number_of_items") or 0):
 			break
 		page += 1
 	if outside:
 		frappe.logger("da_services").warning(
-			"Farmer broadcast %s: %s registry rows outside %s were skipped",
-			broadcast.name,
+			"%s %s: %s registry rows outside %s were skipped",
+			record.doctype,
+			record.name,
 			outside,
 			filter_by,
 		)
 	return len(done)
 
 
-def _in_area(row: dict, filter_by: dict) -> bool:
+def in_area(row: dict, filter_by: dict) -> bool:
 	"""Whether the row is inside the area asked for: a filter the registry did not apply must not
 	widen the send. The row has to name the lowest level, and no level may name another place."""
 	lowest = None
@@ -205,13 +218,13 @@ def _in_area(row: dict, filter_by: dict) -> bool:
 	return bool(lowest) or not any(f"{level}_name" in filter_by for level in geo.LEVEL_DOCTYPE)
 
 
-def _area_of(broadcast, row: dict) -> dict:
+def area_of(record, row: dict) -> dict:
 	"""The farmer's own Region / Zone / Woreda / Kebele codes, for the log's area Links.
 
-	The broadcast's area where it names one; below it, the registry's names, each looked up under the
+	The record's area where it names one; below it, the registry's names, each looked up under the
 	level above. It stops at a name the geo masters do not hold exactly once and leaves the rest empty.
 	"""
-	area = {level: broadcast.get(level) for level in geo.LEVEL_DOCTYPE}
+	area = {level: record.get(level) for level in geo.LEVEL_DOCTYPE}
 	above = None
 	for level, doctype in geo.LEVEL_DOCTYPE.items():
 		if not area[level]:
@@ -227,27 +240,37 @@ def _area_of(broadcast, row: dict) -> dict:
 	return area
 
 
-def _log_farmer(broadcast, row: dict, registry: SyncAccountRegistry) -> None:
-	farmer_id = row["internal_record_id"]
+def farmer_contact(row: dict, registry: SyncAccountRegistry) -> tuple[str | None, str]:
+	"""The farmer's phone, and the log status to use: Queued with a phone, else Not sent, or Failed
+	when the registry refused to read the record."""
 	phone, without_phone = row.get(PHONE), "Not sent"
 	try:
 		if PHONE not in row:  # not a column of the registry's list view: read the farmer's record
+			farmer_id = row["internal_record_id"]
 			phone = (registry(lambda client: client.get_subject_record(farmer_id)) or {}).get(PHONE)
 	except da_farmer_registry.FarmerRegistryError as exc:
 		if exc.kind != "rejected":  # the registry itself is out of reach: stop, and resume later
 			raise
 		without_phone = "Failed"
+	return phone, "Queued" if phone else without_phone
+
+
+def farmer_name(row: dict) -> str | None:
+	return row.get("record_name") or " ".join(p for p in (row.get("first_name"), row.get("last_name")) if p)
+
+
+def _log_farmer(broadcast, row: dict, registry: SyncAccountRegistry) -> None:
+	phone, status = farmer_contact(row, registry)
 	frappe.get_doc(
 		{
 			"doctype": FARMER_LOG,
 			"broadcast": broadcast.name,
-			"farmer_id": farmer_id,
+			"farmer_id": row["internal_record_id"],
 			"reg_id": row.get("functional_record_id"),
-			"farmer_name": row.get("record_name")
-			or " ".join(p for p in (row.get("first_name"), row.get("last_name")) if p),
+			"farmer_name": farmer_name(row),
 			"phone": phone,
-			"status": "Queued" if phone else without_phone,
-			**_area_of(broadcast, row),
+			"status": status,
+			**area_of(broadcast, row),
 		}
 	).insert(ignore_permissions=True)  # no role has create: only this job writes the log
 

@@ -13,7 +13,9 @@ class KBSendLog(Document):
 		self.sent_on = self.sent_on or now_datetime()
 
 	def after_insert(self):
-		refresh_send_count(self.article)
+		# The farmer job writes many rows and recounts once, at its end.
+		if not self.flags.from_send_job:
+			refresh_send_count(self.article)
 
 	def on_trash(self):
 		frappe.throw(_("Send log rows are history; they cannot be deleted."))
