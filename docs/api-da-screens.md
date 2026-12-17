@@ -419,8 +419,8 @@ Unassigned / Breaching SLA / Resolved (30d).
 
 Backend contract: [knowledge-base-integration.md](knowledge-base-integration.md). Postman: `postman/DA-Services/`.
 
-`Article {name, title, category (KB Category category_id), summary, languages[], status, send_count, audience_scopes[]}`;
-`KnowledgeVideo {name, title, category (category_id), youtube_url, status, audience_scopes[]}`;
+`Article {name, title, category (KB Category category_id), summary, languages[], status, send_count, audience_scopes[], owner, owner_full_name, creation, modified, modified_by, modified_by_full_name}`;
+`KnowledgeVideo {name, title, category (category_id), youtube_url, status, audience_scopes[], owner, owner_full_name, creation, modified, modified_by, modified_by_full_name}`;
 `KB Category {category_id (KB-CAT-#####), category_name (unique label), category_name_am, color, sort_order, enabled}`.
 
 Broadcast (prototype / later): `Signal`, `Dispatch` — audiences include "My linked farmers" and kebele groups.

@@ -50,8 +50,8 @@ TABLES = {"audience_scopes": common.SCOPE_FIELDS}
 def _full(doc) -> dict:
 	d = {f: doc.get(f) for f in LIST_FIELDS}
 	d["audience_scopes"] = common.serialize_scopes(doc)
-	d["modified"] = doc.modified
-	return d
+	d.update({f: doc.get(f) for f in common.AUDIT_FIELDS})
+	return common.add_audit([d])[0]
 
 
 @route(f"{BASE}", methods=("GET",), summary="List knowledge-base videos")
@@ -61,7 +61,7 @@ def list_videos(category=None, source=None, status=None, search=None, limit=20, 
 	common.read_ctx("KB Video")
 	rows, meta = common.list_items(
 		DOCTYPE,
-		fields=LIST_FIELDS,
+		fields=[*LIST_FIELDS, *common.AUDIT_FIELDS],
 		search_fields=("title", "description"),
 		category=category,
 		source=source,
@@ -70,7 +70,7 @@ def list_videos(category=None, source=None, status=None, search=None, limit=20, 
 		limit=limit,
 		start=start,
 	)
-	return success_response(data=[dict(r) for r in rows], meta=meta)
+	return success_response(data=common.add_audit([dict(r) for r in rows]), meta=meta)
 
 
 @route(f"{BASE}/<video_id>", methods=("GET",), summary="One knowledge-base video")

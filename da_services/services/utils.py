@@ -260,3 +260,16 @@ def apply_geo_user_permissions(filter_by: dict | None, user: str | None = None) 
 		if asked:
 			out[key.replace("_code", "_name")] = _as_filter(_names_of(doctype, asked))
 	return out
+
+
+def user_full_names(users) -> dict[str, str]:
+	"""{user: full name} for the given User ids, in one query. Empty ids are skipped, and a
+	User with no full name is left out."""
+	users = {u for u in users if u}
+	if not users:
+		return {}
+	return {
+		u.name: u.full_name
+		for u in frappe.get_all("User", filters={"name": ("in", list(users))}, fields=["name", "full_name"])
+		if u.full_name
+	}

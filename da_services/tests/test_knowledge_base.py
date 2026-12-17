@@ -122,6 +122,7 @@ def _cleanup():
 		for n in frappe.get_all(dt, filters={"title": ("like", f"{TAG}%")}, pluck="name"):
 			frappe.delete_doc(dt, n, force=True, ignore_permissions=True)
 	frappe.db.delete("DA RBAC Assignment", {"user": ("in", USERS)})
+	frappe.db.delete("User Permission", {"user": ("in", USERS), "allow": "User"})
 	for name in frappe.get_all("KB Category", filters={"category_name": ("like", f"{TAG}%")}, pluck="name"):
 		frappe.delete_doc("KB Category", name, force=True, ignore_permissions=True)
 	if frappe.db.exists("KB Source", SOURCE):
@@ -309,6 +310,34 @@ class TestKnowledgeBase(IntegrationTestCase):
 		upd = video_api.update_video(res["data"]["name"], youtube_url="https://youtu.be/9bZkp7q19f0")
 		self.assertEqual(upd["data"]["youtube_id"], "9bZkp7q19f0")
 
+	def test_list_and_get_show_who_created_and_last_changed_an_item(self):
+		frappe.set_user(WRITER)
+		article = _article(status="Published", audience_scopes=[{"region": "ET04"}])["data"]["name"]
+		video = _video(status="Published", audience_scopes=[{"region": "ET04"}])["data"]["name"]
+		frappe.set_user(SUPERVISOR)
+		article_api.update_article(article, summary="changed")
+		video_api.update_video(video, description="changed")
+
+		names = {u: frappe.db.get_value("User", u, "full_name") for u in (WRITER, SUPERVISOR)}
+		for api, list_items, get_item, name in (
+			(article_api, article_api.list_articles, article_api.get_article, article),
+			(video_api, video_api.list_videos, video_api.get_video, video),
+		):
+			doc = frappe.get_doc(api.DOCTYPE, name)
+			listed = next(r for r in list_items(search=TAG, limit=100)["data"] if r["name"] == name)
+			for item in (listed, get_item(name)["data"]):
+				self.assertEqual(
+					(
+						item["owner"],
+						item["owner_full_name"],
+						item["modified_by"],
+						item["modified_by_full_name"],
+					),
+					(WRITER, names[WRITER], SUPERVISOR, names[SUPERVISOR]),
+					api.DOCTYPE,
+				)
+				self.assertEqual((item["creation"], item["modified"]), (doc.creation, doc.modified))
+
 	def test_video_bad_url_is_a_validation_error(self):
 		frappe.set_user(WRITER)
 		self.assertEqual(_code(_video(youtube_url="nope")), "VALIDATION_ERROR")
@@ -324,6 +353,62 @@ class TestKnowledgeBase(IntegrationTestCase):
 			self.assertEqual(_code(vid), "ok", user)
 			upd = video_api.update_video(vid["data"]["name"], title=f"{TAG} renamed")
 			self.assertEqual(_code(upd), "ok", user)
+
+	def test_writers_see_draft_and_archived_items_of_their_permitted_users_only(self):
+		from frappe.permissions import add_user_permission
+
+		created = {}
+		for user, status in (
+			(WRITER, "Draft"),
+			(EXECUTIVE, "Draft"),
+			(SUPERVISOR, "Draft"),
+			(WRITER, "Archived"),
+		):
+			frappe.set_user(user)
+			for kind, make in (("article", _article), ("video", _video)):
+				created[(kind, user, status)] = make(title=f"{TAG} {user} {status}", status=status)["data"][
+					"name"
+				]
+		frappe.set_user(WRITER)
+		published = {
+			"article": _article(status="Published")["data"]["name"],
+			"video": _video(status="Published")["data"]["name"],
+		}
+
+		# The Supervisor's team: themselves and the Executive (as DA Hierarchy User Permissions give)
+		frappe.set_user("Administrator")
+		for allowed in (SUPERVISOR, EXECUTIVE):
+			add_user_permission("User", allowed, SUPERVISOR, ignore_permissions=True)
+		_commit()
+
+		for kind, list_items, get_item in (
+			("article", article_api.list_articles, article_api.get_article),
+			("video", video_api.list_videos, video_api.get_video),
+		):
+			mine = {created[(kind, EXECUTIVE, "Draft")], created[(kind, SUPERVISOR, "Draft")]}
+			others = {created[(kind, WRITER, "Draft")], created[(kind, WRITER, "Archived")]}
+
+			frappe.set_user(SUPERVISOR)
+			names = {r["name"] for r in list_items(search=TAG, limit=100)["data"]}
+			self.assertEqual(names & (mine | others), mine, kind)
+			self.assertIn(published[kind], names, kind)  # Published is not limited by owner
+			drafts = {r["name"] for r in list_items(search=TAG, status="Draft", limit=100)["data"]}
+			self.assertEqual(drafts, mine, kind)
+			self.assertEqual(list_items(search=TAG, status="Archived", limit=100)["meta"]["total"], 0, kind)
+			for name in mine | {published[kind]}:
+				self.assertEqual(_code(get_item(name)), "ok", (kind, name))
+			for name in others:
+				self.assertEqual(_code(get_item(name)), "NOT_FOUND", (kind, name))
+
+			# No User Permission on User: not limited, as in Frappe
+			frappe.set_user(WRITER)
+			names = {r["name"] for r in list_items(search=TAG, limit=100)["data"]}
+			self.assertTrue((mine | others | {published[kind]}) <= names, kind)
+
+		# Editing goes through the same check: another team's draft is not found
+		frappe.set_user(SUPERVISOR)
+		upd = article_api.update_article(created[("article", WRITER, "Draft")], summary="x")
+		self.assertEqual(_code(upd), "NOT_FOUND")
 
 	def test_unknown_item_is_not_found(self):
 		frappe.set_user(WRITER)
