@@ -8,6 +8,8 @@ from frappe.model.document import Document
 
 class FarmerBeneficiary(Document):
 	def validate(self):
+		# Trimmed, so a name of spaces is empty and the reqd check refuses it.
+		self.farmer_name = (self.farmer_name or "").strip()
 		self._validate_unique_farmer_in_segment()
 
 	def _validate_unique_farmer_in_segment(self):

@@ -61,8 +61,8 @@ def _full(doc) -> dict:
 		for r in doc.languages
 	]
 	d["audience_scopes"] = common.serialize_scopes(doc)
-	d["modified"] = doc.modified
-	return d
+	d.update({f: doc.get(f) for f in common.AUDIT_FIELDS})
+	return common.add_audit([d])[0]
 
 
 @route(f"{BASE}", methods=("GET",), summary="List knowledge-base articles")
@@ -78,7 +78,7 @@ def list_articles(category=None, source=None, status=None, language=None, search
 		extra = {"name": ("in", list(set(matching)) or ["__none__"])}
 	rows, meta = common.list_items(
 		DOCTYPE,
-		fields=LIST_FIELDS,
+		fields=[*LIST_FIELDS, *common.AUDIT_FIELDS],
 		search_fields=("title", "summary"),
 		category=category,
 		source=source,
@@ -99,6 +99,9 @@ def list_articles(category=None, source=None, status=None, language=None, search
 			item["title"] = chosen.title or item["title"]
 			item["summary"] = chosen.summary or item["summary"]
 		data.append(item)
+	data = common.add_audit(data)
+	if status == "Published":
+		data = common.add_can_archive(DOCTYPE, data)
 	return success_response(data=data, meta=meta)
 
 

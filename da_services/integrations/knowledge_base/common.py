@@ -7,7 +7,10 @@ authorization):
   audience covers them: no audience rows = everyone; otherwise at least one Region / Zone /
   Woreda row must lie inside, or above, one of the user's own grants.
 * Write: OAN Administrator, Supervisor, Executive, System Manager. Writers see every
-  status and every audience. Communications Officer is read only.
+  audience, every Published item, and the Draft / Archived items whose ``owner`` their User
+  Permissions on ``User`` allow: their own and their DA Hierarchy team's
+  (services/hierarchy_user_permissions.py). A writer with no User Permission on ``User``, and
+  Administrator, is not limited, as in Frappe. Communications Officer is read only.
 
 An item the caller may not see is answered with "not found", not "forbidden", so its
 existence is not revealed.
@@ -21,11 +24,14 @@ import frappe
 from frappe import _
 
 from da_services.services import constants as C
+from da_services.services.utils import permitted_geo_values, user_full_names
 from da_services.utils.permissions import granted_areas, require_permission
 
 MAX_PAGE_LENGTH = 100
 STATUSES = ("Draft", "Published", "Archived")
 SCOPE_FIELDS = ("region", "zone", "woreda")
+# Who created and last changed an item, and when; add_audit adds the two full names.
+AUDIT_FIELDS = ["owner", "creation", "modified", "modified_by"]
 
 
 # ---- request helpers -------------------------------------------------------------------
@@ -40,8 +46,35 @@ def write_ctx(doctype: str) -> None:
 
 
 def is_writer(doctype: str) -> bool:
-	"""An editor of `doctype` (its `write` permission) sees every status and audience."""
+	"""An editor of `doctype` (its `write` permission) sees every status and audience; Draft and
+	Archived items only as ``unpublished_owners`` allows."""
 	return frappe.has_permission(doctype, "write", user=frappe.session.user)
+
+
+def unpublished_owners(user: str | None = None) -> set[str] | None:
+	"""The owners whose Draft / Archived items ``user`` may see: the Users their User Permissions
+	on ``User`` allow (themselves and their DA Hierarchy team), and always themselves. None is no
+	limit: Administrator, or a user with no User Permission on ``User``."""
+	user = user or frappe.session.user
+	if user == "Administrator":
+		return None
+	allowed = permitted_geo_values(user, "User")
+	return {user, *allowed} if allowed else None
+
+
+def _unpublished_visible(row, owners: set[str] | None) -> bool:
+	return row.status == "Published" or owners is None or row.owner in owners
+
+
+def add_can_archive(doctype: str, items: list[dict]) -> list[dict]:
+	"""Give each item (which already has ``owner``) ``can_archive``: the caller is a writer of
+	``doctype`` and the item's owner is one ``unpublished_owners`` allows (always true for a
+	writer it does not limit). A reader gets false."""
+	writer = is_writer(doctype)
+	owners = unpublished_owners() if writer else None
+	for item in items:
+		item["can_archive"] = writer and (owners is None or item.get("owner") in owners)
+	return items
 
 
 def clamp_page(limit, start) -> tuple[int, int]:
@@ -174,11 +207,16 @@ def list_items(
 		doctype,
 		filters=filters,
 		or_filters=or_filters,
-		fields=fields,
+		fields=list(dict.fromkeys([*fields, "status", "owner"])),
 		order_by="published_on desc, modified desc",
 	)
-	allowed = visible_names(doctype, [r.name for r in rows])
-	rows = [r for r in rows if r.name in allowed]
+	if is_writer(doctype):
+		# Draft / Archived: only the owners the writer's User Permissions on User allow.
+		owners = unpublished_owners()
+		rows = [r for r in rows if _unpublished_visible(r, owners)]
+	else:
+		allowed = visible_names(doctype, [r.name for r in rows])
+		rows = [r for r in rows if r.name in allowed]
 	total = len(rows)
 	page = rows[start : start + limit]
 	return page, {"count": len(page), "total": total, "limit": limit, "start": start}
@@ -188,9 +226,11 @@ def get_item(doctype: str, name: str):
 	if not frappe.db.exists(doctype, name):
 		not_found(doctype, name)
 	doc = frappe.get_doc(doctype, name)
-	if not is_writer(doctype):
-		if doc.status != "Published" or name not in visible_names(doctype, [name]):
+	if is_writer(doctype):
+		if not _unpublished_visible(doc, unpublished_owners()):
 			not_found(doctype, name)
+	elif doc.status != "Published" or name not in visible_names(doctype, [name]):
+		not_found(doctype, name)
 	return doc
 
 
@@ -230,3 +270,13 @@ def apply_fields(doc, data: dict, scalar_fields: tuple[str, ...], table_fields: 
 
 def serialize_scopes(doc) -> list[dict]:
 	return [{k: r.get(k) for k in SCOPE_FIELDS} for r in doc.get("audience_scopes") or []]
+
+
+def add_audit(items: list[dict]) -> list[dict]:
+	"""Give each item (which already has AUDIT_FIELDS) ``owner_full_name`` and
+	``modified_by_full_name``: the User's full name, or None when it has none."""
+	names = user_full_names({item.get(f) for item in items for f in ("owner", "modified_by")})
+	for item in items:
+		item["owner_full_name"] = names.get(item.get("owner"))
+		item["modified_by_full_name"] = names.get(item.get("modified_by"))
+	return items

@@ -381,7 +381,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"List articles returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                  "pm.test(\"List articles returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Each listed item has who created and last changed it\", function () { var d = pm.response.json().data; var row = Array.isArray(d) ? d[0] : d; if (!row) { return; } pm.expect(row).to.have.property(\"owner\"); pm.expect(row).to.have.property(\"owner_full_name\"); pm.expect(row).to.have.property(\"creation\"); pm.expect(row).to.have.property(\"modified\"); pm.expect(row).to.have.property(\"modified_by\"); pm.expect(row).to.have.property(\"modified_by_full_name\"); });",
+                  "if ((pm.request.url.query.toObject() || {}).status === \"Published\") { pm.test(\"Published rows say whether the caller may archive them\", function () { (pm.response.json().data || []).forEach(function (row) { pm.expect(row.can_archive).to.be.a(\"boolean\"); }); }); }"
                 ]
               }
             }
@@ -449,7 +451,7 @@
                 }
               ]
             },
-            "description": "Readers see only Published items whose audience covers them; writers see every status/audience (optionally filter with status). Response meta: count, total, limit (max 100), start. Disabled query params are optional filters. `language` returns that language's title/summary (fallback to default)."
+            "description": "Readers see only Published items whose audience covers them; writers see every audience and every Published item, but Draft / Archived items only when their `owner` is allowed by the writer's User Permissions on User (themselves and their DA Hierarchy team; no User Permission on User = no limit) (optionally filter with status). Response meta: count, total, limit (max 100), start. Disabled query params are optional filters. `language` returns that language's title/summary (fallback to default). Each item also has `owner`, `owner_full_name`, `creation`, `modified`, `modified_by` and `modified_by_full_name` (the full names are null for a User without one). With `status=Published` each row also has `can_archive`: true when the caller is a writer and the row's `owner` is allowed by their User Permissions on User (themselves and their DA Hierarchy team; no User Permission on User = every owner); readers get false."
           },
           "response": []
         },
@@ -461,7 +463,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Get article returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                  "pm.test(\"Get article returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Item has who created and last changed it\", function () { var d = pm.response.json().data; var row = Array.isArray(d) ? d[0] : d; if (!row) { return; } pm.expect(row).to.have.property(\"owner\"); pm.expect(row).to.have.property(\"owner_full_name\"); pm.expect(row).to.have.property(\"creation\"); pm.expect(row).to.have.property(\"modified\"); pm.expect(row).to.have.property(\"modified_by\"); pm.expect(row).to.have.property(\"modified_by_full_name\"); });"
                 ]
               }
             }
@@ -497,7 +500,7 @@
                 "{{article_id}}"
               ]
             },
-            "description": "One article with every language version (title, summary, body) and its audience scopes."
+            "description": "One article with every language version (title, summary, body) and its audience scopes. Each item also has `owner`, `owner_full_name`, `creation`, `modified`, `modified_by` and `modified_by_full_name` (the full names are null for a User without one). A Draft / Archived item whose `owner` the caller's User Permissions on User do not allow is answered 404."
           },
           "response": []
         },
@@ -696,7 +699,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"List videos returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                  "pm.test(\"List videos returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Each listed item has who created and last changed it\", function () { var d = pm.response.json().data; var row = Array.isArray(d) ? d[0] : d; if (!row) { return; } pm.expect(row).to.have.property(\"owner\"); pm.expect(row).to.have.property(\"owner_full_name\"); pm.expect(row).to.have.property(\"creation\"); pm.expect(row).to.have.property(\"modified\"); pm.expect(row).to.have.property(\"modified_by\"); pm.expect(row).to.have.property(\"modified_by_full_name\"); });",
+                  "if ((pm.request.url.query.toObject() || {}).status === \"Published\") { pm.test(\"Published rows say whether the caller may archive them\", function () { (pm.response.json().data || []).forEach(function (row) { pm.expect(row.can_archive).to.be.a(\"boolean\"); }); }); }"
                 ]
               }
             }
@@ -760,7 +765,7 @@
                 }
               ]
             },
-            "description": "Readers see only Published items whose audience covers them; writers see every status/audience (optionally filter with status). Response meta: count, total, limit (max 100), start. Disabled query params are optional filters."
+            "description": "Readers see only Published items whose audience covers them; writers see every audience and every Published item, but Draft / Archived items only when their `owner` is allowed by the writer's User Permissions on User (themselves and their DA Hierarchy team; no User Permission on User = no limit) (optionally filter with status). Response meta: count, total, limit (max 100), start. Disabled query params are optional filters. Each item also has `owner`, `owner_full_name`, `creation`, `modified`, `modified_by` and `modified_by_full_name` (the full names are null for a User without one). With `status=Published` each row also has `can_archive`: true when the caller is a writer and the row's `owner` is allowed by their User Permissions on User (themselves and their DA Hierarchy team; no User Permission on User = every owner); readers get false."
           },
           "response": []
         },
@@ -772,7 +777,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Get video returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                  "pm.test(\"Get video returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Item has who created and last changed it\", function () { var d = pm.response.json().data; var row = Array.isArray(d) ? d[0] : d; if (!row) { return; } pm.expect(row).to.have.property(\"owner\"); pm.expect(row).to.have.property(\"owner_full_name\"); pm.expect(row).to.have.property(\"creation\"); pm.expect(row).to.have.property(\"modified\"); pm.expect(row).to.have.property(\"modified_by\"); pm.expect(row).to.have.property(\"modified_by_full_name\"); });"
                 ]
               }
             }
@@ -808,7 +814,7 @@
                 "{{video_id}}"
               ]
             },
-            "description": "One video with its audience scopes."
+            "description": "One video with its audience scopes. Each item also has `owner`, `owner_full_name`, `creation`, `modified`, `modified_by` and `modified_by_full_name` (the full names are null for a User without one). A Draft / Archived item whose `owner` the caller's User Permissions on User do not allow is answered 404."
           },
           "response": []
         },
@@ -1080,7 +1086,8 @@
                   "disabled": true
                 }
               ]
-            }
+            },
+            "description": "Rows include `farmer_id` and `farmer_name`."
           },
           "response": []
         },
@@ -1110,7 +1117,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\r\n    \"farmer_id\": \"FR-125\",\r\n    \"region\": \"ET01\",\r\n    \"zone\": \"ET0101\",\r\n    \"woreda\": \"ET010108\",\r\n    \"kebele\": \"ET01010805\",\r\n    \"beneficiary_segment\": \"BS-00001\"\r\n}",
+              "raw": "{\n    \"farmers\": [\n        {\"farmer_id\": \"FR-125\", \"farmer_name\": \"Abebe Kebede\"}\n    ],\n    \"region\": \"ET01\",\n    \"zone\": \"ET0101\",\n    \"woreda\": \"ET010108\",\n    \"kebele\": \"ET01010805\",\n    \"beneficiary_segment\": \"BS-00001\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1127,7 +1134,8 @@
                 "da-services",
                 "farmer-beneficiaries"
               ]
-            }
+            },
+            "description": "Body `farmers`: 1-500 `{farmer_id, farmer_name}` objects, both required (the former `farmer_ids` is refused), plus `region`, `zone`, `woreda`, `kebele`, `beneficiary_segment`. Created rows include `farmer_name`."
           },
           "response": []
         }
