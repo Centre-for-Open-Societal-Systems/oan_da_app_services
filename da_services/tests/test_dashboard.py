@@ -179,6 +179,7 @@ class TestDashboard(IntegrationTestCase):
 				scheduled_at=f"{today()} 10:00:00",
 				farmers=[{"farmer_id": "FRM-G1", "farmer_name": "Gather Farmer", "phone": "911111111"}],
 				location={"name": "Hall", "landmark": "beside school", "lat": 9.0, "lng": 38.0},
+				notify_farmers_sms=True,
 				user=DA1,
 				client_op_id="d-gath-1",
 			)
@@ -226,6 +227,7 @@ class TestDashboard(IntegrationTestCase):
 				scheduled_at=f"{today()} 11:00:00",
 				farmers=[{"farmer_id": "FRM-G2", "farmer_name": "Gather Two", "phone": "911111112"}],
 				location={"name": "Yard", "landmark": "gate", "lat": 9.0, "lng": 38.0},
+				notify_farmers_sms=True,
 				user=DA1,
 				client_op_id="d-gath-cancel",
 			)

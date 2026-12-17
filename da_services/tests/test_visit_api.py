@@ -181,6 +181,7 @@ class TestVisitAPI(IntegrationTestCase):
 			"farmer_name": "Test Farmer",
 			"date": add_days(today(), 1),
 			"time": "10:30",
+			"notify_farmer_sms": False,
 		}
 		# Frontend sends the DA User Link; map fixture da_id → user when omitted.
 		if "user" not in kw:
@@ -199,16 +200,22 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_da_plans_from_the_form_fields(self):
 		frappe.set_user(DA1)
-		out = self._plan(
-			visit_type="Advisory",
-			purpose="Input advisory",
-			duration_min="60",
-			priority="High",
-			priority_reason="Overdue by 12 days",
-			location={"lat": 9.1234, "lng": 37.5678},
-			notify_farmer_sms="true",
-			advisory_qa=[{"question": "Fertiliser timing?", "answer": ""}],
-		)
+		# CI messaging clean_mobile rejects bare local forms; mock validation + outbox.
+		with (
+			patch("da_services.services.visits.clean_mobile", return_value="+251911234567"),
+			patch("da_services.services.visits.queue_sms", return_value="SMS-LOG-1"),
+		):
+			out = self._plan(
+				visit_type="Advisory",
+				purpose="Input advisory",
+				duration_min="60",
+				priority="High",
+				priority_reason="Overdue by 12 days",
+				location={"lat": 9.1234, "lng": 37.5678},
+				notify_farmer_sms="true",
+				farmer_mobile="0911234567",
+				advisory_qa=[{"question": "Fertiliser timing?", "answer": ""}],
+			)
 		self.assertEqual(out["status"], "success", out)
 		v = out["data"]
 		self.assertEqual(v["da_id"], "DA-000001")
@@ -219,8 +226,36 @@ class TestVisitAPI(IntegrationTestCase):
 		self.assertEqual(v["physical_status"], "Planned")
 		self.assertEqual(v["farmer_name"], "Test Farmer")
 		self.assertEqual(frappe.db.get_value("DA Visit", v["name"], "notify_farmer_sms"), 1)
+		self.assertEqual(frappe.db.get_value("DA Visit", v["name"], "farmer_mobile"), "0911234567")
 		self.assertNotIn("assigned_by", v)
 		self.assertEqual(frappe.db.get_value("DA Visit", v["name"], "owner"), DA1)
+
+	def test_plan_requires_notify_farmer_sms_flag(self):
+		frappe.set_user(DA1)
+		out = api.plan(
+			farmer_id="FRM-000101",
+			farmer_name="Test Farmer",
+			date=add_days(today(), 1),
+			time="10:30",
+			user=DA1,
+		)
+		self.assertEqual(out["status"], "error")
+		self.assertEqual(frappe.response.get("http_status_code"), 400)
+		self.assertIn("notify_farmer_sms", str(out).lower())
+
+	def test_plan_notify_true_requires_farmer_mobile(self):
+		frappe.set_user(DA1)
+		out = api.plan(
+			farmer_id="FRM-000101",
+			farmer_name="Test Farmer",
+			date=add_days(today(), 1),
+			time="10:30",
+			user=DA1,
+			notify_farmer_sms=True,
+		)
+		self.assertEqual(out["status"], "error")
+		self.assertEqual(frappe.response.get("http_status_code"), 400)
+		self.assertIn("farmer_mobile", str(out).lower())
 
 	def test_plan_validates_required_fields(self):
 		frappe.set_user(DA1)
@@ -258,6 +293,7 @@ class TestVisitAPI(IntegrationTestCase):
 					"date": day,
 					"time": "09:00",
 					"purpose": "Single via list",
+					"notify_farmer_sms": False,
 					"client_op_id": "op-batch-one",
 				}
 			],
@@ -281,6 +317,7 @@ class TestVisitAPI(IntegrationTestCase):
 					"farmer_name": "Test Farmer",
 					"date": day,
 					"time": "09:00",
+					"notify_farmer_sms": False,
 					"client_op_id": "op-b3-1",
 				},
 				{
@@ -288,6 +325,7 @@ class TestVisitAPI(IntegrationTestCase):
 					"farmer_name": "Test Farmer",
 					"date": day,
 					"time": "10:00",
+					"notify_farmer_sms": False,
 					"client_op_id": "op-b3-2",
 				},
 				{
@@ -295,6 +333,7 @@ class TestVisitAPI(IntegrationTestCase):
 					"farmer_name": "Test Farmer",
 					"date": day,
 					"time": "11:00",
+					"notify_farmer_sms": False,
 					"client_op_id": "op-b3-3",
 				},
 			],
@@ -309,7 +348,13 @@ class TestVisitAPI(IntegrationTestCase):
 		frappe.set_user(DA1)
 		day = add_days(today(), 1)
 		visits = [
-			{"farmer_id": f"FRM-00{i}", "farmer_name": "Test Farmer", "date": day, "time": "09:00"}
+			{
+				"farmer_id": f"FRM-00{i}",
+				"farmer_name": "Test Farmer",
+				"date": day,
+				"time": "09:00",
+				"notify_farmer_sms": False,
+			}
 			for i in range(100, 106)
 		]
 		out = api.plan(user=DA1, visits=visits)
@@ -323,8 +368,20 @@ class TestVisitAPI(IntegrationTestCase):
 		out = api.plan(
 			user=DA1,
 			visits=[
-				{"farmer_id": "FRM-000401", "farmer_name": "Test Farmer", "date": day, "time": "09:00"},
-				{"farmer_id": "FRM-000401", "farmer_name": "Test Farmer", "date": day, "time": "10:00"},
+				{
+					"farmer_id": "FRM-000401",
+					"farmer_name": "Test Farmer",
+					"date": day,
+					"time": "09:00",
+					"notify_farmer_sms": False,
+				},
+				{
+					"farmer_id": "FRM-000401",
+					"farmer_name": "Test Farmer",
+					"date": day,
+					"time": "10:00",
+					"notify_farmer_sms": False,
+				},
 			],
 		)
 		self.assertEqual(out["status"], "error")
@@ -350,6 +407,7 @@ class TestVisitAPI(IntegrationTestCase):
 			"time": "14:00",
 			"visit_type": "Crop Survey",
 			"purpose": "Should conflict",
+			"notify_farmer_sms": False,
 			"client_op_id": "op-conflict-fail",
 		}
 		ok_item = {
@@ -359,6 +417,7 @@ class TestVisitAPI(IntegrationTestCase):
 			"time": "15:00",
 			"visit_type": "Crop Survey",
 			"purpose": "Should create",
+			"notify_farmer_sms": False,
 			"client_op_id": "op-conflict-ok",
 		}
 		out = api.plan(user=DA1, visits=[failing_item, ok_item])
@@ -382,6 +441,7 @@ class TestVisitAPI(IntegrationTestCase):
 			"farmer_name": "Test Farmer",
 			"date": day,
 			"time": "09:00",
+			"notify_farmer_sms": False,
 			"client_op_id": "op-batch-idem",
 		}
 		a = api.plan(user=DA1, visits=[item])
@@ -395,7 +455,14 @@ class TestVisitAPI(IntegrationTestCase):
 		frappe.set_user(DA1)
 		out = api.plan(
 			user=DA1,
-			visits=[{"farmer_id": "FRM-000701", "farmer_name": "Test Farmer", "purpose": "missing schedule"}],
+			visits=[
+				{
+					"farmer_id": "FRM-000701",
+					"farmer_name": "Test Farmer",
+					"purpose": "missing schedule",
+					"notify_farmer_sms": False,
+				}
+			],
 		)
 		self.assertEqual(out["status"], "success", out)
 		self.assertEqual(frappe.response.get("http_status_code"), 400)

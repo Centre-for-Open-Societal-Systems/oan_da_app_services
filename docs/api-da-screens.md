@@ -247,7 +247,7 @@ each item sequentially in that request and returns partial success so the DA can
 | Element | API | Source |
 |---|---|---|
 | Farmer search + chips | `GET /farmers?search_text=&page_size=10` → registry rows + `flags[]` (`registered`, `voucher_redeemed_season`) | ours projection; voucher flag external (**contract pending**) |
-| Plan (single, legacy) | `POST /visits` flat body: `user` (required User Link), `client_op_id, farmer_id, farmer_name` (required FE snapshot), `visit_type, purpose, scheduled_at` (or `date`+`time`), `duration_min, priority (High/Medium/Low), priority_reason, location {lat,lng}` (optional), `notify_farmer_sms, advisory_qa[] {question, answer}`, optional `da_id` (Supervisor). No session-user fallback. → one visit `{name, physical_status: Planned, farmer_name, …}` | ours: DA Visit (+ `DA Visit Advisory QA` child, §3) |
+| Plan (single, legacy) | `POST /visits` flat body: `user` (required User Link), `client_op_id, farmer_id, farmer_name` (required FE snapshot), `notify_farmer_sms` (required bool), `farmer_mobile` (required when SMS true), `visit_type, purpose, scheduled_at` (or `date`+`time`), `duration_min, priority (High/Medium/Low), priority_reason, location {lat,lng}` (optional), `advisory_qa[] {question, answer}`, optional `da_id` (Supervisor). No session-user fallback. SMS via `queue_sms` in create request (messaging owns dispatch). → one visit `{name, physical_status: Planned, farmer_name, notify_farmer_sms, farmer_mobile, …}` | ours: DA Visit (+ `DA Visit Advisory QA` child, §3) |
 | Plan (single or batch list) | `POST /visits` body: `{ user?, da_id?, visits: [ { same fields as single plan per farmer }, … ] }` — length **1–5**, unique `farmer_id`, required `farmer_name` per item, per-item schedule allowed. `user` required per item or once on the envelope (not from session). Response `data`: `{ created: [visit…], failed: [ { status, error, code, request } ], summary: { total, created, failed } }`. `failed[].request` echoes that item as received; `code` is `conflict` \| `validation` \| `error`. HTTP **201** if any created; **400** if envelope invalid or zero created. When `visits` is present it is the list path. Row scope stays on Frappe hooks + User Permissions. | ours: loops `plan_visit` (one DA Visit per farmer) |
 | Save as draft | device | device |
 | "Planned offline" banner | idempotent on per-item `client_op_id` | ours |
@@ -318,12 +318,13 @@ submitted list are a mock bug (the data file says 2026).
 A DA plans a gathering for **1–20 farmers** (FE picker is kebele-scoped; server requires name + phone snapshots). Client location inputs are
 **Venue** (`location.name`), optional `landmark` + lat/lng. Composed `address` + region/zone/woreda/kebele
 are stamped read-only from the DA's Effective Kebele Assignment. Access mirrors Visits: Role DocPerm + User
-Permissions; plan requires FE `user` (no session fallback). SMS gateway is not wired — create writes
-Queued/Skipped log rows and enqueues a stub job.
+Permissions; plan requires FE `user` (no session fallback). `notify_farmers_sms` is required
+(true/false). When true, create writes SMS log rows and calls `queue_sms` in-request
+(messaging owns dispatch; failures → Skipped, never block create).
 
 | Element | API | Source |
 |---|---|---|
-| Plan | `POST /gatherings` body: `user` (required), `title`, `scheduled_at` (or `date`+`time`), `location {name, landmark?, lat?, lng?}`, `farmers[{farmer_id, farmer_name, phone}]` (1–20, all required), `notify_farmers_sms`, `client_op_id` → `{name, status: Planned, attendees[], sms_logs[], location}` (address + geo stamped) | ours: DA Gathering (+ Attendee, SMS Log children) |
+| Plan | `POST /gatherings` body: `user` (required), `title`, `scheduled_at` (or `date`+`time`), `location {name, landmark?, lat?, lng?}`, `farmers[{farmer_id, farmer_name, phone}]` (1–20, all required), `notify_farmers_sms` (required bool), `client_op_id` → `{name, status: Planned, attendees[], sms_logs[], location}` (address + geo stamped) | ours: DA Gathering (+ Attendee, SMS Log children) |
 | List | `GET /gatherings?date\|from&to&status&da_id&region&zone&woreda&kebele&limit&start`. Rows carry the Visit Planner keys `visit_type: Gathering`, `physical_status`, `ui_status`, `planner_status` (`scheduled` / `completed` / `overdue`) | ours |
 | Detail | `GET /gatherings/{id}` | ours |
 | Complete | `POST /gatherings/{id}/complete` → `status: Completed`, `completed_at` | ours |

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-gatherings",
     "name": "OAN DA Gatherings",
-    "description": "Plan / list / get / cancel farmer gatherings (max 20 farmers).\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login — set `user` to the DA Frappe User (email)\n2. Plan a gathering (requires `user`, `title`, `scheduled_at`, `location.name`, `farmers[{farmer_id, farmer_name, phone}]` 1–20). Address geo is stamped from Effective Kebele Assignment.\n3. Get gathering / List gatherings\n4. Cancel gathering\n\n## Auth\nSSO Login only. Native DocType — Bearer token, no staff CSRF.\n\n## Scope\nRole DocPerm + User Permissions on geo Links. No `require_roles` / ScopeContext on handlers.\n\n## SMS\n`notify_farmers_sms` writes Queued log rows. Gateway not wired yet.\n\nDatetimes are site-local ISO without offset.",
+    "description": "Plan / list / get / cancel farmer gatherings (max 20 farmers).\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login — set `user` to the DA Frappe User (email)\n2. Plan a gathering (requires `user`, `title`, `scheduled_at`, `location.name`, `farmers[{farmer_id, farmer_name, phone}]` 1–20). Address geo is stamped from Effective Kebele Assignment.\n3. Get gathering / List gatherings\n4. Cancel gathering\n\n## Auth\nSSO Login only. Native DocType — Bearer token, no staff CSRF.\n\n## Scope\nRole DocPerm + User Permissions on geo Links. No `require_roles` / ScopeContext on handlers.\n\n## SMS\n`notify_farmers_sms` is required (true/false). When true, SMS log rows + in-request `queue_sms` (messaging owns dispatch).\n\nDatetimes are site-local ISO without offset.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -75,10 +75,23 @@
                 "exec": [
                   "pm.test(\"SSO Login returns 200\", function () { pm.response.to.have.status(200); });",
                   "const data = (pm.response.json() || {}).data || {};",
-                  "if (data.access_token) { pm.collectionVariables.set(\"access_token\", data.access_token); pm.environment.set(\"access_token\", data.access_token); }",
-                  "if (data.csrf_token) { pm.collectionVariables.set(\"csrf_token\", data.csrf_token); pm.environment.set(\"csrf_token\", data.csrf_token); }",
-                  "if (!pm.collectionVariables.get(\"user\") && pm.collectionVariables.get(\"usr\")) { pm.collectionVariables.set(\"user\", pm.collectionVariables.get(\"usr\")); }",
-                  "if (!pm.environment.get(\"user\") && pm.environment.get(\"usr\")) { pm.environment.set(\"user\", pm.environment.get(\"usr\")); }"
+                  "function save(key, value) {",
+                  "    if (!value) return;",
+                  "    pm.collectionVariables.set(key, value);",
+                  "    if (pm.environment.name) pm.environment.set(key, value);",
+                  "}",
+                  "save(\"access_token\", data.access_token);",
+                  "save(\"csrf_token\", data.csrf_token);",
+                  "// Plan bodies need the Frappe User Link from whoami (often *@iam.internal), not the Keycloak username.",
+                  "const who = data.user || {};",
+                  "const frappeUser = who.user || who.email || who.name;",
+                  "if (frappeUser) {",
+                  "  save(\"user\", frappeUser);",
+                  "} else {",
+                  "  const usr = pm.environment.get(\"usr\") || pm.collectionVariables.get(\"usr\");",
+                  "  const existingUser = pm.environment.get(\"user\") || pm.collectionVariables.get(\"user\");",
+                  "  if (usr && !existingUser) save(\"user\", usr);",
+                  "}"
                 ]
               }
             }
@@ -150,7 +163,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{base_url}}/api/v1/da-services/gatherings",
-            "description": "POST /gatherings — plan (201).\n\n### Body\n| Field | Required | Notes |\n| --- | --- | --- |\n| user | yes | User Link for assigned DA; no session fallback |\n| title | yes | |\n| scheduled_at | yes* | or date + time |\n| location.name | yes | Venue (editable) |\n| location.landmark | no | |\n| location.lat/lng | no | map only |\n| farmers | yes | 1–20; each needs farmer_id, farmer_name, phone |\n| notify_farmers_sms | no | default true; SMS gateway later |\n| client_op_id | no | idempotency |\n\nAddress + region/zone/woreda/kebele are stamped read-only from Effective Kebele Assignment.\nRoles: DocPerm Development Agent / Supervisor / Admin."
+            "description": "POST /gatherings — plan (201).\n\n### Body\n| Field | Required | Notes |\n| --- | --- | --- |\n| user | yes | User Link for assigned DA; no session fallback |\n| title | yes | |\n| scheduled_at | yes* | or date + time |\n| location.name | yes | Venue (editable) |\n| location.landmark | no | |\n| location.lat/lng | no | map only |\n| farmers | yes | 1–20; each needs farmer_id, farmer_name, phone |\n| notify_farmers_sms | yes | required true/false; queue_sms in create request |\n| client_op_id | no | idempotency |\n\nAddress + region/zone/woreda/kebele are stamped read-only from Effective Kebele Assignment.\nRoles: DocPerm Development Agent / Supervisor / Admin."
           }
         },
         {
