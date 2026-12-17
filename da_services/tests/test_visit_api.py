@@ -200,17 +200,22 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_da_plans_from_the_form_fields(self):
 		frappe.set_user(DA1)
-		out = self._plan(
-			visit_type="Advisory",
-			purpose="Input advisory",
-			duration_min="60",
-			priority="High",
-			priority_reason="Overdue by 12 days",
-			location={"lat": 9.1234, "lng": 37.5678},
-			notify_farmer_sms="true",
-			farmer_mobile="0911234567",
-			advisory_qa=[{"question": "Fertiliser timing?", "answer": ""}],
-		)
+		# CI messaging clean_mobile rejects bare local forms; mock validation + outbox.
+		with (
+			patch("da_services.services.visits.clean_mobile", return_value="+251911234567"),
+			patch("da_services.services.visits.queue_sms", return_value="SMS-LOG-1"),
+		):
+			out = self._plan(
+				visit_type="Advisory",
+				purpose="Input advisory",
+				duration_min="60",
+				priority="High",
+				priority_reason="Overdue by 12 days",
+				location={"lat": 9.1234, "lng": 37.5678},
+				notify_farmer_sms="true",
+				farmer_mobile="0911234567",
+				advisory_qa=[{"question": "Fertiliser timing?", "answer": ""}],
+			)
 		self.assertEqual(out["status"], "success", out)
 		v = out["data"]
 		self.assertEqual(v["da_id"], "DA-000001")

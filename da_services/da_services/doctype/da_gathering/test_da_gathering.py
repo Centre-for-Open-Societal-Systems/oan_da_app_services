@@ -3,6 +3,8 @@
 
 """DA Gathering DocType + service: plan/list/get/cancel and product rules."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
@@ -123,14 +125,19 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 		ensure_kebele_assignment("DA-000003", self.geo["foreign_kebele"])
 		self.tomorrow = f"{add_days(today(), 1)} 09:00:00"
 		frappe.set_user(DA1)
-		self.gathering = gatherings.plan_gathering(
-			title="Fertilizer timing",
-			scheduled_at=self.tomorrow,
-			farmers=_farmers(F_IN, F_IN2),
-			location=_location(),
-			notify_farmers_sms=True,
-			user=DA1,
-		)
+		# CI messaging may reject fixture phones / return None from queue_sms → Skipped.
+		with (
+			patch("da_services.services.gatherings.clean_mobile", side_effect=lambda p: p or None),
+			patch("da_services.services.gatherings.queue_sms", return_value="SMS-LOG-TEST"),
+		):
+			self.gathering = gatherings.plan_gathering(
+				title="Fertilizer timing",
+				scheduled_at=self.tomorrow,
+				farmers=_farmers(F_IN, F_IN2),
+				location=_location(),
+				notify_farmers_sms=True,
+				user=DA1,
+			)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 	def tearDown(self):
@@ -198,6 +205,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 		self.assertEqual(doc.attendees[0].phone, "911234567")
 		self.assertEqual(len(doc.sms_logs), 2)
 		self.assertTrue(all(sms_log.status == "Queued" for sms_log in doc.sms_logs))
+		self.assertTrue(all(sms_log.provider_ref for sms_log in doc.sms_logs))
 		body = doc.sms_logs[0].message_body
 		self.assertIn("Dear Farmer, you are invited to a gathering organized by", body)
 		self.assertIn("Venue: Kebele meeting hall.", body)
