@@ -4,6 +4,7 @@ GET   /api/v1/da-services/knowledge-base/articles?category=&source=&status=&lang
 GET   /api/v1/da-services/knowledge-base/articles/<id>
 POST  /api/v1/da-services/knowledge-base/articles
 PATCH /api/v1/da-services/knowledge-base/articles/<id>
+POST  /api/v1/da-services/knowledge-base/articles/<id>/send-to-farmers
 
 Create / update body (JSON):
     {
@@ -28,6 +29,7 @@ from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
 from da_services.integrations.knowledge_base import common
+from da_services.services import kb_send_delivery
 
 DOCTYPE = "KB Article"
 BASE = "/knowledge-base/articles"
@@ -136,3 +138,31 @@ def update_article(article_id: str, **kwargs):
 	common.apply_fields(doc, data, SCALARS, TABLES)
 	doc.save()
 	return success_response(data=_full(doc), message="Article updated")
+
+
+@route(
+	f"{BASE}/<article_id>/send-to-farmers",
+	methods=("POST",),
+	status=201,
+	summary="Send an article to farmers",
+)
+@frappe.whitelist(methods=["POST"])
+@handle_api_errors
+def send_to_farmers(article_id: str, **kwargs):
+	"""Record a Send to Farmers form as a KB Send Request; a background job then reaches the farmers.
+
+	Body: {"message": "...", "language": "EN", "channels": ["sms", "telegram"],
+	       "region": "ET04", "zone": "...", "woreda": "...", "kebele": "..."}
+	``message`` must fit one SMS part (160 characters, or 70 with Amharic text). ``channels`` must
+	include ``sms``; ``telegram`` is recorded but not sent yet. The area is the lowest level named
+	with the levels above it, within the caller's User Permissions; none is the caller's whole area.
+	``language`` is one of the article's versions (default: its first).
+
+	    {"data": {"send_request_id", "article", "language", "channels",
+	              "region", "zone", "woreda", "kebele", "delivery_status": "Queued"}}
+	"""
+	data = common.request_body(kwargs)
+	data.pop("article_id", None)
+	return success_response(
+		data=kb_send_delivery.create_send_request(article_id, data), message="Send to farmers queued"
+	)
