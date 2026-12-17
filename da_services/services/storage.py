@@ -85,6 +85,25 @@ def delete_object(file_name: str | None = None, file_url: str | None = None) -> 
 		frappe.delete_doc("File", file_name, ignore_permissions=True, force=True)
 
 
+def presigned_url(file_or_url: str | None, *, expires_in: int = 300) -> str | None:
+	"""Short-lived GET URL for an `s3://` Garage pointer. None when missing or not S3."""
+	if not file_or_url or not is_s3_uri(file_or_url):
+		return None
+	try:
+		settings = _require_settings()
+		bucket, key = parse_s3_uri(file_or_url)
+		return _s3_client(settings).generate_presigned_url(
+			"get_object",
+			Params={"Bucket": bucket, "Key": key},
+			ExpiresIn=max(1, int(expires_in)),
+		)
+	except frappe.ValidationError:
+		raise
+	except Exception:
+		frappe.log_error(title="da_services: S3 presign failed")
+		return None
+
+
 def _require_settings():
 	"""DA Storage Settings with external S3 enabled and required fields filled."""
 	settings = _get_settings()

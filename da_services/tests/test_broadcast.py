@@ -1,10 +1,13 @@
 """Broadcast notifications: Communications Officer -> DAs in a scope (T2)."""
 
+from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import today
+from PIL import Image
 
 from da_services.api.v1 import agents as agents_api
 from da_services.api.v1 import broadcasts as broadcasts_api
@@ -12,9 +15,55 @@ from da_services.api.v1 import notifications as api
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
 from da_services.services import broadcast_delivery as delivery
 from da_services.services import constants as C
-from da_services.services import geo
+from da_services.services import geo, storage
 from da_services.services import notifications as svc
+from da_services.services.notifications import BroadcastEvidenceFile
 from da_services.tests.fixtures import as_user, ensure_geo_masters, insert_kebele_assignment
+
+
+def _png(color: str = "green") -> bytes:
+	buf = BytesIO()
+	Image.new("RGB", (2, 2), color).save(buf, "PNG")
+	return buf.getvalue()
+
+
+class _FakeS3Client:
+	def __init__(self):
+		self.objects = {}
+
+	def put_object(self, Bucket, Key, Body, ContentType):
+		self.objects[(Bucket, Key)] = (Body, ContentType)
+
+	def get_object(self, Bucket, Key):
+		body, _ = self.objects[(Bucket, Key)]
+		return {"Body": BytesIO(body)}
+
+	def delete_object(self, Bucket, Key):
+		self.objects.pop((Bucket, Key), None)
+
+	def generate_presigned_url(self, ClientMethod, Params=None, ExpiresIn=300):
+		params = Params or {}
+		return f"https://garage.test/{params.get('Bucket')}/{params.get('Key')}?exp={ExpiresIn}"
+
+
+def _garage_patches(fake_client=None):
+	fake_client = fake_client or _FakeS3Client()
+	fake_settings = SimpleNamespace(
+		use_external_storage=1,
+		s3_bucket="da-docs",
+		s3_key_prefix="da-services",
+		s3_endpoint="http://garage:3900",
+		s3_region="us-east-1",
+		s3_access_key="key",
+		get_password=lambda *_a, **_k: "secret",
+		da_evidence_max_mb=10,
+	)
+	return (
+		patch.object(storage, "_get_settings", return_value=fake_settings),
+		patch.object(storage, "_s3_client", return_value=fake_client),
+		patch("da_services.services.visits._evidence_max_bytes", return_value=10 * 1024 * 1024),
+	)
+
 
 DA_W01 = "bc-da-w01@da.local"  # ET04 / ET04-W01
 DA_W02 = "bc-da-w02@da.local"  # ET04 / ET04-W02
@@ -113,6 +162,9 @@ class TestBroadcast(IntegrationTestCase):
 			setattr(self, name, patcher.start())
 			self.addCleanup(patcher.stop)
 		frappe.db.delete("DA Notification", {"user": ("in", ALL_USERS)})
+		parents = frappe.get_all("DA Broadcast", filters={"owner": ("in", SENDERS)}, pluck="name")
+		if parents:
+			frappe.db.delete("DA Broadcast Attachment", {"parent": ("in", parents)})
 		frappe.db.delete("DA Broadcast", {"owner": ("in", SENDERS)})
 		frappe.db.delete("DA RBAC Assignment", {"user": ("in", ALL_USERS)})
 		# A grant becomes a User Permission only when its Region / Woreda is in the geo
@@ -157,6 +209,9 @@ class TestBroadcast(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		_drop_nodes()
 		frappe.db.delete("DA Notification", {"user": ("in", ALL_USERS)})
+		parents = frappe.get_all("DA Broadcast", filters={"owner": ("in", SENDERS)}, pluck="name")
+		if parents:
+			frappe.db.delete("DA Broadcast Attachment", {"parent": ("in", parents)})
 		frappe.db.delete("DA Broadcast", {"owner": ("in", SENDERS)})
 		frappe.db.delete("DA RBAC Assignment", {"user": ("in", ALL_USERS)})
 		frappe.db.delete("DA Kebele Assignment", {"kebele": ("in", (KEBELE_W01, KEBELE_W02))})
@@ -684,6 +739,7 @@ class TestBroadcast(IntegrationTestCase):
 		frappe.form_dict.update({"title": "Bell check", "body": "hello"})
 		out = api.broadcast()
 		self.assertEqual(out["data"]["recipients"], team)
+		self.assertEqual(out["data"]["evidence"], [])
 		self._run_jobs(out["data"]["broadcast_id"])
 
 		frappe.set_user(DA_W01)
@@ -692,6 +748,141 @@ class TestBroadcast(IntegrationTestCase):
 		titles = [r["title"] for r in listed["data"]]
 		self.assertIn("Bell check", titles)
 		self.assertGreaterEqual(listed["meta"]["unread_count"], 1)
+
+	# -- Garage evidence ------------------------------------------------------
+
+	def test_broadcast_evidence_stored_in_garage(self):
+		png = _png()
+		g1, g2, g3 = _garage_patches()
+		with g1, g2, g3, as_user(COMMS_NATIONAL):
+			out = self._send(
+				title="With evidence",
+				woreda="ET04-W01",
+				files=[BroadcastEvidenceFile("plot.png", png)],
+			)
+		self.assertEqual(len(out["evidence"]), 1)
+		self.assertEqual(out["evidence"][0]["file_name"], "plot.png")
+		doc_id = out["evidence"][0]["document_id"]
+		row = frappe.db.get_value(
+			"DA Broadcast Attachment",
+			doc_id,
+			["file", "file_name", "parent"],
+			as_dict=True,
+		)
+		self.assertTrue(row.file.startswith("s3://da-docs/da-services/"))
+		self.assertEqual(row.file_name, "plot.png")
+		notif = frappe.get_all(
+			"DA Notification",
+			filters={"user": DA_W01, "kind": "Broadcast", "title": "With evidence"},
+			fields=["reference_doctype", "reference_name"],
+			limit_page_length=1,
+		)[0]
+		self.assertEqual(notif.reference_doctype, "DA Broadcast")
+		self.assertEqual(notif.reference_name, row.parent)
+		with as_user(DA_W01):
+			rows, _meta = svc.list_notifications(limit=50)
+		match = next(r for r in rows if r["title"] == "With evidence")
+		self.assertEqual(match["reference_doctype"], "DA Broadcast")
+		self.assertEqual(match["reference_name"], row.parent)
+		self.assertEqual(match["evidence"], [{"document_id": doc_id, "file_name": "plot.png"}])
+
+	def test_broadcast_rejects_bad_evidence_type(self):
+		g1, g2, g3 = _garage_patches()
+		with g1, g2, g3, self.assertRaises(frappe.ValidationError):
+			with as_user(COMMS_NATIONAL):
+				svc.broadcast(
+					title="bad file",
+					woreda="ET04-W01",
+					files=[BroadcastEvidenceFile("notes.docx", b"not-an-image")],
+				)
+		self.assertEqual(frappe.db.count("DA Broadcast", {"title": "bad file"}), 0)
+
+	def test_multipart_channels_json_string_with_evidence(self):
+		"""Form ``channels`` as a JSON list string works with Garage evidence (SMS + in_app)."""
+		png = _png()
+		g1, g2, g3 = _garage_patches()
+		fake_request = SimpleNamespace(
+			get_json=lambda silent=True: None,
+			files=None,
+			form=None,
+		)
+		with (
+			g1,
+			g2,
+			g3,
+			patch.object(svc, "sms_enabled", return_value=True),
+			patch.object(
+				api, "_read_broadcast_uploads", return_value=[BroadcastEvidenceFile("plot.png", png)]
+			),
+			patch.object(frappe, "request", fake_request),
+			as_user(COMMS_NATIONAL),
+		):
+			frappe.form_dict.clear()
+			frappe.form_dict.update(
+				{
+					"title": "SMS with evidence",
+					"body": "Short SMS body",
+					"woreda": "ET04-W01",
+					"channels": '["sms", "in_app"]',
+				}
+			)
+			resp = api.broadcast()
+			self.assertEqual(resp.get("status"), "success", resp)
+			out = resp["data"]
+		self.assertEqual(len(out["evidence"]), 1)
+		doc = frappe.get_doc("DA Broadcast", out["broadcast_id"])
+		self.assertEqual((int(doc.sms), int(doc.in_app)), (1, 1))
+
+	def test_broadcast_refuses_more_than_five_evidence_files(self):
+		class _Part:
+			def __init__(self, name):
+				self.filename = name
+
+			def read(self):
+				return _png()
+
+		parts = [_Part(f"p{i}.png") for i in range(api.MAX_BROADCAST_EVIDENCE_FILES + 1)]
+		fake_files = SimpleNamespace(getlist=lambda key: parts if key == "files" else [])
+		with (
+			patch.object(frappe, "request", SimpleNamespace(files=fake_files)),
+			self.assertRaises(frappe.ValidationError) as ctx,
+		):
+			api._read_broadcast_uploads()
+		self.assertIn("At most", str(ctx.exception))
+
+	def test_attach_evidence_deletes_garage_objects_on_failure(self):
+		"""A failed second upload must not leave the first Garage object behind."""
+
+		class _FailSecond(_FakeS3Client):
+			def __init__(self):
+				super().__init__()
+				self.puts = 0
+
+			def put_object(self, Bucket, Key, Body, ContentType):
+				self.puts += 1
+				if self.puts >= 2:
+					raise RuntimeError("garage put failed")
+				return super().put_object(Bucket, Key, Body, ContentType)
+
+		fake = _FailSecond()
+		g1, g2, g3 = _garage_patches(fake)
+		try:
+			with g1, g2, g3, self.assertRaises(RuntimeError):
+				with as_user(COMMS_NATIONAL):
+					svc.broadcast(
+						title="orphan cleanup",
+						woreda="ET04-W01",
+						files=[
+							BroadcastEvidenceFile("a.png", _png("red")),
+							BroadcastEvidenceFile("b.png", _png("blue")),
+						],
+					)
+			self.assertEqual(fake.objects, {})
+		finally:
+			parents = frappe.get_all("DA Broadcast", filters={"title": "orphan cleanup"}, pluck="name")
+			if parents:
+				frappe.db.delete("DA Broadcast Attachment", {"parent": ("in", parents)})
+				frappe.db.delete("DA Broadcast", {"name": ("in", parents)})
 
 	# -- GET /broadcasts --------------------------------------------------------
 

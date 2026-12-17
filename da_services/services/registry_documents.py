@@ -1,7 +1,9 @@
-"""Common registry document view: ``document_id`` → short-lived presigned URL.
+"""Common document view: ``document_id`` → short-lived URL.
 
-Pluggable by ``registry`` query key. Only ``da`` (DA Registry) is implemented;
-other keys fail closed until their clients are wired.
+Pluggable by ``registry`` query key:
+
+- ``da`` — DA Registry ``get_documents`` (presigned URL from the registry)
+- ``da-services`` — Garage blob on a ``DA Broadcast Attachment`` (DA Storage Settings)
 """
 
 from __future__ import annotations
@@ -16,8 +18,10 @@ from da_services.integrations.da_registry.client import (
 from da_services.integrations.da_registry.client import (
 	get_client as get_da_registry_client,
 )
+from da_services.services import storage
 
-SUPPORTED = frozenset({"da"})
+SUPPORTED = frozenset({"da", "da-services"})
+REGISTRY_DA_SERVICES = "da-services"
 
 
 def document_link(*, document_id: str, registry: str) -> dict:
@@ -33,6 +37,8 @@ def document_link(*, document_id: str, registry: str) -> dict:
 			_("Unsupported registry: {0}. Supported: {1}.").format(registry, ", ".join(sorted(SUPPORTED))),
 			frappe.ValidationError,
 		)
+	if registry == REGISTRY_DA_SERVICES:
+		return _da_services_document_link(document_id)
 	return _da_document_link(document_id)
 
 
@@ -48,3 +54,27 @@ def _da_document_link(document_id: str) -> dict:
 	if not url:
 		raise frappe.DoesNotExistError(_("Document {0} was not found.").format(document_id))
 	return {"document_id": document_id, "url": url, "registry": "da"}
+
+
+def _da_services_document_link(document_id: str) -> dict:
+	"""Resolve a DA Broadcast Attachment child row to a short-lived Garage URL."""
+	row = frappe.db.get_value(
+		"DA Broadcast Attachment",
+		document_id,
+		["name", "file", "parent", "parenttype"],
+		as_dict=True,
+	)
+	if not row or row.parenttype != "DA Broadcast" or not row.parent:
+		raise frappe.DoesNotExistError(_("Document {0} was not found.").format(document_id))
+	# DocPerm on the parent broadcast (same grant as reading the send record).
+	frappe.get_doc("DA Broadcast", row.parent)
+	pointer = (row.file or "").strip()
+	if not storage.is_s3_uri(pointer):
+		raise frappe.DoesNotExistError(_("Document {0} was not found.").format(document_id))
+	url = storage.presigned_url(pointer)
+	if not url:
+		frappe.throw(
+			_("Document {0} could not be opened from storage.").format(document_id),
+			frappe.ValidationError,
+		)
+	return {"document_id": document_id, "url": url, "registry": REGISTRY_DA_SERVICES}

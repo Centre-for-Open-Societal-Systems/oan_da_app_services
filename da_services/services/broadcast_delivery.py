@@ -131,6 +131,8 @@ def _build_delivery_log(broadcast) -> int:
 				href=broadcast.href,
 				event=f"broadcast:{broadcast.name}",
 				source=broadcast.source,
+				reference_doctype=BROADCAST,
+				reference_name=broadcast.name,
 			)
 		broadcast.append(
 			"delivery_log",

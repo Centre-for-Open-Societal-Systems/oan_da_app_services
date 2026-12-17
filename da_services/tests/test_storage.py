@@ -24,6 +24,10 @@ class _FakeS3Client:
 	def delete_object(self, Bucket, Key):
 		self.objects.pop((Bucket, Key), None)
 
+	def generate_presigned_url(self, ClientMethod, Params=None, ExpiresIn=300):
+		params = Params or {}
+		return f"https://garage.test/{params.get('Bucket')}/{params.get('Key')}?exp={ExpiresIn}"
+
 
 class TestStorage(IntegrationTestCase):
 	def test_parse_s3_uri(self):
@@ -73,3 +77,22 @@ class TestStorage(IntegrationTestCase):
 
 	def test_read_bytes_ignores_private_file_paths(self):
 		self.assertIsNone(storage.read_bytes("/private/files/legacy.png"))
+
+	def test_presigned_url_for_s3_pointer(self):
+		fake_client = _FakeS3Client()
+		fake_settings = SimpleNamespace(
+			use_external_storage=1,
+			s3_bucket="da-docs",
+			s3_key_prefix="da-services",
+			s3_endpoint="http://garage:3900",
+			s3_region="us-east-1",
+			s3_access_key="key",
+			get_password=lambda *_a, **_k: "secret",
+		)
+		with (
+			patch.object(storage, "_get_settings", return_value=fake_settings),
+			patch.object(storage, "_s3_client", return_value=fake_client),
+		):
+			url = storage.presigned_url("s3://da-docs/da-services/B1/file.png", expires_in=60)
+		self.assertEqual(url, "https://garage.test/da-docs/da-services/B1/file.png?exp=60")
+		self.assertIsNone(storage.presigned_url("/private/files/x.png"))

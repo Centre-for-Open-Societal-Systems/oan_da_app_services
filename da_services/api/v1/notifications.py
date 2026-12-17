@@ -6,18 +6,25 @@ POST /api/v1/da-services/notifications/read-all
 POST /api/v1/da-services/notifications/broadcast   (Communications Officer / Admin)
 
 A user only ever sees and changes their own rows; the service enforces it.
+Broadcast may be JSON or multipart (``file`` / ``files`` evidence → Garage).
 """
 
 from __future__ import annotations
+
+import json
 
 import frappe
 from frappe import _
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
-from da_services.services import constants as C
+from da_services.api.v1.common import MAX_JSON_FIELD_CHARS
 from da_services.services import notifications as svc
+from da_services.services.notifications import BroadcastEvidenceFile
 from da_services.utils.permissions import require_permission
+
+_UPLOAD_KEYS = ("files", "file")
+MAX_BROADCAST_EVIDENCE_FILES = 5
 
 
 @route("/notifications", methods=("GET",), summary="My notifications")
@@ -46,13 +53,63 @@ def read_one(notification_id: str):
 	return success_response(data=svc.mark_read(notification_id), message="Notification marked read")
 
 
+def _parse_channels(raw):
+	"""JSON list, repeated form keys, or a comma/single token from multipart form fields."""
+	if raw is None or raw == "":
+		return None
+	if isinstance(raw, list):
+		return raw
+	form = getattr(getattr(frappe, "request", None), "form", None)
+	if form is not None:
+		many = form.getlist("channels")
+		if len(many) > 1:
+			return list(many)
+	if not isinstance(raw, str):
+		return raw
+	text = raw.strip()
+	if not text:
+		return None
+	if text.startswith("["):
+		if len(text) > MAX_JSON_FIELD_CHARS:
+			frappe.throw(_("channels is too large."), frappe.ValidationError)
+		try:
+			parsed = json.loads(text)
+		except ValueError:
+			frappe.throw(_("channels must be JSON."), frappe.ValidationError)
+		return parsed
+	return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def _read_broadcast_uploads() -> list[BroadcastEvidenceFile]:
+	"""Evidence parts from multipart ``file`` / ``files`` (empty filename parts ignored).
+
+	At most ``MAX_BROADCAST_EVIDENCE_FILES`` parts; the count is checked before reading bytes.
+	"""
+	if not frappe.request or not getattr(frappe.request, "files", None):
+		return []
+	uploads = [
+		upload
+		for key in _UPLOAD_KEYS
+		for upload in frappe.request.files.getlist(key)
+		if upload and upload.filename
+	]
+	if not uploads:
+		return []
+	if len(uploads) > MAX_BROADCAST_EVIDENCE_FILES:
+		frappe.throw(
+			_("At most {0} files may be sent in one request.").format(MAX_BROADCAST_EVIDENCE_FILES),
+			frappe.ValidationError,
+		)
+	return [BroadcastEvidenceFile(upload.filename, upload.read()) for upload in uploads]
+
+
 @route("/notifications/broadcast", methods=("POST",), summary="Broadcast a message to DAs")
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def broadcast():
 	"""Send a Broadcast notification to every DA in an area (DA Broadcast `create`).
 
-	Request body (JSON):
+	Request body (JSON) or multipart form fields:
 	    {
 	        "title": "Fertiliser distribution starts Monday",   // required, <= 140 chars
 	        "body": "Collect vouchers at the Woreda office.",   // optional
@@ -65,6 +122,10 @@ def broadcast():
 	        "recipient_group": "Development Agents",            // optional: Development Agents | Farmers
 	        "channels": ["in_app"]                              // optional: in_app | sms | telegram
 	    }
+
+	Multipart may also include ``file`` / ``files`` evidence (Garage via DA Storage Settings),
+	at most five parts. Form ``channels`` may be a JSON list string (e.g. ``["sms"]``),
+	repeated keys, or a comma-separated list.
 
 	Codes that do not belong together (a Woreda outside the Zone sent with it) are refused (400).
 	So are the former ``scope`` / ``scope_value``: ignoring them would send to every area.
@@ -85,10 +146,10 @@ def broadcast():
 
 	Returns:
 	    {"success": true, "data": {"broadcast_id", "region", "zone", "woreda", "kebele",
-	                               "recipients", "delivery_status"}}
+	                               "recipients", "delivery_status", "evidence"}}
 
 	``recipients`` is the Development Agents the sender's list shows for the area; 0 for farmers,
-	who are counted by the job.
+	who are counted by the job. ``evidence`` is ``[{document_id, file_name}]`` (empty when none).
 	"""
 	require_permission("DA Broadcast", "create")
 
@@ -113,7 +174,8 @@ def broadcast():
 		kebele=data.get("kebele"),
 		source=data.get("source"),
 		recipient_group=data.get("recipient_group"),
-		channels=data.get("channels"),
+		channels=_parse_channels(data.get("channels")),
+		files=_read_broadcast_uploads(),
 	)
 	if out["recipients"]:
 		message = f"Broadcast queued for {out['recipients']} DA(s)."
