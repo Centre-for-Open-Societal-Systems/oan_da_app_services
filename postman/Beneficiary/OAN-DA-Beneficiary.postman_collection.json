@@ -47,6 +47,30 @@
     {
       "key": "segment_title",
       "value": ""
+    },
+    {
+      "key": "region",
+      "value": "ET04"
+    },
+    {
+      "key": "zone",
+      "value": "ET04-Z01"
+    },
+    {
+      "key": "woreda",
+      "value": "ET04-W01"
+    },
+    {
+      "key": "kebele",
+      "value": "ET04-W01-K01"
+    },
+    {
+      "key": "farmer_id",
+      "value": ""
+    },
+    {
+      "key": "farmer_name",
+      "value": "Abebe Kebede"
     }
   ],
   "item": [
@@ -562,6 +586,169 @@
             ],
             "url": "{{base_url}}/api/v1/da-services/beneficiary-segments?search=Postman&include_inactive=true",
             "description": "`search` matches the title or the short description."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Farmer Beneficiaries",
+      "item": [
+        {
+          "name": "Create farmer beneficiaries",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"farmer_id\")) { pm.collectionVariables.set(\"farmer_id\", \"FR-\" + Date.now()); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Create returns 201\", function () { pm.response.to.have.status(201); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Every created row has its farmer_name\", function () {",
+                  "  pm.expect(data).to.have.all.keys(\"created\", \"skipped\");",
+                  "  (data.created || []).forEach(function (row) { pm.expect(row.farmer_name).to.be.a(\"string\").and.not.empty; });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries",
+            "description": "POST /farmer-beneficiaries: one Farmer Beneficiary per farmer (201), all in the same segment and area; `user` is the caller. A farmer already in the segment is listed in `skipped`.\n\n### Body\n| Field | Required | Notes |\n| --- | --- | --- |\n| farmers | yes | 1-500 objects `{farmer_id, farmer_name}`, both non-blank; a repeated `farmer_id` keeps its first entry |\n| region, zone, woreda, kebele | yes | Shared by every row |\n| beneficiary_segment | yes | An active segment |\n\nThe former `farmer_ids` (ids without names) is refused with 400: every row needs a Farmer Name.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmers\": [\n    {\"farmer_id\": \"{{farmer_id}}\", \"farmer_name\": \"{{farmer_name}}\"}\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create with a farmer without a name (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Names the item without a name\", function () { pm.expect(pm.response.json().message).to.include(\"needs a farmer_name\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries",
+            "description": "Every item of `farmers` needs a non-blank `farmer_name`: 400, and nothing is created.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmers\": [\n    {\"farmer_id\": \"{{farmer_id}}\"}\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create with the former farmer_ids (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Says to send farmers\", function () { pm.expect(pm.response.json().message).to.include(\"farmer_ids is no longer accepted\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries",
+            "description": "`farmer_ids` without names is no longer accepted: 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmer_ids\": [\"{{farmer_id}}\"],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List farmer beneficiaries",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Rows have farmer_name\", function () {",
+                  "  (pm.response.json().data || []).forEach(function (row) { pm.expect(row).to.have.property(\"farmer_name\"); });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries?beneficiary_segment={{segment_id}}&limit=50&start=0",
+            "description": "GET /farmer-beneficiaries: optional exact-match filters `farmer_id`, `beneficiary_segment`, `region`, `zone`, `woreda`, `kebele`, `user`; `limit` (1-500, default 100), `start`. Rows: `name, user, farmer_id, farmer_name, region, zone, woreda, kebele, beneficiary_segment, creation, modified`. Role permissions and User Permissions decide which rows come back."
           }
         }
       ]

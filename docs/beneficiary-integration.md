@@ -76,6 +76,48 @@ Farmer Beneficiary with the same `farmer_id` (trimmed) and `beneficiary_segment`
 segments. `POST /farmer-beneficiaries` checks first and lists such farmers in `skipped` instead of
 failing.
 
+Every row also has a mandatory **Farmer Name** (`farmer_name`, Data, trimmed): a row without one,
+or with only spaces, is refused from any path (`MandatoryError`, 400 through the API). Rows saved
+before the field existed have no name until they are next saved with one.
+
+### `GET /farmer-beneficiaries`
+
+Query: optional exact-match filters `farmer_id`, `beneficiary_segment`, `region`, `zone`, `woreda`,
+`kebele`, `user`; `limit` (1-500, default 100) and `start`. Rows come from `frappe.get_list`, so role
+permissions and User Permissions decide which ones the caller sees.
+
+```json
+{
+  "success": true,
+  "data": [{"name": "FB-00012", "user": "da@example.org", "farmer_id": "FR-125", "farmer_name": "Abebe Kebede",
+            "region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01", "kebele": "ET04-W01-K01",
+            "beneficiary_segment": "BS-00001", "creation": "...", "modified": "..."}],
+  "meta": {"total": 1, "limit": 100, "start": 0, "filters": {}}
+}
+```
+
+### `POST /farmer-beneficiaries`
+
+```json
+{
+  "farmers": [
+    {"farmer_id": "FR-125", "farmer_name": "Abebe Kebede"},
+    {"farmer_id": "FR-126", "farmer_name": "Almaz Tesfaye"}
+  ],
+  "region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01", "kebele": "ET04-W01-K01",
+  "beneficiary_segment": "BS-00001"
+}
+```
+
+- `farmers` (required): a list, or a JSON list string, of 1-500 objects. Each needs a non-blank
+  `farmer_id` and `farmer_name`; both are trimmed, and a repeated `farmer_id` keeps its first entry.
+- `region`, `zone`, `woreda`, `kebele`, `beneficiary_segment` (all required) are shared by every
+  row; the segment must be active. `user` is the caller.
+- The former `farmer_ids` (ids without names) is refused with 400: send `farmers` instead.
+- Answer (201): `{"created": [rows as in GET], "skipped": ["FR-1", ...]}` and
+  `meta {requested, created, skipped}`. Any failure other than a farmer already in the segment
+  creates nothing.
+
 ## Errors
 
 | Case | Answer |
@@ -85,3 +127,4 @@ failing.
 | `title` already used by another segment | 400 `VALIDATION_ERROR` |
 | Text longer than the field allows | 400 `VALIDATION_ERROR` |
 | Unknown id on PATCH | 404 `NOT_FOUND` |
+| `POST /farmer-beneficiaries`: `farmers` missing or empty, an item without `farmer_id` or `farmer_name`, or the former `farmer_ids` | 400 `VALIDATION_ERROR` |

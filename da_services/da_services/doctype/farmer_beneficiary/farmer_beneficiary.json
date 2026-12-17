@@ -9,6 +9,7 @@
  "field_order": [
   "user",
   "farmer_id",
+  "farmer_name",
   "beneficiary_segment",
   "column_break_btds",
   "region",
@@ -33,6 +34,14 @@
    "label": "Farmer ID",
    "reqd": 1,
    "set_only_once": 1
+  },
+  {
+   "fieldname": "farmer_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Farmer Name",
+   "reqd": 1
   },
   {
    "fieldname": "column_break_btds",
@@ -77,7 +86,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-20 22:01:14.490557",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "Farmer Beneficiary",

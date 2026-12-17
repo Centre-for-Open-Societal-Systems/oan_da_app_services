@@ -1080,7 +1080,8 @@
                   "disabled": true
                 }
               ]
-            }
+            },
+            "description": "Rows include `farmer_id` and `farmer_name`."
           },
           "response": []
         },
@@ -1110,7 +1111,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\r\n    \"farmer_id\": \"FR-125\",\r\n    \"region\": \"ET01\",\r\n    \"zone\": \"ET0101\",\r\n    \"woreda\": \"ET010108\",\r\n    \"kebele\": \"ET01010805\",\r\n    \"beneficiary_segment\": \"BS-00001\"\r\n}",
+              "raw": "{\n    \"farmers\": [\n        {\"farmer_id\": \"FR-125\", \"farmer_name\": \"Abebe Kebede\"}\n    ],\n    \"region\": \"ET01\",\n    \"zone\": \"ET0101\",\n    \"woreda\": \"ET010108\",\n    \"kebele\": \"ET01010805\",\n    \"beneficiary_segment\": \"BS-00001\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1127,7 +1128,8 @@
                 "da-services",
                 "farmer-beneficiaries"
               ]
-            }
+            },
+            "description": "Body `farmers`: 1-500 `{farmer_id, farmer_name}` objects, both required (the former `farmer_ids` is refused), plus `region`, `zone`, `woreda`, `kebele`, `beneficiary_segment`. Created rows include `farmer_name`."
           },
           "response": []
         }
