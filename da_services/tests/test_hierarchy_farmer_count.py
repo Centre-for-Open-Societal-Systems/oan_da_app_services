@@ -68,7 +68,7 @@ class TestHierarchyFarmerCount(IntegrationTestCase):
 		self.addCleanup(_cleanup)
 		# The sync commits; keep the test's rows inside the test's transaction.
 		patcher = patch.object(frappe.db, "commit")
-		patcher.start()
+		self.commit = patcher.start()
 		self.addCleanup(patcher.stop)
 		_node(WOREDA_USER, WOREDA, is_group=1)
 		_node(WOREDA_USER_2, WOREDA)
@@ -115,6 +115,30 @@ class TestHierarchyFarmerCount(IntegrationTestCase):
 		self.assertEqual(result["kebeles"]["failed"], 1)
 		self.assertEqual(self._count(KEBELE_USER), 3)  # the old Kebele count
 		self.assertEqual(self._count(WOREDA_USER), 8)
+
+	def test_the_scheduler_only_queues_the_run_as_its_own_long_job(self):
+		"""The scheduler's long-queue limit (1500 s) is too short for one call per Kebele."""
+		with (
+			patch.object(hierarchy_farmer_count.frappe, "enqueue") as enqueue,
+			patch.object(hierarchy_farmer_count, "sync_farmer_counts") as run,
+		):
+			hierarchy_farmer_count.sync_farmer_counts_scheduled()
+		run.assert_not_called()
+		self.assertEqual(
+			enqueue.call_args.args[0], "da_services.services.hierarchy_farmer_count.run_farmer_count_sync"
+		)
+		self.assertEqual(
+			(enqueue.call_args.kwargs["queue"], enqueue.call_args.kwargs["timeout"]),
+			("long", hierarchy_farmer_count.JOB_TIMEOUT_SECONDS),
+		)
+		self.assertTrue(enqueue.call_args.kwargs["deduplicate"])
+
+	def test_kebele_counts_are_committed_as_the_run_goes(self):
+		"""A run that stops keeps the counts it read."""
+		with patch.object(hierarchy_farmer_count, "COMMIT_EVERY", 2):
+			hierarchy_farmer_count.sync_kebele_farmer_counts(FakeCounter({"Bako 01": 7}))
+		kebeles = frappe.db.count("DA Kebele", {"is_active": 1, "name": ("!=", C.NOT_ASSIGNED_KEBELE)})
+		self.assertEqual(self.commit.call_count, kebeles // 2)
 
 	def test_counter_logs_in_with_master_sync_account_and_retries_once(self):
 		tokens = SSOLoginResult(access_token="tok", csrf_token="csrf", user={})
