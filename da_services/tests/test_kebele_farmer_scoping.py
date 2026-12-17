@@ -9,7 +9,12 @@ from frappe.utils import today
 from da_services.services import constants as C
 from da_services.services import farmers as svc
 from da_services.setup.install import seed_not_assigned_kebele
-from da_services.tests.fixtures import as_user, create_administrative_areas, ensure_da_user
+from da_services.tests.fixtures import (
+	as_user,
+	create_administrative_areas,
+	ensure_da_user,
+	insert_kebele_assignment,
+)
 
 SUPERVISOR = "kebele-scope-sup@da.local"
 NO_KEBELE_DA = "kebele-scope-none@da.local"
@@ -53,9 +58,8 @@ class TestKebeleFarmerScoping(IntegrationTestCase):
 		self._clean()
 
 		# Create DA Kebele Assignment for Kebele A
-		frappe.get_doc(
+		insert_kebele_assignment(
 			{
-				"doctype": "DA Kebele Assignment",
 				"user": self.da_user,
 				"da_id": self.da_id,
 				"kebele": self.kebele_a,
@@ -63,13 +67,14 @@ class TestKebeleFarmerScoping(IntegrationTestCase):
 				"mode": "Automatic",
 				"effective_date": "2026-10-01",
 				"woreda": self.woreda,
-			}
-		).insert(ignore_permissions=True, ignore_links=True)
+			},
+			ignore_permissions=True,
+			ignore_links=True,
+		)
 
 		# Create DA Kebele Assignment for Kebele B (different DA)
-		frappe.get_doc(
+		insert_kebele_assignment(
 			{
-				"doctype": "DA Kebele Assignment",
 				"user": self.da_user_other,
 				"da_id": self.da_id_other,
 				"kebele": self.kebele_b,
@@ -77,8 +82,10 @@ class TestKebeleFarmerScoping(IntegrationTestCase):
 				"mode": "Automatic",
 				"effective_date": "2026-10-01",
 				"woreda": self.woreda,
-			}
-		).insert(ignore_permissions=True, ignore_links=True)
+			},
+			ignore_permissions=True,
+			ignore_links=True,
+		)
 
 		# Create farmers in different Kebeles
 		self.farmer_kebele_a_1 = self._create_farmer("FARMER-A-001", self.kebele_a)

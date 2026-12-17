@@ -15,6 +15,7 @@ from da_services.tests.fixtures import (
 	create_administrative_areas,
 	ensure_da_user,
 	ensure_kebele_assignment,
+	insert_kebele_assignment,
 )
 
 DA_ID = "DA-000001"
@@ -102,17 +103,18 @@ class TestResolveFarmerForCapture(IntegrationTestCase):
 
 	def test_farmer_in_any_assigned_kebele_passes(self):
 		# Second Effective assignment for the same DA: farmer B now qualifies.
-		frappe.get_doc(
+		insert_kebele_assignment(
 			{
-				"doctype": "DA Kebele Assignment",
 				"user": ensure_da_user(DA_ID),
 				"da_id": DA_ID,
 				"kebele": "ET04-W01-K02",
 				"state": "Effective",
 				"mode": "Automatic",
 				"effective_date": "2026-10-01",
-			}
-		).insert(ignore_permissions=True, ignore_links=True)
+			},
+			ignore_permissions=True,
+			ignore_links=True,
+		)
 		ref = self._resolve(FARMER_B)
 		self.assertEqual(ref["farmer_id"], FARMER_B)
 

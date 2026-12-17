@@ -241,6 +241,7 @@ def _ensure_kebele_assignment(user: str, record: dict) -> str | None:
 			"reason": API_NOTE,
 		}
 	)
+	doc.flags.skip_registry_push = True  # it comes from the registry record: nothing to send back
 	doc.insert(ignore_permissions=True)
 	_supersede_other_da_ids(user, doc.name)
 	return doc.name
