@@ -5,7 +5,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, nowdate
 
 from da_services.services import kebele_user_permissions as kup
-from da_services.tests.fixtures import set_username
+from da_services.tests.fixtures import insert_kebele_assignment, set_username
 
 USER = "kebele-up-test@example.com"
 DA_ID = "DA-KUP-TEST"
@@ -31,9 +31,8 @@ def _perms() -> set:
 
 
 def _assign(kebele=KEBELE_A, **values):
-	return frappe.get_doc(
+	return insert_kebele_assignment(
 		{
-			"doctype": "DA Kebele Assignment",
 			"user": USER,
 			"kebele": kebele,
 			"state": "Effective",
@@ -41,8 +40,9 @@ def _assign(kebele=KEBELE_A, **values):
 			"effective_date": nowdate(),
 			"registry_sync_state": "Not sent",
 			**values,
-		}
-	).insert(ignore_permissions=True)
+		},
+		ignore_permissions=True,
+	)
 
 
 class TestKebeleUserPermissions(IntegrationTestCase):

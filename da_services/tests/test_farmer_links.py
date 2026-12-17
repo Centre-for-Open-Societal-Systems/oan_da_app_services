@@ -7,7 +7,12 @@ from frappe.tests import IntegrationTestCase
 
 from da_services.services import constants as C
 from da_services.services import farmer_links as svc
-from da_services.tests.fixtures import as_user, create_administrative_areas, ensure_da_user
+from da_services.tests.fixtures import (
+	as_user,
+	create_administrative_areas,
+	ensure_da_user,
+	insert_kebele_assignment,
+)
 
 
 class TestFarmerLinks(IntegrationTestCase):
@@ -38,9 +43,8 @@ class TestFarmerLinks(IntegrationTestCase):
 		frappe.db.delete("DA Farmer Reference", {"farmer_id": ["in", [self.farmer_id, "FARMER-TEST-002"]]})
 
 		# Create DA Kebele Assignment with Manual mode
-		self.assignment = frappe.get_doc(
+		self.assignment = insert_kebele_assignment(
 			{
-				"doctype": "DA Kebele Assignment",
 				"user": ensure_da_user(self.da_id),
 				"da_id": self.da_id,
 				"kebele": self.kebele,
@@ -48,8 +52,10 @@ class TestFarmerLinks(IntegrationTestCase):
 				"mode": "Manual",
 				"effective_date": "2026-10-01",
 				"woreda": self.woreda,
-			}
-		).insert(ignore_permissions=True, ignore_links=True)
+			},
+			ignore_permissions=True,
+			ignore_links=True,
+		)
 
 		for farmer_id in (self.farmer_id, "FARMER-TEST-002"):
 			frappe.get_doc(

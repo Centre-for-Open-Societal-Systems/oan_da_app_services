@@ -15,7 +15,7 @@ from frappe.utils import today
 from da_services.services import constants as C
 from da_services.services import visit_specializations as spec_svc
 from da_services.services import visits as svc
-from da_services.tests.fixtures import cleanup_test_rows, ensure_da_user
+from da_services.tests.fixtures import cleanup_test_rows, ensure_da_user, insert_kebele_assignment
 
 
 def _grant(user: str, role: str, **kw):
@@ -115,9 +115,8 @@ class TestCrossDAVisitVisibility(IntegrationTestCase):
 			(self.da2, self.kebele_a),
 			(self.da3, self.kebele_b),
 		]:
-			frappe.get_doc(
+			insert_kebele_assignment(
 				{
-					"doctype": "DA Kebele Assignment",
 					"user": ensure_da_user(da_id),
 					"da_id": da_id,
 					"kebele": kebele,
@@ -125,8 +124,10 @@ class TestCrossDAVisitVisibility(IntegrationTestCase):
 					"mode": "Automatic",
 					"effective_date": "2026-10-01",
 					"woreda": frappe.db.get_value("DA Kebele", kebele, "woreda"),
-				}
-			).insert(ignore_permissions=True, ignore_links=True)
+				},
+				ignore_permissions=True,
+				ignore_links=True,
+			)
 
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 

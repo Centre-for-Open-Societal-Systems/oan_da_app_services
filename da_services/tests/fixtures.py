@@ -249,6 +249,14 @@ def stamp_task_geo(name: str, geo: dict) -> None:
 	frappe.db.set_value("DA Task", name, values, update_modified=False)
 
 
+def insert_kebele_assignment(values: dict, **insert_kwargs):
+	"""Insert a DA Kebele Assignment as test data, without the DA Registry push of an Effective
+	row: the test areas and DAs are mostly not in the mock registry."""
+	doc = frappe.get_doc({"doctype": "DA Kebele Assignment", **values})
+	doc.flags.skip_registry_push = True
+	return doc.insert(**insert_kwargs)
+
+
 def ensure_kebele_assignment(da_id: str, kebele: str, *, mode: str = "Automatic") -> None:
 	"""Replace this DA's assignments with one Effective posting for `kebele`.
 
@@ -258,17 +266,18 @@ def ensure_kebele_assignment(da_id: str, kebele: str, *, mode: str = "Automatic"
 	tests already assume exists (do not invent Admin Area / master rows here).
 	"""
 	frappe.db.delete("DA Kebele Assignment", {"da_id": da_id})
-	frappe.get_doc(
+	insert_kebele_assignment(
 		{
-			"doctype": "DA Kebele Assignment",
 			"user": ensure_da_user(da_id),
 			"da_id": da_id,
 			"kebele": kebele,
 			"state": "Effective",
 			"mode": mode,
 			"effective_date": "2026-10-01",
-		}
-	).insert(ignore_permissions=True, ignore_links=True)
+		},
+		ignore_permissions=True,
+		ignore_links=True,
+	)
 
 
 def create_administrative_areas():

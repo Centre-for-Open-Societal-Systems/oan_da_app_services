@@ -14,7 +14,7 @@ from da_services.services import broadcast_delivery as delivery
 from da_services.services import constants as C
 from da_services.services import geo
 from da_services.services import notifications as svc
-from da_services.tests.fixtures import as_user, ensure_geo_masters
+from da_services.tests.fixtures import as_user, ensure_geo_masters, insert_kebele_assignment
 
 DA_W01 = "bc-da-w01@da.local"  # ET04 / ET04-W01
 DA_W02 = "bc-da-w02@da.local"  # ET04 / ET04-W02
@@ -86,9 +86,8 @@ def _kebele(code, woreda):
 
 
 def _post(user, da_id, kebele, woreda, state="Effective"):
-	frappe.get_doc(
+	insert_kebele_assignment(
 		{
-			"doctype": "DA Kebele Assignment",
 			"user": user,
 			"da_id": da_id,
 			"kebele": kebele,
@@ -96,8 +95,10 @@ def _post(user, da_id, kebele, woreda, state="Effective"):
 			"mode": "Manual",
 			"effective_date": today(),
 			"woreda": woreda,
-		}
-	).insert(ignore_permissions=True, ignore_links=True)
+		},
+		ignore_permissions=True,
+		ignore_links=True,
+	)
 
 
 SENDERS = (COMMS_NATIONAL, COMMS_W01, SUP, "Administrator", DA_W01, DA_W02, DA_ET03)

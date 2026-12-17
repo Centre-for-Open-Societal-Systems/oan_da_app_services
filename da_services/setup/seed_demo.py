@@ -227,6 +227,7 @@ def _assignments() -> None:
 		mode="Automatic",
 		da_location={"lat": 9.1236, "lng": 37.5671},  # inside the demo boundary
 		client_op_id="seed-kas-1",
+		push_to_registry=False,  # demo data, seeded from the console without staff tokens
 	)
 
 

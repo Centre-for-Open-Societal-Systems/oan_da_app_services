@@ -644,8 +644,18 @@ An **Effective** row also moves its user's DA Hierarchy node to the row's `regio
 (`on_update` of DA Kebele Assignment: on insert, and when a row is later saved as Effective). A user with no
 node is left alone; the node is saved only when its area differs.
 
+Before that, when the row has just become Effective (inserted as Effective, or saved from another state) or its
+`kebele` changed, the Kebele is sent to the DA Registry as a profile change: `push_profile_update` with
+`changes = {kebele, geo_code_hierarchy_json}` (`build_geo_chain` from Master Data), `approver` = the session user
+and `reference` = the row name, using the caller's staff Bearer + CSRF. On success the row gets
+`registry_sync_state` Accepted and `registry_reference`. Any failure (a refusal, an unreachable or unconfigured
+registry, missing caller tokens, an area Master Data does not hold) is written to the Error Log and stops the save
+with 400 `VALIDATION_ERROR` ("The DA Registry could not be updated with Kebele {kebele}, so the assignment was not
+saved: {reason}"): the whole save is rolled back, so the row, its supersessions, the hierarchy move and the
+notification are not kept. Rows the DA Registry assignment sync creates from the registry record are not sent back.
+
 A row later saved into another state (e.g. Proposed → Effective) supersedes and notifies like a new row in that
-state (`on_update`). A save that does not change `state` (an edit, a workflow action) does neither. If the notification fails, the error is logged and the assignment still succeeds. POST does no geofence check and makes no registry push.
+state (`on_update`). A save that does not change `state` (an edit, a workflow action) does neither. If the notification fails, the error is logged and the assignment still succeeds. POST does no geofence check and, as it creates Proposed rows, makes no registry push.
 
 Errors: missing `user` / `kebele`, an unknown Link or an inactive Kebele → 400 `VALIDATION_ERROR`; no create
 permission or an out-of-scope Link → 403.

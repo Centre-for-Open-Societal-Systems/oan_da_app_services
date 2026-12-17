@@ -464,6 +464,7 @@ def _post(user, da_id, kebele, state="Effective"):
 		}
 	)
 	doc.flags.ignore_validate = True
+	doc.flags.skip_registry_push = True  # test data: not sent to the DA Registry
 	doc.insert(ignore_permissions=True, ignore_links=True)
 	# da_id is fetched from the User's DA Registry ID on save; pin it for the test.
 	frappe.db.set_value("DA Kebele Assignment", doc.name, "da_id", da_id, update_modified=False)

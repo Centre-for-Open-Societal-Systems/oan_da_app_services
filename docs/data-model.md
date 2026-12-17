@@ -497,8 +497,11 @@ Cash receipted), `notes`, `gateway_state` (Draft / Queued / Sent / Confirmed / F
 
 The Supervisor's FR-05 decision to post a DA to a Kebele, kept separately from the approved
 cross-Woreda transfer in 6.2 (which needs two approvers). `GET /assignments` and
-`POST /assignments` (api-da-screens §2.20) read and write this doctype directly, without the
-DA Registry. The API creates rows as Effective / Automatic; `registry_sync_state` keeps its default (`Pending`), although nothing pushes it.
+`POST /assignments` (api-da-screens §2.20) read and write this doctype directly, without reading
+the DA Registry. When a row becomes Effective (or its Kebele changes while Effective), its Kebele is pushed to the
+DA Registry as a profile change before the DA Hierarchy node moves; `registry_sync_state` becomes
+Accepted, and a failed push stops the save (nothing is kept). Rows from the DA Registry assignment
+sync keep `Pending`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -511,7 +514,7 @@ DA Registry. The API creates rows as Effective / Automatic; `registry_sync_state
 | `effective_date`, `reason`, `assigned_by` | | |
 | `geofence_result`, `geofence_reason`, `da_lat`, `da_lng` | | Not checked / In-boundary / Out-of-bounds; point-in-polygon against the Kebele `boundary_geojson` |
 | `supersedes`, `superseded_by` | Link self | history chain |
-| `registry_sync_state`, `registry_reference`, `registry_error` | | Pending / Accepted / Failed / Not sent (Flagged rows are not pushed) |
+| `registry_sync_state`, `registry_reference`, `registry_error` | | Pending / Accepted / Failed / Not sent; only Effective rows are pushed (`push_profile_update`, reference = row name) |
 | `client_op_id` | | idempotency |
 
 `after_insert` supersedes the rows this decision replaces, syncs User Permissions and sends the DA a

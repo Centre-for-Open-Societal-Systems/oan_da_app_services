@@ -15,6 +15,7 @@ from da_services.tests.fixtures import (
 	cleanup_test_rows,
 	create_administrative_areas,
 	ensure_da_user,
+	insert_kebele_assignment,
 )
 
 
@@ -35,9 +36,8 @@ class TestAssignmentFlags(IntegrationTestCase):
 		cleanup_test_rows(users=(self.user,), da_ids=(self.da_id,), farmer_ids=(self.farmer_id,))
 
 		# Create DA Kebele Assignment
-		frappe.get_doc(
+		insert_kebele_assignment(
 			{
-				"doctype": "DA Kebele Assignment",
 				"user": self.user,
 				"da_id": self.da_id,
 				"kebele": self.kebele,
@@ -45,8 +45,10 @@ class TestAssignmentFlags(IntegrationTestCase):
 				"mode": "Automatic",
 				"effective_date": "2026-10-01",
 				"woreda": self.woreda,
-			}
-		).insert(ignore_permissions=True, ignore_links=True)
+			},
+			ignore_permissions=True,
+			ignore_links=True,
+		)
 
 		# Create farmer
 		frappe.get_doc(
