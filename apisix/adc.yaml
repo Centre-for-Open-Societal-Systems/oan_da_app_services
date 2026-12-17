@@ -430,6 +430,7 @@ services:
     - /v1/da-services/attendance-punches
     - /v1/da-services/attendance-punches/today
     - /v1/da-services/beneficiary-segments
+    - /v1/da-services/broadcasts
     - /v1/da-services/crop-sown/intake-form
     - /v1/da-services/dashboard/summary
     - /v1/da-services/dashboard/geography-breakdown
@@ -590,6 +591,7 @@ services:
     - /v1/da-services/knowledge-base/videos
     - /v1/da-services/notifications/:notification_id/read
     - /v1/da-services/notifications/broadcast
+    - /v1/da-services/notifications/broadcast/:broadcast_id/send
     - /v1/da-services/notifications/read-all
     - /v1/da-services/password/change
     - /v1/da-services/password/change/verify

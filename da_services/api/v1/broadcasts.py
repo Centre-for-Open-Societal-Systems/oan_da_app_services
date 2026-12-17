@@ -26,12 +26,15 @@ def list_broadcasts(limit=20, start=0):
 
 	    {"data": [{"id", "broadcast_id", "title", "body", "href", "source",
 	               "region", "zone", "woreda", "kebele",
-	               "recipient_group", "channels", "recipients", "delivery_status",
+	               "recipient_group", "channels", "recipients",
+	               "approval_status", "delivery_status", "can_send",
 	               "sent_by_me", "at"}],
 	     "meta": {"total", "limit", "start"}}
 
 	``broadcast_id`` is the one POST /notifications/broadcast returned; a recipient's
 	notification names it in ``event`` ("broadcast:<broadcast_id>").
+	``can_send`` is true when the caller may Send an Approved row that has not been sent yet
+	(owner, respective Supervisor, or Admin).
 	"""
 	require_permission("DA Broadcast", "read")
 	rows, meta = svc.list_broadcasts(limit=limit, start=start)

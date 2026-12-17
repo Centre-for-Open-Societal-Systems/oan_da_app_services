@@ -2,10 +2,10 @@
  "actions": [],
  "autoname": "format:DA-BCT-{YYYY}-{#######}",
  "creation": "2026-10-26 12:00:00",
- "description": "One broadcast to the Development Agents or farmers of an area. Saving it starts the background jobs that build the recipient logs and then queue the SMS.",
+ "description": "One broadcast to the Development Agents or farmers of an area. DA submissions wait for Supervisor Approve then explicit Send; privileged senders queue delivery on insert.",
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": [
+  "field_order": [
   "title",
   "region",
   "zone",
@@ -14,6 +14,7 @@
   "col_main",
   "recipients",
   "recipient_group",
+  "approval_status",
   "delivery_status",
   "logs_ready",
   "logs_ready_at",
@@ -99,7 +100,18 @@
    "read_only": 1
   },
   {
-   "description": "Queued until the recipient logs are built, Sending while their SMS are queued, then Completed. Failed is taken up again every hour.",
+   "default": "Pending",
+   "description": "Supervisor Approve / Reject for Development Agent submissions. Privileged senders start Approved. Delivery starts only after Send when Approved.",
+   "fieldname": "approval_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Approval Status",
+   "options": "Pending\nApproved\nRejected",
+   "read_only": 1
+  },
+  {
+   "description": "Empty until Send (or privileged create). Queued until the recipient logs are built, Sending while their SMS are queued, then Completed. Failed is taken up again every hour.",
    "fieldname": "delivery_status",
    "fieldtype": "Select",
    "in_standard_filter": 1,
