@@ -449,6 +449,62 @@ def development_agent_positions() -> list[str]:
 	return frappe.get_all(POSITION, filters={"is_development_agent": 1, "is_active": 1}, pluck="name")
 
 
+def list_hierarchy_da_geo(
+	*,
+	region: str | list[str] | None = None,
+	zone: str | list[str] | None = None,
+	woreda: str | list[str] | None = None,
+	kebele: str | list[str] | None = None,
+	limit: int | None = None,
+	start: int = 0,
+) -> list[dict]:
+	"""Development Agent nodes from DA Hierarchy with geo fields (same rules as ``list_da_agents``).
+
+	Permission-aware ``frappe.get_list``: DocPerm + User Permissions. Root excluded. Empty
+	``development_agent_positions()`` → no rows. Optional ``limit``/``start`` bound the list;
+	omit ``limit`` to walk all matching rows.
+	"""
+	positions = development_agent_positions()
+	if not positions:
+		return []
+	filters: dict = {"name": ("!=", ROOT), "designation": ("in", positions)}
+	for field, value in (
+		("region", region),
+		("zone", zone),
+		("woreda", woreda),
+		("kebele", kebele),
+	):
+		values = value if isinstance(value, list) else split_values(value)
+		if values:
+			filters[field] = ("in", values)
+	if limit is not None:
+		return frappe.get_list(
+			HIERARCHY,
+			filters=filters,
+			fields=["name", "region", "zone", "woreda", "kebele"],
+			order_by="name asc",
+			offset=max(start, 0),
+			limit=limit,
+		)
+	rows: list[dict] = []
+	offset = max(start, 0)
+	page = 500
+	while True:
+		chunk = frappe.get_list(
+			HIERARCHY,
+			filters=filters,
+			fields=["name", "region", "zone", "woreda", "kebele"],
+			order_by="name asc",
+			offset=offset,
+			limit=page,
+		)
+		rows.extend(chunk)
+		if len(chunk) < page:
+			break
+		offset += page
+	return rows
+
+
 def _hierarchy_das(filters: dict) -> list[DAReference]:
 	"""The DA nodes of the DA Hierarchy matching ``filters``, as DAReference rows for _query.
 

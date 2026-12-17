@@ -107,10 +107,10 @@ sequenceDiagram
     Staff->>IAM: GET /auth/callback, no redirect
     IAM-->>Staff: X-Access-Token and X-CSRF-Token cookies
     Staff-->>Client: Bearer plus that CSRF cookie
-  else Client-credentials only
+  else Client-credentials only (no IAM CSRF)
     Staff->>KC: POST token endpoint
     KC-->>Staff: access_token
-    Staff-->>Client: Bearer plus a generated CSRF pair
+    Staff-->>Client: Fail closed — missing CSRF from IAM login (never invent CSRF)
   end
 
   Client->>Client: Build this registry envelope

@@ -11,6 +11,7 @@ from __future__ import annotations
 from urllib.parse import unquote
 
 import frappe
+from frappe import _
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
@@ -18,6 +19,7 @@ from da_services.api.v1.agents import _parse_page
 from da_services.api.v1.assignments import _multi
 from da_services.api.v1.common import request_fields
 from da_services.services import workflow_actions as svc
+from da_services.services.utils import caller_credentials
 
 
 @route("/approvals", methods=("GET",), summary="Workflow Actions waiting on the caller")
@@ -63,7 +65,10 @@ def apply_action(**kwargs):
 		{"update_action": "approve" | "reject", "reference_doctype": "DA Kebele Assignment",
 		 "reference_name": "DA-KAS-2026-0000001", "remark": "Checked on site"}
 
-	The remark (optional) is added to the document's comments.
+	The remark (optional) is added to the document's comments. The caller's
+	``Authorization: Bearer`` token and ``X-CSRF-Token`` are handed to the document's save
+	(``doc.flags.caller_credentials``), e.g. the DA Registry push of an approved
+	DA Profile Change Request.
 
 	Response:
 		{"data": {"reference_doctype", "reference_name", "action", "workflow_state", "remark"}}
@@ -76,7 +81,11 @@ def apply_action(**kwargs):
 	"""
 	b = request_fields(kwargs, "update_action", "reference_doctype", "reference_name", "remark")
 	data = svc.apply_action(
-		b.get("reference_doctype"), b.get("reference_name"), b.get("update_action"), b.get("remark")
+		b.get("reference_doctype"),
+		b.get("reference_name"),
+		b.get("update_action"),
+		b.get("remark"),
+		credentials=caller_credentials(),
 	)
 	return success_response(data=data, message=f"{data['action']} applied")
 
@@ -102,7 +111,11 @@ def apply_bulk_action(**kwargs):
 	400: unknown update_action, no documents, or more than 50.
 	"""
 	b = request_fields(kwargs, "update_action", "documents", "remark", json_keys=("documents",))
-	data = svc.apply_bulk_action(b.get("documents"), b.get("update_action"), b.get("remark"))
+	data = svc.apply_bulk_action(
+		b.get("documents"), b.get("update_action"), b.get("remark"), credentials=caller_credentials()
+	)
+	if data["summary"]["failed"] and not data["summary"]["succeeded"]:
+		return success_response(data=data, message=_("Unable to save. Please try again."))
 	return success_response(data=data)
 
 

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-dashboard",
     "name": "OAN DA Dashboard",
-    "description": "Role-aware dashboard summary (DA-373) and Today's Plan.\n\nBase path: /api/v1/da-services\n\n## Routes\n- `GET /dashboard/summary` — Supervisor token (no da_id) → view=woreda; DA / officer+da_id → view=agent\n- `GET /dashboard/today?date=` — visits + gatherings + tasks for one day via scoped `get_list` (DocPerm + User Permissions). No query `da_id`. Response `data`: `{ date, items[] }` with `kind` visit | task | gathering.\n\n## Run order\n1. Login as Supervisor → summary happy path / filters / foreign woreda\n2. Login as DA → Today (optional date); optional summary with da_id for officer agent view\n\nTokens, usr, and pwd stay empty in the committed environment.",
+    "description": "Role-aware dashboard summary (DA-373), geography breakdown (codes-only), and Today's Plan.\n\nBase path: /api/v1/da-services\n\n## Auth\nSign in with SSO only: `POST /api/v1/da-services/sso/login` (`username`={{usr}}, `password`={{pwd}}, `key`={{sso_key}}). Stores `access_token` (and `csrf_token`). On 401, re-run SSO Login. Re-sign when switching roles.\n\n## Routes\n- `GET /dashboard/summary` — Supervisor token (no da_id) → view=woreda; DA / officer+da_id → view=agent\n- `GET /dashboard/geography-breakdown?level=woreda|kebele` — codes-only rows; scope via get_list\n- `GET /dashboard/today?date=` — visits + gatherings + tasks for one day via scoped `get_list` (DocPerm + User Permissions). No query `da_id`. Response `data`: `{ date, items[] }` with `kind` visit | task | gathering.\n\n## Run order\n1. SSO Login as Supervisor → summary happy path / filters / foreign woreda; geography-breakdown level=kebele\n2. SSO Login as Admin → geography-breakdown level=woreda\n3. SSO Login as DA → Today (optional date); optional summary with da_id for officer agent view\n\nTokens, usr, pwd, and sso_key stay empty in the committed environment.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -19,14 +19,17 @@
     { "key": "base_url", "value": "http://127.0.0.1:8200" },
     { "key": "usr", "value": "" },
     { "key": "pwd", "value": "" },
+    { "key": "sso_key", "value": "agent" },
     { "key": "access_token", "value": "" },
-    { "key": "refresh_token", "value": "" },
+    { "key": "csrf_token", "value": "" },
     { "key": "from", "value": "2026-10-13" },
     { "key": "to", "value": "2026-11-11" },
     { "key": "woreda", "value": "ET04-W01" },
     { "key": "foreign_woreda", "value": "ET03-W02" },
     { "key": "kebele", "value": "ET04-W01-K03" },
     { "key": "da_id", "value": "DA-000001" },
+    { "key": "zone", "value": "ET04-Z01" },
+    { "key": "region", "value": "ET04" },
     { "key": "date", "value": "", "description": "Optional YYYY-MM-DD for Today; empty → server default today" }
   ],
   "item": [
@@ -34,21 +37,33 @@
       "name": "0. Auth",
       "item": [
         {
-          "name": "Login",
+          "name": "SSO Login",
           "request": {
-            "auth": { "type": "noauth" },
+            "auth": {
+              "type": "noauth"
+            },
             "method": "POST",
             "header": [
-              { "key": "Accept", "value": "application/json" },
-              { "key": "Content-Type", "value": "application/json" }
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"usr\": \"{{usr}}\",\n  \"pwd\": \"{{pwd}}\"\n}",
-              "options": { "raw": { "language": "json" } }
+              "raw": "{\n  \"username\": \"{{usr}}\",\n  \"password\": \"{{pwd}}\",\n  \"key\": \"{{sso_key}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
-            "url": "{{base_url}}/api/v1/auth/login",
-            "description": "Public login. Stores access_token. Set usr/pwd in the environment (Supervisor for woreda summary)."
+            "url": "{{base_url}}/api/v1/da-services/sso/login",
+            "description": "Required login. POST /api/v1/da-services/sso/login with username, password, key (IAM login key, e.g. agent). Stores access_token and csrf_token. Set usr/pwd/sso_key in the environment; re-run when switching roles or on 401."
           },
           "event": [
             {
@@ -56,15 +71,18 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Login returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const payload = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"SSO Login returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const ssoPayload = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"SSO Login returns access_token\", function () {",
+                  "    pm.expect(ssoPayload.access_token, \"data.access_token\").to.be.a(\"string\").and.not.empty;",
+                  "});",
                   "function save(key, value) {",
                   "    if (!value) return;",
                   "    pm.collectionVariables.set(key, value);",
                   "    if (pm.environment.name) pm.environment.set(key, value);",
                   "}",
-                  "save(\"access_token\", payload.access_token);",
-                  "save(\"refresh_token\", payload.refresh_token);"
+                  "save(\"access_token\", ssoPayload.access_token);",
+                  "save(\"csrf_token\", ssoPayload.csrf_token);"
                 ]
               }
             }
@@ -256,6 +274,100 @@
                   "    (payload.items || []).forEach(function (row) {",
                   "        pm.expect(row).to.include.keys(\"kind\", \"id\", \"title\", \"status\", \"href\");",
                   "        pm.expect(kinds).to.include(row.kind);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Geography breakdown",
+      "item": [
+        {
+          "name": "Geography breakdown level=woreda",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/dashboard/geography-breakdown?level=woreda&zone={{zone}}&sort_by=name&sort_order=asc",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "da-services", "dashboard", "geography-breakdown"],
+              "query": [
+                { "key": "level", "value": "woreda" },
+                { "key": "zone", "value": "{{zone}}" },
+                { "key": "sort_by", "value": "name" },
+                { "key": "sort_order", "value": "asc" }
+              ]
+            },
+            "description": "Required level=woreda. Codes-only rows: woreda, zone, farmers, kebeles, agents, grievances. Scope via get_list + COUNT. Page size via limit (route default 50). Optional search= like on woreda/zone codes."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "const payload = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Woreda breakdown payload\", function () {",
+                  "    pm.expect(payload.view).to.eql(\"woreda\");",
+                  "    pm.expect(payload.rows).to.be.an(\"array\");",
+                  "    pm.expect(payload).to.include.keys(\"total\", \"page\", \"sort\");",
+                  "    pm.expect(payload).to.not.have.property(\"range\");",
+                  "    (payload.rows || []).forEach(function (row) {",
+                  "        pm.expect(row).to.include.keys(\"woreda\", \"zone\", \"farmers\", \"kebeles\", \"agents\", \"grievances\");",
+                  "        pm.expect(row).to.have.property(\"grievances\").that.is.a(\"number\");",
+                  "        pm.expect(row).to.not.have.property(\"woreda_name\");",
+                  "        pm.expect(row).to.not.have.property(\"status\");",
+                  "        pm.expect(row).to.not.have.property(\"visit_pct\");",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Geography breakdown level=kebele",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/dashboard/geography-breakdown?level=kebele&sort_by=name&sort_order=asc",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "da-services", "dashboard", "geography-breakdown"],
+              "query": [
+                { "key": "level", "value": "kebele" },
+                { "key": "sort_by", "value": "name" },
+                { "key": "sort_order", "value": "asc" }
+              ]
+            },
+            "description": "Required level=kebele. Codes-only rows: kebele, woreda, farmers, agents, grievances. Scope via get_list + COUNT + User Permissions. Page size via limit (route default 50). Optional search= like on kebele/woreda codes."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "const payload = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Kebele breakdown payload\", function () {",
+                  "    pm.expect(payload.view).to.eql(\"kebele\");",
+                  "    pm.expect(payload.rows).to.be.an(\"array\");",
+                  "    pm.expect(payload).to.not.have.property(\"range\");",
+                  "    (payload.rows || []).forEach(function (row) {",
+                  "        pm.expect(row).to.include.keys(\"kebele\", \"woreda\", \"farmers\", \"agents\", \"grievances\");",
+                  "        pm.expect(row).to.have.property(\"grievances\").that.is.a(\"number\");",
+                  "        pm.expect(row).to.not.have.property(\"kebele_name\");",
+                  "        pm.expect(row).to.not.have.property(\"kebeles\");",
+                  "        pm.expect(row).to.not.have.property(\"visit_pct\");",
+                  "        pm.expect(row).to.not.have.property(\"status\");",
                   "    });",
                   "});"
                 ]

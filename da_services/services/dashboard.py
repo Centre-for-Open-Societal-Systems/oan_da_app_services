@@ -15,17 +15,28 @@ Two DA-agent calls feed the Development Agent home:
   caller's assigned Woreda only. Filters (kebele / status / agents / q) apply to the
   table; stats stay full-woreda.
 
+``geography_breakdown(level=woreda|kebele)``: codes-only area counts (farmers, kebeles,
+agents). Row visibility is ``frappe.get_list`` (DocPerm + User Permissions).
+FE supplies ``level`` and resolves geo display names.
+
 Scope: a DA sees their own DA-ID only; an officer naming ``da_id`` must be in scope
-(get_da_reference). Supervisor woreda view never returns another Woreda's kebeles or totals.
+(get_da_reference). Supervisor Programme Health never returns another Woreda's kebeles or totals.
 """
 
 from __future__ import annotations
+
+from collections import Counter
 
 import frappe
 from frappe import _
 from frappe.utils import add_days, cint, get_datetime, getdate, now_datetime
 
 from da_services.da_services.doctype.da_visit.da_visit import COMPLETE, PLANNED_STATES
+from da_services.integrations.grievance.client import (
+	GrievanceServiceError,
+	GrievanceServiceUnavailable,
+	get_client,
+)
 from da_services.services import assignments, da_service, gatherings, tasks, visits
 from da_services.services import constants as C
 from da_services.services.da_lookup import get_da_reference
@@ -34,14 +45,13 @@ DEFAULT_RANGE_DAYS = 30
 DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 500
 
+# Open queue cards (oan_grievance_service); Programme Health open-grievances tile only.
+_OPEN_GRIEVANCE_STATUSES = "Submitted,Assigned,Reopened,In Progress,More Info Needed"
+
 STATUS_ON_TRACK = "On track"
 STATUS_WATCH = "Watch"
 STATUS_AT_RISK = "At risk"
 KEBELE_STATUSES = frozenset({STATUS_ON_TRACK, STATUS_WATCH, STATUS_AT_RISK})
-
-# Grievance statuses that still need action (terminal Resolved / Closed / Rejected excluded).
-# Includes mock "Open" plus live summary-card open statuses.
-OPEN_GRIEVANCE_STATUSES = frozenset({"Open", "Submitted", "Reopened", "In Progress", "More Info Needed"})
 
 
 def resolve_da(da_id: str | None) -> str:
@@ -334,21 +344,16 @@ def _visit_metrics_by_kebele(
 
 
 def _open_grievance_count(woreda: str) -> int:
-	"""Unresolved grievances for the Woreda; 0 when the grievance client is unavailable."""
+	"""Unresolved grievances for one Woreda (Programme Health tile). Soft-fail → 0."""
 	try:
-		from da_services.integrations.grievance.client import (
-			GrievanceServiceError,
-			GrievanceServiceUnavailable,
-			get_client,
+		data = get_client().list_grievances(
+			woreda=woreda,
+			status=_OPEN_GRIEVANCE_STATUSES,
+			page=1,
+			page_size=1,
 		)
-
-		client = get_client()
-		open_total = 0
-		for status in OPEN_GRIEVANCE_STATUSES:
-			data = client.list_grievances(woreda=woreda, status=status, page=1, page_size=1)
-			pagination = data.get("pagination") if isinstance(data, dict) else {}
-			open_total += int((pagination or {}).get("total_count") or 0)
-		return open_total
+		pagination = data.get("pagination") if isinstance(data, dict) else {}
+		return int((pagination or {}).get("total_count") or 0)
 	except GrievanceServiceUnavailable, GrievanceServiceError:
 		return 0
 
@@ -482,4 +487,260 @@ def woreda_health(
 		"kebeles": page_rows,
 		"total": total,
 		"page": {"limit": page_limit, "start": page_start},
+	}
+
+
+# -- Geography breakdown --------------------------------------------------------
+# Reuse: da_service.split_values, da_service.list_hierarchy_da_geo, frappe.get_list (+ COUNT
+# as in POST /da-agents). Do not use geo.kebeles_for_woreda / list_masters here — those are
+# get_all (not DocPerm/UP). No shared page/count util exists project-wide.
+
+
+def _code_like_or_filters(search: str | None, *fields: str) -> list | None:
+	if not search or not str(search).strip():
+		return None
+	needle = f"%{str(search).strip()}%"
+	return [[field, "like", needle] for field in fields]
+
+
+def _list_total(doctype: str, *, filters: dict, or_filters: list | None = None) -> int:
+	"""Permission-aware COUNT; same pattern as agents / assignments / workflow_actions."""
+	kwargs: dict = {
+		"filters": filters,
+		"fields": [{"COUNT": "*", "as": "total"}],
+		"order_by": "",
+	}
+	if or_filters:
+		kwargs["or_filters"] = or_filters
+	rows = frappe.get_list(doctype, **kwargs)
+	return int((rows[0].total if rows else 0) or 0)
+
+
+def _woreda_list_filters(
+	*,
+	region: str | list[str] | None = None,
+	zone: str | list[str] | None = None,
+	woreda: str | list[str] | None = None,
+) -> dict | None:
+	"""DA Woreda get_list filters. Region narrows via active zones. Empty impossible set → None."""
+	region_codes = da_service.split_values(region)
+	zone_codes = set(da_service.split_values(zone))
+	woreda_codes = set(da_service.split_values(woreda))
+
+	if region_codes:
+		zones_in_region = {
+			z.name
+			for z in frappe.get_list(
+				"DA Zone",
+				filters={"is_active": 1, "region": ("in", region_codes)},
+				fields=["name"],
+				order_by="name asc",
+				limit=0,
+			)
+		}
+		if zone_codes:
+			zone_codes &= zones_in_region
+		else:
+			zone_codes = zones_in_region
+		if not zone_codes:
+			return None
+
+	filters: dict = {"is_active": 1}
+	if zone_codes:
+		filters["zone"] = ("in", list(zone_codes))
+	if woreda_codes:
+		filters["name"] = ("in", list(woreda_codes))
+	return filters
+
+
+def _kebele_list_filters(*, woreda: str | list[str] | None = None) -> dict | None:
+	"""DA Kebele get_list filters (exclude Not Assigned). Empty woreda list → None."""
+	codes = da_service.split_values(woreda) if woreda is not None else None
+	if codes is not None and not codes:
+		return None
+	filters: dict = {"is_active": 1, "name": ("!=", C.NOT_ASSIGNED_KEBELE)}
+	if codes:
+		filters["woreda"] = ("in", codes)
+	return filters
+
+
+def _agent_counts_by(field: str, *, geo_filters: dict | None = None) -> Counter:
+	nodes = da_service.list_hierarchy_da_geo(**(geo_filters or {}))
+	counts: Counter = Counter()
+	for node in nodes:
+		key = node.get(field)
+		if key:
+			counts[key] += 1
+	return counts
+
+
+def _geography_rows(
+	level: str,
+	*,
+	region: str | None = None,
+	zone: str | None = None,
+	woreda: str | None = None,
+	search: str | None = None,
+	limit: int,
+	start: int,
+	order_by: str,
+) -> tuple[list[dict], int]:
+	"""One permission-aware primary list + COUNT; related farmer/agent counts for the page only."""
+	offset = max(int(start or 0), 0)
+	if level == "woreda":
+		filters = _woreda_list_filters(region=region, zone=zone, woreda=woreda)
+		if filters is None:
+			return [], 0
+		or_filters = _code_like_or_filters(search, "name", "zone")
+		total = _list_total("DA Woreda", filters=filters, or_filters=or_filters)
+		primaries = frappe.get_list(
+			"DA Woreda",
+			filters=filters,
+			fields=["name", "zone"],
+			order_by=order_by,
+			offset=offset,
+			limit=limit,
+			or_filters=or_filters,
+		)
+		woreda_codes = [row.name for row in primaries]
+		kebeles = (
+			frappe.get_list(
+				"DA Kebele",
+				filters={
+					"is_active": 1,
+					"name": ("!=", C.NOT_ASSIGNED_KEBELE),
+					"woreda": ("in", woreda_codes),
+				},
+				fields=["name", "woreda", "farmer_count", "grievance_count"],
+				order_by="name asc",
+				limit=0,
+			)
+			if woreda_codes
+			else []
+		)
+		farmers_by: Counter = Counter()
+		kebeles_by: Counter = Counter()
+		grievances_by: Counter = Counter()
+		for k in kebeles:
+			farmers_by[k.woreda] += int(k.farmer_count or 0)
+			kebeles_by[k.woreda] += 1
+			grievances_by[k.woreda] += int(k.grievance_count or 0)
+		agents_by = _agent_counts_by(
+			"woreda",
+			geo_filters={"region": region, "zone": zone, "woreda": woreda_codes or woreda},
+		)
+		rows = [
+			{
+				"woreda": row.name,
+				"zone": row.zone,
+				"farmers": int(farmers_by.get(row.name, 0)),
+				"kebeles": int(kebeles_by.get(row.name, 0)),
+				"agents": int(agents_by.get(row.name, 0)),
+				"grievances": int(grievances_by.get(row.name, 0)),
+			}
+			for row in primaries
+		]
+		return rows, total
+
+	filters = _kebele_list_filters(woreda=woreda)
+	if filters is None:
+		return [], 0
+	or_filters = _code_like_or_filters(search, "name", "woreda")
+	total = _list_total("DA Kebele", filters=filters, or_filters=or_filters)
+	primaries = frappe.get_list(
+		"DA Kebele",
+		filters=filters,
+		fields=["name", "woreda", "farmer_count", "grievance_count"],
+		order_by=order_by,
+		offset=offset,
+		limit=limit,
+		or_filters=or_filters,
+	)
+	kebele_codes = [row.name for row in primaries]
+	woreda_codes = sorted({row.woreda for row in primaries if row.woreda})
+	agent_filters: dict = {"woreda": woreda or woreda_codes or None}
+	if kebele_codes:
+		agent_filters["kebele"] = kebele_codes
+	agents_by = _agent_counts_by("kebele", geo_filters=agent_filters)
+	rows = [
+		{
+			"kebele": row.name,
+			"woreda": row.woreda,
+			"farmers": int(row.farmer_count or 0),
+			"agents": int(agents_by.get(row.name, 0)),
+			"grievances": int(row.grievance_count or 0),
+		}
+		for row in primaries
+	]
+	return rows, total
+
+
+def geography_breakdown(
+	*,
+	level: str | None = None,
+	region: str | None = None,
+	zone: str | None = None,
+	woreda: str | None = None,
+	search: str | None = None,
+	sort_by: str | None = None,
+	sort_order: str | None = None,
+	limit=None,
+	start=None,
+) -> dict:
+	"""Area counts by ``level`` (woreda|kebele). Codes only; visibility via get_list."""
+	if not isinstance(level, str) or not level.strip():
+		frappe.throw(_("level is required."), frappe.ValidationError)
+	level = level.strip().lower()
+	if level not in ("woreda", "kebele"):
+		frappe.throw(
+			_("Invalid level: {0}. Valid values: woreda, kebele.").format(level),
+			frappe.ValidationError,
+		)
+
+	# Page defaults live on the API route (limit=50, start=0); validate only here.
+	# Do not reuse dashboard._parse_page — that clamps to MAX_PAGE_LIMIT for summary.
+	try:
+		page_limit = cint(limit)
+		page_start = cint(start if start is not None else 0)
+	except TypeError, ValueError:
+		frappe.throw(_("limit and start must be integers."), frappe.ValidationError)
+	if page_limit < 1:
+		frappe.throw(_("limit must be at least 1."), frappe.ValidationError)
+	if page_start < 0:
+		page_start = 0
+
+	by = (sort_by or "name").strip().lower() if isinstance(sort_by, str) else "name"
+	if by != "name":
+		frappe.throw(
+			_("Invalid sort_by: {0}. Valid values: name").format(sort_by),
+			frappe.ValidationError,
+		)
+	if sort_order is None or sort_order == "":
+		order = "asc"
+	elif isinstance(sort_order, str):
+		order = sort_order.strip().lower()
+	else:
+		frappe.throw(_("sort_order must be a string."), frappe.ValidationError)
+	if order not in ("asc", "desc"):
+		frappe.throw(
+			_("Invalid sort_order: {0}. Valid values: asc, desc.").format(sort_order),
+			frappe.ValidationError,
+		)
+
+	rows, total = _geography_rows(
+		level,
+		region=region,
+		zone=zone,
+		woreda=woreda,
+		search=search,
+		limit=page_limit,
+		start=page_start,
+		order_by=f"name {order}",
+	)
+	return {
+		"view": level,
+		"rows": rows,
+		"total": total,
+		"page": {"limit": page_limit, "start": page_start},
+		"sort": {"by": by, "order": order},
 	}

@@ -7,13 +7,27 @@ the same row (channel, delivery_status) so one event can go out on several chann
 
 from __future__ import annotations
 
+import hashlib
+from typing import NamedTuple
+
 import frappe
 from frappe import _
 from frappe.utils import now_datetime, today
+from oan_messaging_service.outbox import enabled as sms_enabled
+from oan_messaging_service.sms import fits_one_sms
 
 from da_services.services import constants as C
+from da_services.services import geo, storage, utils
 from da_services.utils import audit as audit_log
 from da_services.utils.permissions import require_permission
+
+
+class BroadcastEvidenceFile(NamedTuple):
+	"""One multipart evidence part for a broadcast send."""
+
+	filename: str
+	content: bytes
+
 
 KINDS = (
 	"Visit",
@@ -44,7 +58,7 @@ FIELDS = [
 ]
 
 
-def serialize(row) -> dict:
+def serialize(row, *, evidence_by_broadcast: dict[str, list[dict]] | None = None) -> dict:
 	out = {f: row.get(f) for f in FIELDS}
 	out["id"] = out.pop("name")
 	out["read"] = bool(out["read"])
@@ -52,7 +66,41 @@ def serialize(row) -> dict:
 	for f in ("at", "read_at"):
 		if out.get(f) is not None and hasattr(out[f], "isoformat"):
 			out[f] = out[f].isoformat()
+	if (
+		out.get("kind") == "Broadcast"
+		and out.get("reference_doctype") == "DA Broadcast"
+		and out.get("reference_name")
+	):
+		# Prefer a preloaded map from list paths; single-row callers still hit one query.
+		if evidence_by_broadcast is not None:
+			out["evidence"] = evidence_by_broadcast.get(out["reference_name"], [])
+		else:
+			out["evidence"] = _evidence_list(out["reference_name"])
 	return out
+
+
+def _evidence_by_broadcast(broadcast_names: list[str]) -> dict[str, list[dict]]:
+	"""One Attachment query for many broadcasts: {broadcast_name: [{document_id, file_name}, ...]}."""
+	names = list(dict.fromkeys(n for n in broadcast_names if n))
+	if not names:
+		return {}
+	rows = frappe.get_all(
+		"DA Broadcast Attachment",
+		filters={"parent": ("in", names), "parenttype": "DA Broadcast", "parentfield": "evidence"},
+		fields=["name", "file_name", "parent"],
+		order_by="parent asc, idx asc",
+	)
+	by_parent: dict[str, list[dict]] = {name: [] for name in names}
+	for row in rows:
+		by_parent.setdefault(row.parent, []).append(
+			{"document_id": row.name, "file_name": row.file_name or ""}
+		)
+	return by_parent
+
+
+def _evidence_list(broadcast_name: str) -> list[dict]:
+	"""Public evidence rows for one DA Broadcast: document_id + file_name only."""
+	return _evidence_by_broadcast([broadcast_name]).get(broadcast_name, [])
 
 
 def user_for_da(da_id: str) -> str | None:
@@ -131,7 +179,17 @@ def list_notifications(*, unread: bool = False, limit: int = 20, start: int = 0)
 		limit_start=start,
 	)
 	unread_count = frappe.db.count("DA Notification", {"user": frappe.session.user, "read": 0})
-	return [serialize(r) for r in rows], {"unread_count": unread_count, "limit": limit, "start": start}
+	evidence = _evidence_by_broadcast(
+		[
+			r.reference_name
+			for r in rows
+			if r.kind == "Broadcast" and r.reference_doctype == "DA Broadcast" and r.reference_name
+		]
+	)
+	return (
+		[serialize(r, evidence_by_broadcast=evidence) for r in rows],
+		{"unread_count": unread_count, "limit": limit, "start": start},
+	)
 
 
 def mark_read(name: str) -> dict:
@@ -160,10 +218,26 @@ def mark_all_read() -> dict:
 # Broadcast (Communications Officer -> DAs)
 # ---------------------------------------------------------------------------
 
-BROADCAST_SCOPES = ("all", "region", "zone", "woreda", "kebele")
 # The signal sources of the Broadcast form; the recipient's notification is tagged with the one chosen.
 BROADCAST_SOURCES = ("Knowledge", "Emergency", "Weather", "Informational")
+# Who a broadcast is for, and how it goes out, as the Broadcast form offers them.
+BROADCAST_GROUPS = ("Development Agents", "Farmers")
+BROADCAST_CHANNELS = ("in_app", "sms", "telegram")
 BROADCAST_SENT = "notification.broadcast.sent"
+BROADCAST_FIELDS = [
+	"name",
+	"owner",
+	"title",
+	"body",
+	"href",
+	"source",
+	*geo.LEVEL_DOCTYPE,
+	"recipient_group",
+	*BROADCAST_CHANNELS,
+	"recipients",
+	"delivery_status",
+	"creation",
+]
 
 
 def own_kebeles() -> list[str]:
@@ -223,35 +297,100 @@ def _broadcast_recipients(scope: str, scope_value: str | None) -> list[str]:
 	return sorted({r.user for r in rows if r.user})
 
 
-AREA_DOCTYPES = {"region": "DA Region", "zone": "DA Zone", "woreda": "DA Woreda", "kebele": "DA Kebele"}
+def broadcast_area(scope: str, scope_value: str | None) -> dict:
+	"""Region / Zone / Woreda / Kebele of a broadcast's scope, for the DA Broadcast Link fields.
 
-
-def _assert_broadcast_scope_allowed(scope: str, scope_value: str | None) -> None:
-	"""A sender may only target an area their User Permissions let them read.
-
-	Who may broadcast at all is DA Broadcast `create` (Role Permission Manager). "all" is
-	for a sender with no User Permission on any area doctype; a named area must be one the
-	sender may read (read on that DA Region / Zone / Woreda / Kebele).
+	The level picked and the levels above it, read from the geo masters.
 	"""
-	user = frappe.session.user
+	area = dict.fromkeys(geo.LEVEL_DOCTYPE)
 	if scope == "all":
-		restricted = set(frappe.permissions.get_user_permissions(user)) & set(AREA_DOCTYPES.values())
-		if restricted:
+		return area
+	if scope == "kebele":
+		area.update(geo.ancestors_of_kebele(scope_value))
+	elif scope == "woreda":
+		area.update(geo.ancestors_of_woreda(scope_value))
+	elif scope == "zone":
+		area.update(geo.ancestors_of_zone(scope_value))
+	else:
+		area["region"] = scope_value
+	return area
+
+
+def _requested_area(**codes) -> dict:
+	"""The Region / Zone / Woreda / Kebele to record for the area codes a sender named: the lowest
+	level named and the levels above it. All empty when none is named.
+
+	A code the geo masters do not hold is refused: recorded, its area would be empty, which means
+	every area.
+	A level above it may be named too, as the form does, and must be its parent in the geo masters.
+	"""
+	for level, code in codes.items():
+		if code is not None and not isinstance(code, str):
+			frappe.throw(_("{0} must be an area code.").format(level), frappe.ValidationError)
+	named = {level: code.strip() for level, code in codes.items() if code and code.strip()}
+	scope = next((level for level in reversed(geo.LEVEL_DOCTYPE) if level in named), "all")
+	code = named.get(scope)
+	if scope != "all" and not frappe.db.exists(geo.LEVEL_DOCTYPE[scope], code):
+		frappe.throw(_("{0} {1} was not found.").format(scope.capitalize(), code), frappe.ValidationError)
+	area = broadcast_area(scope, code)
+	for level, parent in named.items():
+		if level != scope and area[level] != parent:
 			frappe.throw(
-				_("Your User Permissions limit you to some areas; choose an area you cover."),
-				frappe.PermissionError,
+				_("{0} {1} is not in {2} {3}.").format(scope.capitalize(), code, level.capitalize(), parent),
+				frappe.ValidationError,
 			)
-		return
-	doctype = AREA_DOCTYPES.get(scope)
-	# An unknown area is left to the recipient check, which refuses a scope with no DA.
-	if (
-		doctype
-		and scope_value
-		and frappe.db.exists(doctype, scope_value)
-		and not frappe.has_permission(doctype, "read", doc=scope_value, user=user)
-	):
+	return area
+
+
+def _validate_channels(channels: list[str] | None) -> list[str]:
+	"""The channels a broadcast goes out on, in the order of BROADCAST_CHANNELS: In-App when
+	none is named.
+
+	In-App (the notification bell) and SMS (OAN Messaging) deliver. Telegram is refused: OAN
+	Messaging sends to a Telegram chat id, and no record here holds one for a Development
+	Agent, so a record never names a channel nothing was sent on.
+	"""
+	if channels in (None, "", []):
+		return ["in_app"]
+	known = isinstance(channels, list) and all(
+		isinstance(c, str) and c in BROADCAST_CHANNELS for c in channels
+	)
+	if not known:
 		frappe.throw(
-			_("{0} {1} is not in your scope.").format(scope.capitalize(), scope_value), frappe.PermissionError
+			_("channels must be a list of: {0}").format(", ".join(BROADCAST_CHANNELS)), frappe.ValidationError
+		)
+	if "telegram" in channels:
+		frappe.throw(_("Telegram delivery is not available yet; use In-App or SMS."), frappe.ValidationError)
+	return [c for c in BROADCAST_CHANNELS if c in channels]
+
+
+def sms_text(title: str, body: str | None) -> str:
+	"""The text of a broadcast's SMS: its message, or its title when it has none."""
+	return (body or "").strip() or title
+
+
+def _validate_sms(title: str, body: str | None) -> None:
+	"""Refuse an SMS this site cannot send, or one that does not fit one SMS part: OAN Messaging
+	queues nothing longer."""
+	if not sms_enabled("SMS"):
+		frappe.throw(_("SMS is not set up on this site; send In-App instead."), frappe.ValidationError)
+	if not fits_one_sms(sms_text(title, body)):
+		frappe.throw(
+			_("The message is too long for one SMS: 160 characters, or 70 when it has Amharic text."),
+			frappe.ValidationError,
+		)
+
+
+def _validate_every_area() -> None:
+	"""A broadcast to every area is for a sender no User Permission limits to some areas.
+
+	Frappe checks the area Links of the record when it is saved, but lets an empty one through
+	unless strict User Permissions are on.
+	"""
+	if any(utils.permitted_geo_values(frappe.session.user, dt) for dt in geo.LEVEL_DOCTYPE.values()):
+		frappe.throw(
+			_("Your User Permissions limit you to some areas; choose an area you cover."),
+			frappe.PermissionError,
 		)
 
 
@@ -260,27 +399,30 @@ def broadcast(
 	title: str | None,
 	body: str | None = None,
 	href: str | None = None,
-	scope: str = "all",
-	scope_value: str | None = None,
-	client_op_id: str | None = None,
+	region: str | None = None,
+	zone: str | None = None,
+	woreda: str | None = None,
+	kebele: str | None = None,
 	source: str | None = None,
+	recipient_group: str | None = None,
+	channels: list[str] | None = None,
+	files: list[BroadcastEvidenceFile] | None = None,
 ) -> dict:
-	"""Send one Broadcast notification to every DA in the scope.
+	"""Validate a broadcast and save it as a DA Broadcast; returns what the sender is told.
 
-	Returns {broadcast_id, scope, scope_value, recipients, duplicate}. With a
-	client_op_id, resending the same request returns the original broadcast
-	instead of notifying everyone twice. The send is recorded as a DA Audit
-	Event (who, what, which scope, how many).
+	Nothing is sent here: DA Broadcast ``after_insert`` queues the jobs of ``broadcast_delivery``,
+	which build the recipient logs, notify the agents and queue the SMS. The insert runs with the
+	sender's permissions, so Frappe checks the create permission and their User Permissions on the
+	area. Every call is a new broadcast, recorded as a DA Audit Event.
+
+	Evidence files go to Garage (DA Storage Settings); child row names are document_ids for
+	GET /documents?registry=da-services.
+
+	Returns {broadcast_id, region, zone, woreda, kebele, recipients, delivery_status, evidence}.
+	``recipients`` is the Development Agents the sender's My Team list shows for the area; it is 0
+	for farmers, who are counted by the job.
 	"""
-	scope = (scope or "all").strip().lower()
-	if scope not in BROADCAST_SCOPES:
-		frappe.throw(
-			_("scope must be one of: {0}").format(", ".join(BROADCAST_SCOPES)), frappe.ValidationError
-		)
-	if scope != "all" and not scope_value:
-		frappe.throw(_("scope_value is required for scope {0}.").format(scope), frappe.ValidationError)
-	if scope == "all":
-		scope_value = None
+	area = _requested_area(region=region, zone=zone, woreda=woreda, kebele=kebele)
 	title = (title or "").strip()
 	if not title:
 		frappe.throw(_("title is required."), frappe.ValidationError)
@@ -293,16 +435,23 @@ def broadcast(
 			_("source must be one of: {0}").format(", ".join(BROADCAST_SOURCES)), frappe.ValidationError
 		)
 
+	recipient_group = recipient_group or BROADCAST_GROUPS[0]
+	if recipient_group not in BROADCAST_GROUPS:
+		frappe.throw(
+			_("recipient_group must be one of: {0}").format(", ".join(BROADCAST_GROUPS)),
+			frappe.ValidationError,
+		)
+	channels = _validate_channels(channels)
+	if recipient_group == "Farmers" and channels != ["sms"]:
+		frappe.throw(_("Farmers are reached by SMS only; choose the SMS channel."), frappe.ValidationError)
+	if "sms" in channels:
+		_validate_sms(title, body)
 	href = _validate_href(href)
-	_assert_broadcast_scope_allowed(scope, scope_value)
+	if not any(area.values()):
+		_validate_every_area()
+	files = list(files or [])
+	_validate_evidence_files(files)
 
-	# Idempotency at the database: the DA Broadcast row goes in first and its
-	# client_op_id is unique, so two replays racing each other cannot both pass a
-	# "does it exist yet" check; the second insert blocks on the first and then
-	# fails as a duplicate. Everything after the insert sits behind a savepoint so
-	# a failure half-way through the recipient loop leaves neither the record nor
-	# a partial set of notifications behind (atomic broadcast).
-	frappe.db.savepoint("broadcast")
 	record = frappe.get_doc(
 		{
 			"doctype": "DA Broadcast",
@@ -310,78 +459,129 @@ def broadcast(
 			"body": body,
 			"href": href,
 			"source": source,
-			"scope": scope,
-			"scope_value": scope_value,
-			"sent_by": frappe.session.user,
-			"sent_at": now_datetime(),
-			"client_op_id": client_op_id,
+			**area,
+			"recipient_group": recipient_group,
+			**{channel: int(channel in channels) for channel in BROADCAST_CHANNELS},
+			"delivery_status": "Queued",
 		}
+	).insert()
+	_attach_evidence(record, files)
+	saved_area = {level: record.get(level) for level in geo.LEVEL_DOCTYPE}
+	audit_log.record(
+		BROADCAST_SENT,
+		entity_type="DA Broadcast",
+		entity_name=record.name,
+		details={
+			**saved_area,
+			"title": title,
+			"recipient_group": recipient_group,
+			"channels": channels,
+			"recipients": record.recipients,
+			"evidence_count": len(record.get("evidence") or []),
+		},
+		user=frappe.session.user,
 	)
-	record.flags.ignore_permissions = True
-	try:
-		record.insert()
-	except frappe.UniqueValidationError, frappe.DuplicateEntryError:
-		frappe.db.rollback(save_point="broadcast")
-		return _duplicate_broadcast(client_op_id)
+	return {
+		"broadcast_id": record.name,
+		**saved_area,
+		"recipients": record.recipients,
+		"delivery_status": record.delivery_status,
+		"evidence": _evidence_list(record.name),
+	}
 
-	broadcast_id = client_op_id or record.name
-	event_key = f"broadcast:{broadcast_id}"
+
+def _validate_evidence_files(files: list[BroadcastEvidenceFile]) -> None:
+	"""Refuse invalid evidence before the DA Broadcast row is created."""
+	if not files:
+		return
+	# Lazy import: visits ↔ notifications would otherwise cycle at module load.
+	from da_services.services.visits import validate_evidence
+
+	for part in files:
+		validate_evidence(part.content, part.filename)
+
+
+def _attach_evidence(record, files: list[BroadcastEvidenceFile]) -> None:
+	"""Store each upload in Garage and append DA Broadcast Attachment rows.
+
+	Garage writes are outside the DB transaction: if a later upload or save fails, delete
+	every object stored in this attempt so nothing is left without a parent row.
+	"""
+	if not files:
+		return
+	from da_services.services.visits import EVIDENCE_MIME
+
+	stored_urls: list[str] = []
 	try:
-		recipients = _broadcast_recipients(scope, scope_value)
-		if not recipients:
-			frappe.throw(
-				_("No active Development Agent is assigned to {0} {1}; check the scope value.")
-				.format(scope, scope_value or "")
-				.strip(),
-				frappe.ValidationError,
+		for part in files:
+			digest = hashlib.sha256(part.content).hexdigest()
+			safe_name = part.filename or f"{record.name}-{digest[:8]}"
+			ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+			stored = storage.store_bytes(
+				record.name,
+				safe_name,
+				part.content,
+				EVIDENCE_MIME.get(ext, "application/octet-stream"),
 			)
-		for user in recipients:
-			notify(user, kind="Broadcast", title=title, body=body, href=href, event=event_key, source=source)
-		record.db_set("recipients", len(recipients), update_modified=False)
-		audit_log.record(
-			BROADCAST_SENT,
-			entity_type="DA Broadcast",
-			entity_name=broadcast_id,
-			details={
-				"scope": scope,
-				"scope_value": scope_value,
-				"title": title,
-				"recipients": len(recipients),
-			},
-			user=frappe.session.user,
-		)
+			stored_urls.append(stored.file_url)
+			record.append(
+				"evidence",
+				{
+					"file": stored.file_url,
+					"file_name": safe_name,
+					"content_hash": digest,
+				},
+			)
+		record.flags.ignore_permissions = True
+		record.save()
 	except Exception:
-		frappe.db.rollback(save_point="broadcast")
+		for url in stored_urls:
+			try:
+				storage.delete_object(file_url=url)
+			except Exception:
+				frappe.log_error(title="da_services: broadcast evidence cleanup failed")
 		raise
 
-	return {
-		"broadcast_id": broadcast_id,
-		"scope": scope,
-		"scope_value": scope_value,
-		"recipients": len(recipients),
-		"duplicate": False,
-	}
 
+def list_broadcasts(*, limit: int = 20, start: int = 0) -> tuple[list[dict], dict]:
+	"""The DA Broadcast rows the signed-in user may read, newest first, plus meta {total, limit, start}.
 
-def _duplicate_broadcast(client_op_id: str | None) -> dict:
-	"""The response for a replayed client_op_id: what the original send did."""
-	row = frappe.db.get_value(
+	DocPerm and User Permissions decide: the area Links limit a user to the broadcasts of
+	their own areas, and a row with no area (sent to everyone) is open to every reader.
+	"""
+	limit = max(1, min(int(limit), 100))
+	start = max(0, int(start))
+	rows = frappe.get_list(
 		"DA Broadcast",
-		{"client_op_id": client_op_id},
-		["name", "scope", "scope_value", "recipients"],
-		as_dict=True,
+		fields=BROADCAST_FIELDS,
+		order_by="creation desc, name desc",
+		limit_page_length=limit,
+		limit_start=start,
 	)
-	if not row:  # the unique index fired on something else; nothing sensible to replay
-		frappe.throw(
-			_("Broadcast {0} could not be recorded; retry.").format(client_op_id), frappe.ValidationError
-		)
-	return {
-		"broadcast_id": client_op_id or row.name,
-		"scope": row.scope,
-		"scope_value": row.scope_value,
-		"recipients": int(row.recipients or 0),
-		"duplicate": True,
-	}
+	# The same permission-aware query, counted. order_by="" drops the default ORDER BY, which
+	# PostgreSQL refuses next to COUNT(*).
+	total = frappe.get_list("DA Broadcast", fields=[{"COUNT": "*", "as": "total"}], order_by="")[0].total
+	evidence = _evidence_by_broadcast([r.name for r in rows])
+	broadcasts = [
+		{
+			"id": r.name,
+			"broadcast_id": r.name,
+			"title": r.title,
+			"body": r.body,
+			"href": r.href,
+			"source": r.source,
+			**{level: r.get(level) for level in geo.LEVEL_DOCTYPE},
+			"recipient_group": r.recipient_group,
+			"channels": [channel for channel in BROADCAST_CHANNELS if r.get(channel)],
+			"recipients": int(r.recipients or 0),
+			"delivery_status": r.delivery_status,
+			"sent_by_me": r.owner == frappe.session.user,
+			"at": r.creation.isoformat(),
+			"evidence": evidence.get(r.name, []),
+		}
+		for r in rows
+	]
+	return broadcasts, {"total": total, "limit": limit, "start": start}
 
 
 def _validate_href(href: str | None) -> str | None:

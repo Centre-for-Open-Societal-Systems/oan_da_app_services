@@ -11,14 +11,23 @@ untouched until a Supervisor overrides it. The DA Registry keeps the posting of 
 `registry_sync_state` says whether it has accepted this decision.
 
 An Effective row also moves its user's DA Hierarchy node to its Region, Zone, Woreda and
-Kebele (on insert and on any later save as Effective).
+Kebele (on insert and on any later save as Effective). First, when the row has just become
+Effective or its Kebele changed, the Kebele is sent to the DA Registry as a profile change
+(``push_profile_update``) with the caller's staff Bearer + CSRF. Accepted is recorded in
+``registry_sync_state`` / ``registry_reference``. Any failure (a refusal, an unreachable or
+unconfigured registry, no caller tokens) is logged and stops the save with a ValidationError,
+so nothing of it is kept. Rows the DA Registry assignment sync creates from the registry
+record are not sent back.
 """
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from da_services.integrations.da_registry.client import DARegistryError, get_client
+from da_services.integrations.da_registry.schemas import ProfileUpdate
 from da_services.services.kebele_user_permissions import sync_user_permissions
+from da_services.services.profile_fields import build_geo_chain
 
 LIVE_STATES = ("Proposed", "Validated", "Flagged", "Effective")
 PENDING_STATES = ("Proposed", "Validated", "Flagged")
@@ -126,6 +135,7 @@ class DAKebeleAssignment(Document):
 		user with no node is left alone."""
 		if self.state != "Effective" or not self.user:
 			return
+		self._push_kebele_to_registry()
 		name = frappe.db.get_value(HIERARCHY, {"user": self.user}, "name")
 		if not name:
 			return
@@ -136,21 +146,66 @@ class DAKebeleAssignment(Document):
 		node.update(area)
 		node.save(ignore_permissions=True)
 
-	def _update_hierarchy(self):
-		"""An Effective assignment moves its user's DA Hierarchy node to its area: Region, Zone,
-		Woreda and Kebele. Saved (with the node's own hooks) only when something differs; a
-		user with no node is left alone."""
-		if self.state != "Effective" or not self.user:
+	def _push_kebele_to_registry(self):
+		"""Send the Kebele of an Effective row to the DA Registry; a failure stops the save.
+
+		Only when the row has just become Effective or its Kebele changed, so other saves do
+		not open another change request. The reference is this row's name.
+		"""
+		if self.flags.skip_registry_push:
+			# Set where the row is not a user's decision: the DA Registry assignment sync (the row
+			# comes from the registry record), seed_demo and test setup.
 			return
-		name = frappe.db.get_value(HIERARCHY, {"user": self.user}, "name")
-		if not name:
+		# On insert there is no earlier version, though a db_set in after_insert loads one.
+		before = None if self.flags.in_insert else self.get_doc_before_save()
+		if before and before.state == "Effective" and before.kebele == self.kebele:
 			return
-		node = frappe.get_doc(HIERARCHY, name)
-		area = {field: self.get(field) for field in AREA_FIELDS}
-		if all(node.get(field) == value for field, value in area.items()):
-			return
-		node.update(area)
-		node.save(ignore_permissions=True)
+		codes = {field: self.get(field) for field in AREA_FIELDS}
+		try:
+			client = get_client()
+			result = client.push_profile_update(
+				ProfileUpdate(
+					da_id=self.da_id,
+					changes={
+						"kebele": codes["kebele"],
+						"geo_code_hierarchy_json": build_geo_chain(client, codes),
+					},
+					approver=frappe.session.user,
+					reference=self.name,
+				)
+			)
+		except (DARegistryError, frappe.ValidationError) as exc:
+			# frappe.ValidationError: build_geo_chain refuses an area Master Data does not hold.
+			self._registry_push_failed(frappe.utils.strip_html(str(exc)))
+		if not result.accepted:
+			self._registry_push_failed(result.message or result.error_code)
+		self.db_set(
+			{
+				"registry_sync_state": "Accepted",
+				"registry_reference": result.external_reference,
+				"registry_error": None,
+			},
+			update_modified=False,
+		)
+
+	def _registry_push_failed(self, error: str | None):
+		"""Log the failure and stop the save: the whole save is rolled back."""
+		error = (error or "").strip() or _("no reason given")
+		# Deferred: an Error Log inserted now would be rolled back with the save.
+		frappe.log_error(
+			title=f"DA Kebele Assignment {self.name}: DA Registry Kebele update failed",
+			message=error,
+			reference_doctype=self.doctype,
+			reference_name=self.name,
+			defer_insert=True,
+		)
+		frappe.throw(
+			_(
+				"The DA Registry could not be updated with Kebele {0}, so the assignment was not saved: {1}"
+			).format(self.kebele, error),
+			frappe.ValidationError,
+			title=_("DA Registry update failed"),
+		)
 
 	def _supersede_prior(self) -> list[str]:
 		"""Mark the rows this decision replaces Superseded; returns their names."""

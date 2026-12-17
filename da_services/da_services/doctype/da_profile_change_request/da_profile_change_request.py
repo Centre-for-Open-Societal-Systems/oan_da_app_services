@@ -10,8 +10,8 @@ Desk statuses (Workflow / Approvals via apply_workflow):
        ├─Reject─▶ Rejected
        └─Cancel─▶ Cancelled
 
-Status moves are owned by the site Workflow. Registry sync after Approved is
-owned separately and is not hooked here. Rows are history.
+Status moves are owned by the site Workflow. On Pending→Approved, registry sync runs
+in ``before_save`` **before** Approved is persisted; failure blocks the transition.
 """
 
 from frappe.model.document import Document
@@ -22,9 +22,24 @@ REJECTED = "Rejected"
 CANCELLED = "Cancelled"
 
 PENDING_STATES = (PENDING,)
-# Blocks a second change for the same field until the registry has applied it.
+# Shown as open on the DA profile until Rejected / Cancelled / applied_at.
 OPEN_STATES = (PENDING, APPROVED)
 
 
 class DAProfileChangeRequest(Document):
-	pass
+	def validate(self):
+		# DA Hierarchy user nodes are named as User.name — keep the Link aligned with ``user``.
+		if self.user:
+			self.da_hierarchy = self.user
+
+	def before_save(self):
+		if self.is_new() or self.status != APPROVED:
+			return
+		before = self.get_doc_before_save()
+		if not before or before.status != PENDING:
+			return
+		# Lazy: profile.py imports this module's status constants at load time.
+		from da_services.services.profile import sync_approved_change
+
+		# Set by POST /approvals/action (workflow_actions.apply_action) from the request headers.
+		sync_approved_change(self, credentials=self.flags.get("caller_credentials"))

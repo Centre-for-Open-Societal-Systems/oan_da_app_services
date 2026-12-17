@@ -1,11 +1,18 @@
 """Shared test fixtures for DA Services tests."""
 
+from contextlib import contextmanager
+
 import frappe
+from werkzeug.test import EnvironBuilder
+from werkzeug.wrappers import Request
+
+from da_services.services.da_registry_config import DEFAULT_SECTION_SEED
 
 # DocTypes whose JSON can be ahead of a site that has not been migrated yet.
 # Integration tests reload them so the DB columns and Select options match the app.
 _SCHEMA_DOCTYPES = (
 	("da_profile_change_request", "DA Profile Change Request"),
+	("da_profile_change_item", "DA Profile Change Item"),
 	("da_integration_event", "DA Integration Event"),
 	("da_survey_parameter", "DA Survey Parameter"),
 	("da_task", "DA Task"),
@@ -242,6 +249,14 @@ def stamp_task_geo(name: str, geo: dict) -> None:
 	frappe.db.set_value("DA Task", name, values, update_modified=False)
 
 
+def insert_kebele_assignment(values: dict, **insert_kwargs):
+	"""Insert a DA Kebele Assignment as test data, without the DA Registry push of an Effective
+	row: the test areas and DAs are mostly not in the mock registry."""
+	doc = frappe.get_doc({"doctype": "DA Kebele Assignment", **values})
+	doc.flags.skip_registry_push = True
+	return doc.insert(**insert_kwargs)
+
+
 def ensure_kebele_assignment(da_id: str, kebele: str, *, mode: str = "Automatic") -> None:
 	"""Replace this DA's assignments with one Effective posting for `kebele`.
 
@@ -251,17 +266,18 @@ def ensure_kebele_assignment(da_id: str, kebele: str, *, mode: str = "Automatic"
 	tests already assume exists (do not invent Admin Area / master rows here).
 	"""
 	frappe.db.delete("DA Kebele Assignment", {"da_id": da_id})
-	frappe.get_doc(
+	insert_kebele_assignment(
 		{
-			"doctype": "DA Kebele Assignment",
 			"user": ensure_da_user(da_id),
 			"da_id": da_id,
 			"kebele": kebele,
 			"state": "Effective",
 			"mode": mode,
 			"effective_date": "2026-10-01",
-		}
-	).insert(ignore_permissions=True, ignore_links=True)
+		},
+		ignore_permissions=True,
+		ignore_links=True,
+	)
 
 
 def create_administrative_areas():
@@ -353,17 +369,18 @@ def cleanup_test_rows(
 		frappe.db.delete("DA Kebele Assignment", {"user": ["in", users]})
 
 
-from contextlib import contextmanager
-
-
 @contextmanager
 def da_registry_settings(
 	domain: str | None, register_id: str | None, tab_id: str | None = "da_details_tab", **more
 ):
-	"""Name the DA Registry in DA Services Settings for the block (the only place the HTTP
-	client reads its settings from; host, register id and tab id are required); what was
-	there comes back after. ``more`` sets other fields of the doctype by fieldname
-	(``master_data_domain``, ``da_registry_timeout_seconds``, ...)."""
+	"""Name the DA Registry in DA Services Settings (host) and Config (buckets/sections).
+
+	HTTP client reads host/register/tab/timeout from Settings; buckets and section rows
+	from DA Registry Config. ``more`` sets other Settings fields by fieldname. Optional
+	``document_bucket`` / ``import_bucket`` override Config upload API buckets.
+	"""
+	document_bucket = more.pop("document_bucket", "documents")
+	import_bucket = more.pop("import_bucket", "import-files")
 	values = {
 		"da_registry_domain": domain,
 		"da_registry_form_register_id": register_id,
@@ -371,18 +388,72 @@ def da_registry_settings(
 		**more,
 	}
 
-	def save(values):
+	config_scalars = {
+		"document_bucket": document_bucket,
+		"import_bucket": import_bucket,
+	}
+
+	def save_settings(vals):
 		doc = frappe.get_single("DA Services Settings")
-		doc.update(values)
+		doc.update(vals)
 		doc.save(ignore_permissions=True)
+		# get_config() uses get_cached_doc(Settings); clear so domain/register/tab are visible.
+		frappe.clear_cache(doctype="DA Services Settings")
+
+	def save_config(scalars: dict, *, reset_sections: bool = True):
+		if not frappe.db.exists("DocType", "DA Registry Config"):
+			return
+		doc = frappe.get_single("DA Registry Config")
+		doc.update(scalars)
+		if reset_sections:
+			doc.set("sections", [])
+			for key, section_id, register_id in DEFAULT_SECTION_SEED:
+				doc.append(
+					"sections",
+					{
+						"section_key": key,
+						"section_id": section_id,
+						"section_register_id": register_id or "",
+					},
+				)
+		# Tests may clear required scalars to exercise fail-closed from_conf.
+		# section_id is Data in JSON; older sites may still treat it as a Link.
+		doc.flags.ignore_mandatory = True
+		doc.flags.ignore_links = True
+		doc.save(ignore_permissions=True)
+		frappe.clear_cache(doctype="DA Registry Config")
 
 	settings = frappe.get_single("DA Services Settings")
 	before = {field: settings.get(field) for field in values}
-	save(values)
+	before_config = {}
+	before_sections = []
+	if frappe.db.exists("DocType", "DA Registry Config"):
+		cfg = frappe.get_single("DA Registry Config")
+		before_config = {field: cfg.get(field) for field in config_scalars}
+		before_sections = [
+			{
+				"section_key": r.section_key,
+				"section_id": r.section_id,
+				"section_register_id": r.section_register_id,
+				"label": r.label,
+			}
+			for r in cfg.get("sections") or []
+		]
+	save_settings(values)
+	save_config(config_scalars)
 	try:
 		yield
 	finally:
-		save(before)
+		save_settings(before)
+		if before_config is not None and frappe.db.exists("DocType", "DA Registry Config"):
+			doc = frappe.get_single("DA Registry Config")
+			doc.update(before_config)
+			doc.set("sections", [])
+			for row in before_sections:
+				doc.append("sections", row)
+			doc.flags.ignore_mandatory = True
+			doc.save(ignore_permissions=True)
+			frappe.clear_cache(doctype="DA Registry Config")
 
 
 STAFF_TOKEN = "h.eyJpc3MiOiAiaHR0cHM6Ly9rYy5leGFtcGxlL3JlYWxtcy9zdGFmZiJ9.s"  # iss: a staff IAM realm
@@ -391,9 +462,6 @@ STAFF_TOKEN = "h.eyJpc3MiOiAiaHR0cHM6Ly9rYy5leGFtcGxlL3JlYWxtcy9zdGFmZiJ9.s"  # 
 def staff_request(case, *, token: str | None = STAFF_TOKEN, csrf: str | None = "csrf-from-iam") -> None:
 	"""Put a request of a staff IAM user in place for the test: the DA Registry HTTP client
 	forwards its bearer token and CSRF value. Removed again when the test ends."""
-	from werkzeug.test import EnvironBuilder
-	from werkzeug.wrappers import Request
-
 	headers = {}
 	if token:
 		headers["Authorization"] = f"Bearer {token}"

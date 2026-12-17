@@ -8,6 +8,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
 
 from da_services.api.v1 import assignments as api
+from da_services.integrations.da_registry.client import DARegistryUnavailable
 from da_services.services import assignments as svc
 from da_services.services import constants as C
 from da_services.tests.da_registry_mock import MockDARegistryClient
@@ -541,6 +542,84 @@ class TestAssignments(IntegrationTestCase):
 		doc.save(ignore_permissions=True)
 		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", newer, "state"), "Proposed")
 		self.assertEqual(frappe.db.count("DA Notification", {"reference_name": proposed}), 1)
+
+	# -- DA Registry Kebele update ------------------------------------------------------------
+
+	def test_an_effective_row_sends_its_kebele_to_the_registry(self):
+		frappe.set_user("Administrator")
+		registry = MockDARegistryClient.shared()
+		name = self._effective(DA1, "ET04-W01-K03")
+		self.assertEqual(len(registry.pushed), 1)
+		update = registry.pushed[0]
+		self.assertEqual(
+			(update.da_id, update.reference, update.approver), ("DA-000001", name, "Administrator")
+		)
+		self.assertEqual(update.changes["kebele"], "ET04-W01-K03")
+		chain = update.changes["geo_code_hierarchy_json"]
+		self.assertEqual(chain["lowest_level_value_id"], "ET04-W01-K03")
+		self.assertEqual(
+			[h["level_value_id"] for h in chain["hierarchy"]][1:],
+			["ET04", "ET04-Z01", "ET04-W01", "ET04-W01-K03"],
+		)
+		row = frappe.db.get_value(
+			"DA Kebele Assignment", name, ["registry_sync_state", "registry_reference", "registry_error"]
+		)
+		self.assertEqual(row, ("Accepted", f"MOCK-{name}-1", None))
+
+	def test_the_registry_is_sent_a_row_once_when_it_becomes_effective(self):
+		frappe.set_user("Administrator")
+		registry = MockDARegistryClient.shared()
+		name = self._effective(DA1, "ET04-W01-K03", state="Proposed")
+		self.assertEqual(registry.pushed, [])
+		doc = frappe.get_doc("DA Kebele Assignment", name)
+		doc.state = "Effective"
+		doc.save(ignore_permissions=True)
+		self.assertEqual([u.reference for u in registry.pushed], [name])
+		doc.reload()
+		doc.reason = "Edited"
+		doc.save(ignore_permissions=True)  # not a change of state or Kebele: nothing sent
+		self.assertEqual(len(registry.pushed), 1)
+
+	def test_a_registry_failure_stops_the_save(self):
+		from unittest.mock import patch
+
+		from da_services.integrations.da_registry.schemas import IntegrationResult
+
+		frappe.set_user("Administrator")
+		current = self._effective(DA1, "ET04-W01-K03")
+		proposed = self._effective(DA1, "ET04-W01-K01", state="Proposed")
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+		refused = IntegrationResult(accepted=False, message="Kebele not allowed", error_code="REQ-VAL-001")
+		failures = (
+			({"return_value": refused}, "Kebele not allowed"),
+			({"side_effect": DARegistryUnavailable("timeout")}, "timeout"),
+		)
+		for mock, reason in failures:
+			# A new Effective row: the error names the reason; the request rolls the row back
+			with patch.object(MockDARegistryClient, "push_profile_update", **mock):
+				with self.assertRaisesRegex(frappe.ValidationError, reason):
+					self._effective(DA1, "ET04-W01-K07")
+			frappe.db.rollback()
+			self.assertFalse(frappe.db.exists("DA Kebele Assignment", {"kebele": "ET04-W01-K07"}))
+
+			# A Proposed row saved as Effective: it stays Proposed, the current row stays in force
+			doc = frappe.get_doc("DA Kebele Assignment", proposed)
+			doc.state = "Effective"
+			with patch.object(MockDARegistryClient, "push_profile_update", **mock):
+				with self.assertRaisesRegex(frappe.ValidationError, reason):
+					doc.save(ignore_permissions=True)
+			frappe.db.rollback()
+			self.assertEqual(frappe.db.get_value("DA Kebele Assignment", proposed, "state"), "Proposed")
+			self.assertEqual(frappe.db.get_value("DA Kebele Assignment", current, "state"), "Effective")
+
+	def test_rows_from_the_registry_sync_are_not_sent_back(self):
+		from da_services.services import da_registry_assignment_sync as sync
+
+		frappe.set_user("Administrator")
+		name = sync._ensure_kebele_assignment(DA1, {"kebele_code": "ET04-W01-K03"})
+		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", name, "state"), "Effective")
+		self.assertEqual(MockDARegistryClient.shared().pushed, [])
+		self.assertEqual(frappe.db.get_value("DA Kebele Assignment", name, "registry_sync_state"), "Pending")
 
 	def _effective(self, user, kebele, **values):
 		"""An Effective row saved directly, as Desk or the DA Registry sync does."""

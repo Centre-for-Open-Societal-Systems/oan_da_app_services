@@ -61,3 +61,34 @@ Existing rows created before autoname change keep their prior document names; GE
 | Videos | `/knowledge-base/videos`, `/knowledge-base/videos/<video_id>` |
 
 Create/update require write on the content DocType (Admin / Supervisor / Executive / System Manager). Communications Officer is read-only on articles and videos. Pass `category` as a **`category_id`** Link value.
+
+Who sees which status:
+
+| Caller | Published | Draft / Archived |
+| --- | --- | --- |
+| Reader (no write on the DocType) | only items whose audience covers them | never |
+| Writer | every item | only items whose `owner` the writer's User Permissions on `User` allow: their own and their DA Hierarchy team's (`services/hierarchy_user_permissions.py`) |
+| Writer with no User Permission on `User`, or Administrator | every item | every item (no limit, as in Frappe) |
+
+This applies to the lists (`status` only narrows them further), to `GET` by id (an item the caller may not see
+is 404) and to `PATCH`, which loads the item the same way.
+
+With `status=Published`, every row of `GET /knowledge-base/articles` and `GET /knowledge-base/videos` also has
+`can_archive` (boolean): `true` when the caller is a writer and the item's `owner` is one their User Permissions on
+`User` allow (themselves and their DA Hierarchy team; every owner for a writer with no User Permission on `User`,
+and for Administrator). A reader always gets `false`. Without `status=Published` the field is not sent. It is a
+hint for the UI: `PATCH` itself does not check it.
+
+Every article and video in `GET` (list and by id), and in the create / update responses, also says who created
+it and who last changed it, and when:
+
+| Field | Value |
+| --- | --- |
+| `owner` | User who created it |
+| `owner_full_name` | that User's full name (`null` when the User has none) |
+| `creation` | when it was created |
+| `modified` | when it was last changed |
+| `modified_by` | User who last changed it |
+| `modified_by_full_name` | that User's full name (`null` when the User has none) |
+
+The full names come from one `User` query per response (`services/utils.user_full_names`).

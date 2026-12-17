@@ -55,6 +55,7 @@ def to_upstream_submission(submission: GrievanceSubmission) -> dict:
 		"submitter_name": submission.submitter_name or submission.complainant_name,
 		"farmer_id": submission.farmer_id,
 		"contact_mobile": submission.contact_mobile,
+		"contact_email": submission.contact_email,
 		"administrative_area": submission.administrative_area,
 		"administrative_unit": submission.administrative_unit,
 		"service_category": submission.service_category or submission.category or None,

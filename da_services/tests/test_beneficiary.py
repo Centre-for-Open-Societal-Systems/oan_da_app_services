@@ -10,6 +10,8 @@ link to:
   ADMIN    OAN Administrator: creates and changes Beneficiary Segments (DocType permission)
 """
 
+import json
+
 import frappe
 from frappe.permissions import add_user_permission
 from frappe.tests import IntegrationTestCase
@@ -79,16 +81,22 @@ def _segment(title, short_desc="", is_active=1):
 	)
 
 
-def _beneficiary(farmer_id, segment, loc):
+def _beneficiary(farmer_id, segment, loc, farmer_name="Test Farmer"):
 	frappe.get_doc(
 		{
 			"doctype": "Farmer Beneficiary",
 			"user": "Administrator",
 			"farmer_id": f"{TAG}-{farmer_id}",
+			"farmer_name": farmer_name,
 			"beneficiary_segment": segment,
 			**loc,
 		}
 	).insert(ignore_permissions=True)
+
+
+def _farmers(*ids):
+	"""The ``farmers`` body of POST /farmer-beneficiaries for these short ids."""
+	return [{"farmer_id": f"{TAG}-{i}", "farmer_name": f"Farmer {i}"} for i in ids]
 
 
 def _code(response: dict):
@@ -337,7 +345,10 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		self.assertEqual(res["meta"]["filters"], {"beneficiary_segment": self.seg_a})
 
 		one = api.list_farmer_beneficiaries(farmer_id=f"{TAG}-F4")
-		self.assertEqual([(r["farmer_id"], r["woreda"]) for r in one["data"]], [(f"{TAG}-F4", "ET03-W02")])
+		self.assertEqual(
+			[(r["farmer_id"], r["farmer_name"], r["woreda"]) for r in one["data"]],
+			[(f"{TAG}-F4", "Test Farmer", "ET03-W02")],
+		)
 
 	def test_beneficiaries_list_paginates(self):
 		res = api.list_farmer_beneficiaries(beneficiary_segment=self.seg_a, limit=2, start=0)
@@ -359,9 +370,9 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 
 	# -- Farmer Beneficiary bulk create ---------------------------------------------------
 
-	def _create(self, farmer_ids, segment=None, loc=None):
+	def _create(self, farmers, segment=None, loc=None):
 		return api.create_farmer_beneficiary(
-			farmer_ids=farmer_ids, beneficiary_segment=segment or self.seg_b, **(loc or LOC_W01)
+			farmers=farmers, beneficiary_segment=segment or self.seg_b, **(loc or LOC_W01)
 		)
 
 	def _exists(self, farmer_id):
@@ -369,10 +380,16 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 
 	def test_create_makes_one_row_per_farmer_with_caller_as_user(self):
 		frappe.set_user(DA_W01)
-		res = self._create([f"{TAG}-N1", f"{TAG}-N2", f"{TAG}-N3"])
+		res = self._create(_farmers("N1", "N2", "N3"))
 		self.assertEqual(_code(res), "ok")
 		created = res["data"]["created"]
-		self.assertEqual([r["farmer_id"] for r in created], [f"{TAG}-N1", f"{TAG}-N2", f"{TAG}-N3"])
+		self.assertEqual(
+			[(r["farmer_id"], r["farmer_name"]) for r in created],
+			[(f"{TAG}-N1", "Farmer N1"), (f"{TAG}-N2", "Farmer N2"), (f"{TAG}-N3", "Farmer N3")],
+		)
+		self.assertEqual(
+			frappe.db.get_value("Farmer Beneficiary", created[0]["name"], "farmer_name"), "Farmer N1"
+		)
 		self.assertTrue(all(r["user"] == DA_W01 for r in created))
 		self.assertTrue(all(r["beneficiary_segment"] == self.seg_b for r in created))
 		self.assertTrue(all(r["woreda"] == "ET04-W01" for r in created))
@@ -380,17 +397,25 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		self.assertEqual(res["meta"], {**res["meta"], "requested": 3, "created": 3, "skipped": 0})
 
 	def test_create_accepts_a_json_list_string(self):
-		res = self._create(f'["{TAG}-N1", "{TAG}-N2"]')
+		res = self._create(json.dumps(_farmers("N1", "N2")))
 		self.assertEqual(res["meta"]["created"], 2)
 
-	def test_create_drops_blank_and_repeated_ids(self):
-		res = self._create([f"{TAG}-N1", f" {TAG}-N1 ", "", "  ", f"{TAG}-N2"])
-		self.assertEqual([r["farmer_id"] for r in res["data"]["created"]], [f"{TAG}-N1", f"{TAG}-N2"])
+	def test_create_trims_and_keeps_the_first_entry_of_a_repeated_id(self):
+		farmers = [
+			{"farmer_id": f"{TAG}-N1", "farmer_name": "  First  "},
+			{"farmer_id": f" {TAG}-N1 ", "farmer_name": "Second"},
+			*_farmers("N2"),
+		]
+		res = self._create(farmers)
+		self.assertEqual(
+			[(r["farmer_id"], r["farmer_name"]) for r in res["data"]["created"]],
+			[(f"{TAG}-N1", "First"), (f"{TAG}-N2", "Farmer N2")],
+		)
 		self.assertEqual(res["meta"]["requested"], 2)
 
 	def test_create_skips_farmers_already_in_the_segment(self):
 		# F1 and F2 are already in segment A; F4 is in segment B only.
-		res = self._create([f"{TAG}-F1", f"{TAG}-F4", f"{TAG}-N1"], segment=self.seg_a)
+		res = self._create(_farmers("F1", "F4", "N1"), segment=self.seg_a)
 		self.assertEqual(_code(res), "ok")
 		self.assertEqual([r["farmer_id"] for r in res["data"]["created"]], [f"{TAG}-F4", f"{TAG}-N1"])
 		self.assertEqual(res["data"]["skipped"], [f"{TAG}-F1"])
@@ -413,39 +438,74 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		# Re-saving a row as it is is not a duplicate
 		frappe.get_doc("Farmer Beneficiary", {"farmer_id": f"{TAG}-F1"}).save(ignore_permissions=True)
 
+	def test_a_farmer_name_is_required_from_any_path(self):
+		for name in (None, "", "   "):
+			with self.subTest(farmer_name=name):
+				with self.assertRaises(frappe.MandatoryError):
+					_beneficiary("N1", self.seg_a, LOC_W01, farmer_name=name)
+		self.assertFalse(self._exists("N1"))
+
 	def test_create_when_every_farmer_is_already_in_the_segment(self):
-		res = self._create([f"{TAG}-F1", f"{TAG}-F2"], segment=self.seg_a)
+		res = self._create(_farmers("F1", "F2"), segment=self.seg_a)
 		self.assertEqual(_code(res), "ok")
 		self.assertEqual(res["data"], {"created": [], "skipped": [f"{TAG}-F1", f"{TAG}-F2"]})
 
 	def test_create_lists_missing_fields(self):
 		res = api.create_farmer_beneficiary(region="ET04")
 		self.assertEqual(_code(res), "VALIDATION_ERROR")
-		for field in ("farmer_ids", "zone", "woreda", "kebele", "beneficiary_segment"):
+		for field in ("farmers", "zone", "woreda", "kebele", "beneficiary_segment"):
 			self.assertIn(field, res["message"])
 		empty = self._create([])
 		self.assertEqual(_code(empty), "VALIDATION_ERROR")
-		self.assertIn("farmer_ids", empty["message"])
+		self.assertIn("farmers", empty["message"])
 
-	def test_create_rejects_a_bad_farmer_ids_shape(self):
-		for value in ("FR-1", "not json [", {"a": 1}, [["FR-1"]], [None]):
-			with self.subTest(farmer_ids=value):
+	def test_create_rejects_a_bad_farmers_shape(self):
+		bad = (
+			"FR-1",
+			"not json [",
+			{"a": 1},
+			[["FR-1"]],
+			[None],
+			[f"{TAG}-N1"],  # a bare id: no name
+			[{"farmer_id": f"{TAG}-N1"}],
+			[{"farmer_id": f"{TAG}-N1", "farmer_name": "   "}],
+			[{"farmer_id": f"{TAG}-N1", "farmer_name": 7}],
+			[{"farmer_name": "No id"}],
+			[{"farmer_id": "  ", "farmer_name": "Blank id"}],
+		)
+		for value in bad:
+			with self.subTest(farmers=value):
 				self.assertEqual(_code(self._create(value)), "VALIDATION_ERROR")
+		self.assertFalse(self._exists("N1"))
+
+	def test_create_names_the_farmer_with_no_name(self):
+		res = self._create([*_farmers("N1"), {"farmer_id": f"{TAG}-N2"}])
+		self.assertEqual(_code(res), "VALIDATION_ERROR")
+		self.assertIn(f"farmers[1] ({TAG}-N2) needs a farmer_name", res["message"])
+		self.assertFalse(self._exists("N1"))
+
+	def test_create_refuses_the_former_farmer_ids(self):
+		res = api.create_farmer_beneficiary(
+			farmer_ids=[f"{TAG}-N1"], beneficiary_segment=self.seg_b, **LOC_W01
+		)
+		self.assertEqual(_code(res), "VALIDATION_ERROR")
+		self.assertIn("farmer_ids is no longer accepted", res["message"])
+		self.assertFalse(self._exists("N1"))
 
 	def test_create_caps_the_batch_size(self):
-		res = self._create([f"{TAG}-X{i}" for i in range(api.MAX_BULK + 1)])
+		res = self._create(_farmers(*(f"X{i}" for i in range(api.MAX_BULK + 1))))
 		self.assertEqual(_code(res), "VALIDATION_ERROR")
 		self.assertFalse(self._exists("X0"))
 
 	def test_create_rejects_inactive_or_unknown_segment(self):
 		for segment in (self.seg_off, "BS-NOPE"):
 			with self.subTest(segment=segment):
-				self.assertEqual(_code(self._create([f"{TAG}-N1"], segment=segment)), "VALIDATION_ERROR")
+				self.assertEqual(_code(self._create(_farmers("N1"), segment=segment)), "VALIDATION_ERROR")
 		self.assertFalse(self._exists("N1"))
 
 	def test_create_outside_the_users_woreda_creates_nothing(self):
 		frappe.set_user(DA_W01)
-		res = self._create([f"{TAG}-N1", f"{TAG}-N2"], segment=self.seg_a, loc=LOC_W02)
+		res = self._create(_farmers("N1", "N2"), segment=self.seg_a, loc=LOC_W02)
 		self.assertNotEqual(_code(res), "ok")
 		frappe.set_user("Administrator")
 		self.assertFalse(self._exists("N1"))
@@ -454,10 +514,10 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 	def test_create_failure_mid_batch_rolls_back_the_whole_batch(self):
 		# N1 inserts; the second id is longer than the Data field allows and fails on insert.
 		# The row already inserted for N1 must not survive.
-		res = self._create([f"{TAG}-N1", f"{TAG}-" + "X" * 200])
+		res = self._create(_farmers("N1", "X" * 200))
 		self.assertNotEqual(_code(res), "ok")
 		self.assertFalse(self._exists("N1"))
 
 	def test_create_needs_create_permission(self):
 		frappe.set_user(EXEC)
-		self.assertEqual(_code(self._create([f"{TAG}-N1"], segment=self.seg_a)), "PERMISSION_DENIED")
+		self.assertEqual(_code(self._create(_farmers("N1"), segment=self.seg_a)), "PERMISSION_DENIED")

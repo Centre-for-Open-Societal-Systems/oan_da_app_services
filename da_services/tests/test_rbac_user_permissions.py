@@ -8,7 +8,7 @@ from da_services.services import constants as C
 from da_services.services import kebele_user_permissions as kup
 from da_services.services import rbac_user_permissions as rup
 from da_services.setup.install import seed_not_assigned_kebele
-from da_services.tests.fixtures import set_username
+from da_services.tests.fixtures import insert_kebele_assignment, set_username
 
 USER = "rbac-up-test@example.com"
 DA_ID = "DA-RUP-TEST"
@@ -42,9 +42,8 @@ def _not_assigned(user=USER) -> bool:
 
 def _post(**values):
 	"""An Effective DA Kebele Assignment for USER, in force today."""
-	return frappe.get_doc(
+	return insert_kebele_assignment(
 		{
-			"doctype": "DA Kebele Assignment",
 			"user": USER,
 			"kebele": KEBELE,
 			"state": "Effective",
@@ -52,8 +51,9 @@ def _post(**values):
 			"effective_date": nowdate(),
 			"registry_sync_state": "Not sent",
 			**values,
-		}
-	).insert(ignore_permissions=True)
+		},
+		ignore_permissions=True,
+	)
 
 
 def _assign(**values):

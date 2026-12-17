@@ -317,8 +317,13 @@ def assign(
 	mode: str = "Automatic",
 	da_location: dict | None = None,
 	client_op_id: str | None = None,
+	push_to_registry: bool = True,
 ) -> dict:
-	"""Assign or reassign a DA to a Kebele with geofence validation (DA-38)."""
+	"""Assign or reassign a DA to a Kebele with geofence validation (DA-38).
+
+	``push_to_registry=False`` saves an Effective row without sending its Kebele to the DA
+	Registry (seed data, made with no caller tokens).
+	"""
 	require_permission("DA Kebele Assignment", "create")
 	if not da_id or not kebele:
 		frappe.throw(_("da_id and kebele are required."), frappe.ValidationError)
@@ -386,6 +391,7 @@ def assign(
 			"client_op_id": client_op_id,
 		}
 	)
+	doc.flags.skip_registry_push = not push_to_registry
 	try:
 		doc.insert(ignore_permissions=True)
 	except frappe.DuplicateEntryError:

@@ -11,13 +11,14 @@ lifecycle action should be allowed on it).
 from __future__ import annotations
 
 import copy
+import json
 from datetime import UTC, datetime
 
 from da_services.integrations.da_registry.client import DANotFound, DARegistryClient
 from da_services.integrations.da_registry.mapper import (
-	DEPENDENT_REGISTER,
-	QUALIFICATION_REGISTER,
+	dependent_register_id,
 	dependent_rows,
+	qualification_register_id,
 	qualification_rows,
 )
 from da_services.integrations.da_registry.schemas import (
@@ -306,8 +307,10 @@ class MockDARegistryClient(DARegistryClient):
 		return sorted(rows, key=lambda r: r.da_id)
 
 	def push_profile_update(self, update: ProfileUpdate) -> IntegrationResult:
-		if update.reference in self._outcomes:
-			return self._outcomes[update.reference]  # idempotent replay
+		# Same PCR name can push several sections; key by reference + change fields.
+		outcome_key = f"{update.reference}:{','.join(sorted(update.changes))}"
+		if outcome_key in self._outcomes:
+			return self._outcomes[outcome_key]  # idempotent replay
 		payload = self._records.get(update.da_id)
 		if not payload:
 			raise DANotFound(update.da_id)
@@ -325,11 +328,11 @@ class MockDARegistryClient(DARegistryClient):
 		self.pushed.append(update)
 		result = IntegrationResult(
 			accepted=True,
-			external_reference=f"MOCK-{update.reference}",
+			external_reference=f"MOCK-{update.reference}-{len(self.pushed)}",
 			message="accepted by mock registry",
 			raw={"applied_at": datetime.now(UTC).isoformat(), "version": payload["version"]},
 		)
-		self._outcomes[update.reference] = result
+		self._outcomes[outcome_key] = result
 		return result
 
 	@staticmethod
@@ -394,8 +397,13 @@ class MockDARegistryClient(DARegistryClient):
 		return f"doc-up-{len(self.documents)}"
 
 	def push_section_change(self, change: SectionChange) -> IntegrationResult:
-		if change.reference in self._outcomes:
-			return self._outcomes[change.reference]  # idempotent replay
+		# Same PCR can push Certificates + Photo (+ lists); key by reference + section + rows.
+		outcome_key = (
+			f"{change.reference}:{change.section_id}:{change.section_register_id}:"
+			f"{json.dumps(change.rows, sort_keys=True, default=str)}"
+		)
+		if outcome_key in self._outcomes:
+			return self._outcomes[outcome_key]  # idempotent replay
 		payload = self._records.get(change.da_id)
 		if not payload:
 			raise DANotFound(change.da_id)
@@ -404,9 +412,11 @@ class MockDARegistryClient(DARegistryClient):
 		if error:
 			return IntegrationResult(accepted=False, message=error, retryable=False, error_code="REQ-VAL-000")
 		result = IntegrationResult(
-			accepted=True, external_reference=f"MOCK-{change.reference}", message="accepted by mock registry"
+			accepted=True,
+			external_reference=f"MOCK-{change.reference}-{len(self.section_changes)}",
+			message="accepted by mock registry",
 		)
-		self._outcomes[change.reference] = result
+		self._outcomes[outcome_key] = result
 		return result
 
 	@staticmethod
@@ -418,12 +428,12 @@ class MockDARegistryClient(DARegistryClient):
 					payload["photo_document_id"] = row["record_image_document_id"]
 					payload["photo_url"] = None
 			return None
-		if change.section_register_id == QUALIFICATION_REGISTER:
+		if change.section_register_id == qualification_register_id():
 			key, fields = (
 				"qualifications",
 				("education_level", "passout_year", "certificates"),
 			)
-		elif change.section_register_id == DEPENDENT_REGISTER:
+		elif change.section_register_id == dependent_register_id():
 			key, fields = "dependents", ("member_name", "relationship", "date_of_birth")
 		else:
 			return f"Unknown section register {change.section_register_id}"

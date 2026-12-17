@@ -15,6 +15,9 @@ current state allowed to one of the caller's roles (``get_transitions``, which a
 read permission and the caller's User Permissions). The transition's role is the approval
 right, so the save that moves the state does not also ask for write permission on the
 document (an approver often only reads it). A remark is added to the document's comments.
+
+Product side effects on Approve (for example DA Profile Change Request registry sync) live
+on that DocType's ``before_save``, not in this service.
 """
 
 from __future__ import annotations
@@ -176,9 +179,17 @@ def _history(reference_doctype: str, reference_name: str) -> list[dict]:
 
 
 def apply_action(
-	reference_doctype: str, reference_name: str, update_action: str, remark: str | None = None
+	reference_doctype: str,
+	reference_name: str,
+	update_action: str,
+	remark: str | None = None,
+	*,
+	credentials: tuple[str | None, str | None] | None = None,
 ) -> dict:
 	"""Approve or reject one document with ``apply_workflow``; ``remark`` becomes a comment.
+
+	``credentials`` (the caller's Bearer token and CSRF value) go on ``doc.flags.caller_credentials``
+	for the document's save hooks, e.g. the DA Registry push of DA Profile Change Request.
 
 	Raises ValidationError (no workflow, unknown action, not an action of the current state),
 	DoesNotExistError, or PermissionError (no read permission).
@@ -204,6 +215,8 @@ def apply_action(
 		)
 	# The transition's role is the approval right; the approver need not have write permission.
 	doc.flags.ignore_permissions = True
+	# apply_workflow saves this same object (get_doc returns it as is), so the flag reaches before_save.
+	doc.flags.caller_credentials = credentials
 	doc = apply_workflow(doc, transition.action)
 	remark = (remark or "").strip()
 	if remark:
@@ -217,7 +230,13 @@ def apply_action(
 	}
 
 
-def apply_bulk_action(documents: list, update_action: str, remark: str | None = None) -> dict:
+def apply_bulk_action(
+	documents: list,
+	update_action: str,
+	remark: str | None = None,
+	*,
+	credentials: tuple[str | None, str | None] | None = None,
+) -> dict:
 	"""The same action and remark on several documents, each with every rule of
 	``apply_action``. Each document is applied on its own: one that fails is rolled back and
 	reported, the others go on.
@@ -240,7 +259,7 @@ def apply_bulk_action(documents: list, update_action: str, remark: str | None = 
 		seen.add(key)
 		frappe.db.savepoint("approval_action")
 		try:
-			succeeded.append(apply_action(*key, update_action, remark))
+			succeeded.append(apply_action(*key, update_action, remark, credentials=credentials))
 		except Exception as exc:
 			frappe.db.rollback(save_point="approval_action")
 			if not isinstance(

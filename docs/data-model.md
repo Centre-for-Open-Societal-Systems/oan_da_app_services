@@ -174,9 +174,10 @@ mock values until the registry contract lands); `supervisor` *(UI)* is still to 
 
 ### 4.4 DA Profile Change Request
 
-DA self-service / Supervisor-requested profile edits that need approval in DA Services before
-any registry push (FSD 3.7). Prefer Desk Workflow / Approvals; registry sync after `Approved`
-is deferred.
+DA self-service / Supervisor-requested profile edits that need approval in DA Services (FSD 3.7).
+Prefer Desk Workflow / Approvals; registry sync runs in PCR `before_save` on the
+Pending→Approved transition (approver's Bearer + CSRF) and must succeed before the row
+can become Approved.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -188,7 +189,7 @@ is deferred.
 | `action` | Select: add / update / delete / set | Required parent action (Photo uses `set`) |
 | `change_items` | Table **DA Profile Change Item** | Required; one row per property (`old`→`original_value`, `new`→`new_value`) |
 | `registry_sync_state` | Select: Not sent / Queued / Accepted / Refused / Unavailable | Read-only outcome fields |
-| `registry_reference`, `registry_approval`, `registry_error*`, `uploaded_document_id`, `staging_file_*`, `push_attempts`, `last_push_at`, `last_checked_at`, `applied_at` | | Set when / after a registry push (deferred); `staging_file_*` legacy only |
+| `registry_reference`, `registry_approval`, `registry_error*`, `uploaded_document_id`, `staging_file_*`, `push_attempts`, `last_push_at`, `last_checked_at`, `applied_at` | | Set on Approve sync (or failure); `staging_file_*` legacy only |
 | `local_sync_state`, `local_sync_error` | | Location follow-up (DA RBAC grant move) |
 | `client_op_id` | Data, unique | Mobile idempotency |
 
@@ -496,8 +497,11 @@ Cash receipted), `notes`, `gateway_state` (Draft / Queued / Sent / Confirmed / F
 
 The Supervisor's FR-05 decision to post a DA to a Kebele, kept separately from the approved
 cross-Woreda transfer in 6.2 (which needs two approvers). `GET /assignments` and
-`POST /assignments` (api-da-screens §2.20) read and write this doctype directly, without the
-DA Registry. The API creates rows as Effective / Automatic; `registry_sync_state` keeps its default (`Pending`), although nothing pushes it.
+`POST /assignments` (api-da-screens §2.20) read and write this doctype directly, without reading
+the DA Registry. When a row becomes Effective (or its Kebele changes while Effective), its Kebele is pushed to the
+DA Registry as a profile change before the DA Hierarchy node moves; `registry_sync_state` becomes
+Accepted, and a failed push stops the save (nothing is kept). Rows from the DA Registry assignment
+sync keep `Pending`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -510,7 +514,7 @@ DA Registry. The API creates rows as Effective / Automatic; `registry_sync_state
 | `effective_date`, `reason`, `assigned_by` | | |
 | `geofence_result`, `geofence_reason`, `da_lat`, `da_lng` | | Not checked / In-boundary / Out-of-bounds; point-in-polygon against the Kebele `boundary_geojson` |
 | `supersedes`, `superseded_by` | Link self | history chain |
-| `registry_sync_state`, `registry_reference`, `registry_error` | | Pending / Accepted / Failed / Not sent (Flagged rows are not pushed) |
+| `registry_sync_state`, `registry_reference`, `registry_error` | | Pending / Accepted / Failed / Not sent; only Effective rows are pushed (`push_profile_update`, reference = row name) |
 | `client_op_id` | | idempotency |
 
 `after_insert` supersedes the rows this decision replaces, syncs User Permissions and sends the DA a

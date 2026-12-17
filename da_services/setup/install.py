@@ -6,8 +6,13 @@ deploy and must never duplicate or clobber operator changes.
 """
 
 import frappe
+from frappe.core.doctype.user import user as user_module
 
+from da_services.integrations.da_registry import client as da_registry
 from da_services.services import constants as C
+from da_services.services.constants import NOT_ASSIGNED_KEBELE
+from da_services.services.da_registry_config import DEFAULT_SECTION_SEED
+from da_services.tests.da_registry_mock import MockDARegistryClient
 
 # (role name, desk_access). The DA works from the mobile app and the v1 API, so Desk is
 # off for that role; widening it later is a one-line change but should be a deliberate
@@ -89,8 +94,6 @@ def seed_not_assigned_kebele():
 	the geo master sync only deactivates active rows Master Data does not list, so an
 	inactive row is left alone, and active-only pickers do not offer it.
 	"""
-	from da_services.services.constants import NOT_ASSIGNED_KEBELE
-
 	if frappe.db.exists("DA Kebele", NOT_ASSIGNED_KEBELE):
 		return
 	frappe.get_doc(
@@ -116,14 +119,65 @@ def before_tests():
 	``frappe.conf.throttle_user_limit`` does not survive the first test. Replace
 	the checker itself for the rest of the process.
 	"""
-	from frappe.core.doctype.user import user as user_module
-
-	from da_services.integrations.da_registry import client as da_registry
-	from da_services.tests.da_registry_mock import MockDARegistryClient
-
 	user_module.throttle_user_creation = lambda: None
 	# The suite calls no DA Registry: get_client() answers with the tests' in-memory one.
 	da_registry.test_double = MockDARegistryClient.shared
+	seed_da_registry_config_for_tests()
+
+
+def seed_da_registry_config_for_tests():
+	"""Fill Settings host + Config buckets/sections so ``get_config()`` works under tests.
+
+	``get_config()`` reads domain/register/tab from DA Services Settings and buckets/sections
+	from DA Registry Config. CI sites start with blank Settings, so mapper ``section_id()``
+	and Approve sync fail closed without this seed.
+	"""
+	settings_defaults = {
+		"da_registry_domain": "https://staff-da.example",
+		"da_registry_form_register_id": "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90",
+		"da_registry_tab_id": "da_details_tab",
+	}
+	if frappe.db.exists("DocType", "DA Services Settings"):
+		settings = frappe.get_single("DA Services Settings")
+		settings_changed = False
+		for field, value in settings_defaults.items():
+			if not str(settings.get(field) or "").strip():
+				settings.set(field, value)
+				settings_changed = True
+		if settings_changed:
+			settings.save(ignore_permissions=True)
+			frappe.clear_cache(doctype="DA Services Settings")
+
+	if not frappe.db.exists("DocType", "DA Registry Config"):
+		frappe.db.commit()
+		return
+
+	doc = frappe.get_single("DA Registry Config")
+	changed = False
+	defaults = {
+		"document_bucket": "documents",
+		"import_bucket": "import-files",
+	}
+	for field, value in defaults.items():
+		current = doc.get(field)
+		if not str(current or "").strip():
+			doc.set(field, value)
+			changed = True
+	if not doc.get("sections"):
+		for key, section_id, register_id in DEFAULT_SECTION_SEED:
+			doc.append(
+				"sections",
+				{
+					"section_key": key,
+					"section_id": section_id,
+					"section_register_id": register_id or "",
+				},
+			)
+		changed = True
+	if changed:
+		doc.save(ignore_permissions=True)
+		frappe.clear_cache(doctype="DA Registry Config")
+	frappe.db.commit()
 
 
 def seed_roles():

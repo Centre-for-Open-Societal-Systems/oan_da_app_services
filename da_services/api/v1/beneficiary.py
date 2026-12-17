@@ -188,7 +188,8 @@ def _farmer_beneficiary_counts(segments: list[str]) -> dict[str, int]:
 #
 # GET  /api/v1/da-services/farmer-beneficiaries?farmer_id=&beneficiary_segment=&region=&zone=&woreda=&kebele=&limit=&start=
 # POST /api/v1/da-services/farmer-beneficiaries
-#      {"farmer_ids": [...], "region", "zone", "woreda", "kebele", "beneficiary_segment"}
+#      {"farmers": [{"farmer_id", "farmer_name"}, ...], "region", "zone", "woreda", "kebele",
+#       "beneficiary_segment"}
 #
 # Frappe's DocType permissions decide who may read and create.
 # ---------------------------------------------------------------------------
@@ -198,6 +199,7 @@ FB_FIELDS = [
 	"name",
 	"user",
 	"farmer_id",
+	"farmer_name",
 	"region",
 	"zone",
 	"woreda",
@@ -222,7 +224,7 @@ def list_farmer_beneficiaries(**kwargs):
 	Returns:
 	    {
 	        "success": true,
-	        "data": [{"name", "user", "farmer_id", "region", "zone", "woreda", "kebele",
+	        "data": [{"name", "user", "farmer_id", "farmer_name", "region", "zone", "woreda", "kebele",
 	                  "beneficiary_segment", "creation", "modified"}],
 	        "meta": {"total", "limit", "start", "filters"}
 	    }
@@ -257,11 +259,13 @@ def list_farmer_beneficiaries(**kwargs):
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def create_farmer_beneficiary(**kwargs):
-	"""Body: {"farmer_ids": ["FR-1", "FR-2", ...], "region", "zone", "woreda", "kebele",
-	"beneficiary_segment"}, all required. One Farmer Beneficiary is created per farmer id, all
-	with the same segment and location; ``user`` is the caller.
+	"""Body: {"farmers": [{"farmer_id": "FR-1", "farmer_name": "Abebe Kebede"}, ...], "region",
+	"zone", "woreda", "kebele", "beneficiary_segment"}, all required. One Farmer Beneficiary is
+	created per farmer, all with the same segment and location; ``user`` is the caller.
 
-	- ``farmer_ids`` is a list (or a JSON list string) of 1-500 ids; blanks and repeats are dropped.
+	- ``farmers`` is a list (or a JSON list string) of 1-500 objects, each with a non-blank
+	  ``farmer_id`` and ``farmer_name``; a repeated ``farmer_id`` keeps its first entry.
+	- The former ``farmer_ids`` (ids without names) is refused: every row needs a Farmer Name.
 	- The segment must be active.
 	- A farmer already in the segment is skipped and listed in ``skipped``.
 	- Any other failure (validation, permission, bad link) creates nothing.
@@ -269,20 +273,24 @@ def create_farmer_beneficiary(**kwargs):
 	Returns:
 	    {
 	        "success": true,
-	        "data": {"created": [{"name", "user", "farmer_id", ...}], "skipped": ["FR-1", ...]},
+	        "data": {"created": [{"name", "user", "farmer_id", "farmer_name", ...}], "skipped": ["FR-1", ...]},
 	        "meta": {"requested", "created", "skipped"}
 	    }
 	"""
-	b = request_fields(kwargs, "farmer_ids", *FB_SHARED, json_keys=("farmer_ids",))
+	b = request_fields(kwargs, "farmers", "farmer_ids", *FB_SHARED, json_keys=("farmers",))
+	if b.get("farmer_ids") not in (None, "", []):
+		frappe.throw(
+			_("farmer_ids is no longer accepted: send farmers as [{farmer_id, farmer_name}, ...]."),
+			frappe.ValidationError,
+		)
 	values = {k: str(b.get(k) or "").strip() for k in FB_SHARED}
-	farmer_ids = _farmer_ids(b.get("farmer_ids"))
-	missing = (["farmer_ids"] if not farmer_ids else []) + [k for k, v in values.items() if not v]
+	farmers = _farmers(b.get("farmers"))
+	missing = (["farmers"] if not farmers else []) + [k for k, v in values.items() if not v]
 	if missing:
 		frappe.throw(_("Missing required fields: {0}.").format(", ".join(missing)), frappe.ValidationError)
-	if len(farmer_ids) > MAX_BULK:
-		frappe.throw(
-			_("At most {0} farmer_ids can be sent at once.").format(MAX_BULK), frappe.ValidationError
-		)
+	if len(farmers) > MAX_BULK:
+		frappe.throw(_("At most {0} farmers can be sent at once.").format(MAX_BULK), frappe.ValidationError)
+	farmer_ids = list(farmers)
 
 	segment = values["beneficiary_segment"]
 	if not frappe.db.get_value(DOCTYPE, {"name": segment, "is_active": 1}):
@@ -303,7 +311,13 @@ def create_farmer_beneficiary(**kwargs):
 		if farmer_id in existing:
 			continue
 		doc = frappe.get_doc(
-			{"doctype": FB_DOCTYPE, "user": frappe.session.user, "farmer_id": farmer_id, **values}
+			{
+				"doctype": FB_DOCTYPE,
+				"user": frappe.session.user,
+				"farmer_id": farmer_id,
+				"farmer_name": farmers[farmer_id],
+				**values,
+			}
 		)
 		doc.insert()  # DocType permissions and link validation apply
 		created.append({f: doc.get(f) for f in FB_FIELDS})
@@ -318,17 +332,25 @@ def create_farmer_beneficiary(**kwargs):
 	)
 
 
-def _farmer_ids(raw) -> list[str]:
-	"""``farmer_ids`` as a list of unique, non-blank ids in the order sent."""
+def _farmers(raw) -> dict[str, str]:
+	"""``farmers`` as {farmer_id: farmer_name}, in the order sent; a repeated id keeps its first
+	entry. Every item must be an object with a non-blank ``farmer_id`` and ``farmer_name``."""
 	if raw in (None, ""):
-		return []
+		return {}
 	if not isinstance(raw, list | tuple):
-		frappe.throw(_("farmer_ids must be a list of farmer ids."), frappe.ValidationError)
-	ids = []
-	for item in raw:
-		if not isinstance(item, str | int):
-			frappe.throw(_("farmer_ids must be a list of farmer ids."), frappe.ValidationError)
-		farmer_id = str(item).strip()
-		if farmer_id and farmer_id not in ids:
-			ids.append(farmer_id)
-	return ids
+		frappe.throw(_("farmers must be a list of {farmer_id, farmer_name} objects."), frappe.ValidationError)
+	farmers: dict[str, str] = {}
+	for i, item in enumerate(raw):
+		farmer_id = item.get("farmer_id") if isinstance(item, dict) else None
+		farmer_name = item.get("farmer_name") if isinstance(item, dict) else None
+		if not isinstance(item, dict) or not isinstance(farmer_id, str | int):
+			frappe.throw(_("farmers[{0}] needs a farmer_id.").format(i), frappe.ValidationError)
+		farmer_id = str(farmer_id).strip()
+		if not farmer_id:
+			frappe.throw(_("farmers[{0}] needs a farmer_id.").format(i), frappe.ValidationError)
+		if not isinstance(farmer_name, str) or not farmer_name.strip():
+			frappe.throw(
+				_("farmers[{0}] ({1}) needs a farmer_name.").format(i, farmer_id), frappe.ValidationError
+			)
+		farmers.setdefault(farmer_id, farmer_name.strip())
+	return farmers

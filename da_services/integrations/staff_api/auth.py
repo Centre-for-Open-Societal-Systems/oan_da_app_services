@@ -2,11 +2,9 @@
 
 This is the Farmer Registry login sequence, shared with Crop Sown and
 Livestock. Staff IAM user login wins when it is configured. The callback
-``X-CSRF-Token`` cookie is sent back as the header. Otherwise a
-client-credentials token is used with a generated matching CSRF pair (legacy
-server-to-server path). Caller-forwarded SSO flows (Crop Sown, Livestock)
-must send the FE request ``X-CSRF-Token``; a self-generated value is rejected
-by staff.
+``X-CSRF-Token`` cookie is sent back as the header. Never invent a CSRF
+value — staff rejects self-generated tokens. Caller-forwarded SSO flows
+(Crop Sown, Livestock, DA Registry) must send the FE request ``X-CSRF-Token``.
 """
 
 from __future__ import annotations
@@ -15,7 +13,6 @@ import base64
 import hashlib
 import json
 import re
-import secrets
 import threading
 import time
 from urllib.parse import urljoin
@@ -397,9 +394,9 @@ def auth_and_csrf_headers(
 ) -> tuple[dict, dict]:
 	"""Headers and cookies for one staff POST.
 
-	Staff-user IAM login supplies the callback token and CSRF cookie.
-	Otherwise a client-credentials token is used with a generated CSRF pair.
-	A static API key already on ``headers`` is the last fallback.
+	Staff-user IAM login supplies the callback token and CSRF cookie. A
+	client-credentials token alone is not enough — CSRF must come from the IAM
+	login result. Never invent a CSRF value.
 	"""
 	out = dict(headers)
 	token, csrf = staff_session(
@@ -423,7 +420,10 @@ def auth_and_csrf_headers(
 		out["Authorization"] = f"Bearer {token}"
 
 	if not csrf:
-		csrf = secrets.token_urlsafe(24)
+		raise client_error(
+			"Missing X-CSRF-Token from staff IAM login; self-generated CSRF is not accepted",
+			status_code=401,
+		)
 	out["X-CSRF-Token"] = csrf
 	return out, {"X-CSRF-Token": csrf}
 
