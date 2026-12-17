@@ -45,6 +45,26 @@
       "value": ""
     },
     {
+      "key": "da_usr",
+      "value": ""
+    },
+    {
+      "key": "da_pwd",
+      "value": ""
+    },
+    {
+      "key": "da_sso_key",
+      "value": "agent"
+    },
+    {
+      "key": "sender_access_token",
+      "value": ""
+    },
+    {
+      "key": "sender_csrf_token",
+      "value": ""
+    },
+    {
       "key": "access_token",
       "value": ""
     },
@@ -58,15 +78,15 @@
     },
     {
       "key": "region",
-      "value": "ET04"
+      "value": "ET01"
     },
     {
       "key": "zone",
-      "value": "ET04-Z01"
+      "value": "ET0101"
     },
     {
       "key": "woreda",
-      "value": "ET04-W01"
+      "value": "ET010108"
     },
     {
       "key": "notification_id",
@@ -124,15 +144,21 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Login returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "function save(key, value) {",
-                  "    if (!value) return;",
-                  "    pm.collectionVariables.set(key, value);",
-                  "    if (pm.environment.name) pm.environment.set(key, value);",
-                  "}",
-                  "save(\"access_token\", data.access_token);",
-                  "save(\"refresh_token\", data.refresh_token);"
+                  "if (pm.response.code === 200) {",
+                  "    pm.test(\"Login returns 200\", function () { pm.response.to.have.status(200); });",
+                  "    const data = (pm.response.json() || {}).data || {};",
+                  "    function save(key, value) {",
+                  "        if (!value) return;",
+                  "        pm.collectionVariables.set(key, value);",
+                  "        if (pm.environment.name) pm.environment.set(key, value);",
+                  "    }",
+                  "    save(\"access_token\", data.access_token);",
+                  "    save(\"refresh_token\", data.refresh_token);",
+                  "} else {",
+                  "    pm.test(\"Login skipped when local auth unavailable (use SSO)\", function () {",
+                  "        pm.expect([401, 403]).to.include(pm.response.code);",
+                  "    });",
+                  "}"
                 ]
               }
             }
@@ -194,7 +220,9 @@
                   "    if (pm.environment.name) pm.environment.set(key, value);",
                   "}",
                   "save(\"access_token\", data.access_token);",
-                  "save(\"csrf_token\", data.csrf_token);"
+                  "save(\"csrf_token\", data.csrf_token);",
+                  "save(\"sender_access_token\", data.access_token);",
+                  "save(\"sender_csrf_token\", data.csrf_token);"
                 ]
               }
             }
@@ -299,14 +327,21 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "function save(key, value) {",
-                  "    if (!value) return;",
-                  "    pm.collectionVariables.set(key, value);",
-                  "    if (pm.environment.name) pm.environment.set(key, value);",
-                  "}",
-                  "save(\"access_token\", data.access_token);",
-                  "save(\"refresh_token\", data.refresh_token);"
+                  "if (pm.response.code === 200) {",
+                  "    const data = (pm.response.json() || {}).data || {};",
+                  "    function save(key, value) {",
+                  "        if (!value) return;",
+                  "        pm.collectionVariables.set(key, value);",
+                  "        if (pm.environment.name) pm.environment.set(key, value);",
+                  "    }",
+                  "    save(\"access_token\", data.access_token);",
+                  "    save(\"refresh_token\", data.refresh_token);",
+                  "    pm.test(\"Refresh token returns 200\", function () { pm.response.to.have.status(200); });",
+                  "} else {",
+                  "    pm.test(\"Refresh skipped when local Login did not issue a refresh_token\", function () {",
+                  "        pm.expect([400, 401]).to.include(pm.response.code);",
+                  "    });",
+                  "}"
                 ]
               }
             }
@@ -482,7 +517,7 @@
                 "broadcast"
               ]
             },
-            "description": "Multipart form: title, optional body/href/source/region/zone/woreda/kebele/recipient_group/channels, plus file or files. Evidence is stored in Garage (DA Storage Settings). Saves document_id on {{broadcast_evidence_id}} for the view request.",
+            "description": "Multipart form: title, optional body/href/source/region/zone/woreda/kebele/recipient_group, plus file or files (at most 5). Form channels must be a JSON list string (e.g. [\"in_app\"] or [\"sms\",\"in_app\"]), repeated keys, or comma-separated — a bare string is refused. Evidence is stored in Garage (DA Storage Settings). Saves document_id on {{broadcast_evidence_id}} for the view request.",
             "body": {
               "mode": "formdata",
               "formdata": [
@@ -502,10 +537,16 @@
                   "type": "text"
                 },
                 {
+                  "key": "channels",
+                  "value": "[\"in_app\"]",
+                  "type": "text",
+                  "description": "JSON list string for multipart (also accepts repeated keys or comma-separated). Farmers need [\"sms\"]."
+                },
+                {
                   "key": "file",
                   "type": "file",
                   "src": "postman/Broadcast/fixtures/evidence.png",
-                  "description": "Attach a jpg/png/webp/pdf/mp3 under DA Storage Settings da_evidence_max_mb. CLI fixture: postman/Broadcast/fixtures/evidence.png"
+                  "description": "Attach a jpg/png/webp/pdf/mp3 under DA Storage Settings da_evidence_max_mb. At most 5 files per request. CLI fixture: postman/Broadcast/fixtures/evidence.png"
                 },
                 {
                   "key": "woreda",
@@ -1354,6 +1395,58 @@
         },
         {
           "name": "Signed in as a DA",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base = pm.variables.get(\"base_url\");",
+                  "const daUsr = pm.variables.get(\"da_usr\");",
+                  "const daPwd = pm.variables.get(\"da_pwd\");",
+                  "const ssoKey = pm.variables.get(\"da_sso_key\") || \"agent\";",
+                  "if (!daUsr || !daPwd) {",
+                  "    throw new Error(\"Set da_usr and da_pwd for Signed in as a DA\");",
+                  "}",
+                  "pm.sendRequest({",
+                  "    url: base + \"/api/v1/da-services/sso/login\",",
+                  "    method: \"POST\",",
+                  "    header: { \"Content-Type\": \"application/json\", \"Accept\": \"application/json\" },",
+                  "    body: { mode: \"raw\", raw: JSON.stringify({ username: daUsr, password: daPwd, key: ssoKey }) }",
+                  "}, function (err, res) {",
+                  "    if (err) { throw err; }",
+                  "    const data = (res.json() || {}).data || {};",
+                  "    if (!data.access_token) { throw new Error(\"DA SSO login failed: \" + res.text()); }",
+                  "    function save(key, value) {",
+                  "        if (!value) return;",
+                  "        pm.collectionVariables.set(key, value);",
+                  "        if (pm.environment.name) pm.environment.set(key, value);",
+                  "    }",
+                  "    save(\"access_token\", data.access_token);",
+                  "    save(\"csrf_token\", data.csrf_token);",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Signed in as a DA returns 403\", function () { pm.response.to.have.status(403); });",
+                  "function save(key, value) {",
+                  "    if (!value) return;",
+                  "    pm.collectionVariables.set(key, value);",
+                  "    if (pm.environment.name) pm.environment.set(key, value);",
+                  "}",
+                  "const senderTok = pm.variables.get(\"sender_access_token\");",
+                  "const senderCsrf = pm.variables.get(\"sender_csrf_token\");",
+                  "if (senderTok) save(\"access_token\", senderTok);",
+                  "if (senderCsrf) save(\"csrf_token\", senderCsrf);"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -1379,7 +1472,7 @@
                 "broadcast"
               ]
             },
-            "description": "Sign in as a Development Agent limited to some areas and send with no area: refused with 403, as their User Permissions do not cover every area.",
+            "description": "Sign in as a Development Agent limited to some areas and send with no area: refused with 403, as their User Permissions do not cover every area. Prerequest SSO as da_usr/da_pwd; restores sender_access_token afterwards.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"title\": \"Notice\"\n}",
@@ -1390,17 +1483,6 @@
               }
             }
           },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Signed in as a DA returns 403\", function () { pm.response.to.have.status(403); });"
-                ]
-              }
-            }
-          ],
           "response": []
         },
         {

@@ -797,6 +797,93 @@ class TestBroadcast(IntegrationTestCase):
 				)
 		self.assertEqual(frappe.db.count("DA Broadcast", {"title": "bad file"}), 0)
 
+	def test_multipart_channels_json_string_with_evidence(self):
+		"""Form ``channels`` as a JSON list string works with Garage evidence (SMS + in_app)."""
+		png = _png()
+		g1, g2, g3 = _garage_patches()
+		fake_request = SimpleNamespace(
+			get_json=lambda silent=True: None,
+			files=None,
+			form=None,
+		)
+		with (
+			g1,
+			g2,
+			g3,
+			patch.object(svc, "sms_enabled", return_value=True),
+			patch.object(
+				api, "_read_broadcast_uploads", return_value=[BroadcastEvidenceFile("plot.png", png)]
+			),
+			patch.object(frappe, "request", fake_request),
+			as_user(COMMS_NATIONAL),
+		):
+			frappe.form_dict.clear()
+			frappe.form_dict.update(
+				{
+					"title": "SMS with evidence",
+					"body": "Short SMS body",
+					"woreda": "ET04-W01",
+					"channels": '["sms", "in_app"]',
+				}
+			)
+			resp = api.broadcast()
+			self.assertEqual(resp.get("status"), "success", resp)
+			out = resp["data"]
+		self.assertEqual(len(out["evidence"]), 1)
+		doc = frappe.get_doc("DA Broadcast", out["broadcast_id"])
+		self.assertEqual((int(doc.sms), int(doc.in_app)), (1, 1))
+
+	def test_broadcast_refuses_more_than_five_evidence_files(self):
+		class _Part:
+			def __init__(self, name):
+				self.filename = name
+
+			def read(self):
+				return _png()
+
+		parts = [_Part(f"p{i}.png") for i in range(api.MAX_BROADCAST_EVIDENCE_FILES + 1)]
+		fake_files = SimpleNamespace(getlist=lambda key: parts if key == "files" else [])
+		with (
+			patch.object(frappe, "request", SimpleNamespace(files=fake_files)),
+			self.assertRaises(frappe.ValidationError) as ctx,
+		):
+			api._read_broadcast_uploads()
+		self.assertIn("At most", str(ctx.exception))
+
+	def test_attach_evidence_deletes_garage_objects_on_failure(self):
+		"""A failed second upload must not leave the first Garage object behind."""
+
+		class _FailSecond(_FakeS3Client):
+			def __init__(self):
+				super().__init__()
+				self.puts = 0
+
+			def put_object(self, Bucket, Key, Body, ContentType):
+				self.puts += 1
+				if self.puts >= 2:
+					raise RuntimeError("garage put failed")
+				return super().put_object(Bucket, Key, Body, ContentType)
+
+		fake = _FailSecond()
+		g1, g2, g3 = _garage_patches(fake)
+		try:
+			with g1, g2, g3, self.assertRaises(RuntimeError):
+				with as_user(COMMS_NATIONAL):
+					svc.broadcast(
+						title="orphan cleanup",
+						woreda="ET04-W01",
+						files=[
+							BroadcastEvidenceFile("a.png", _png("red")),
+							BroadcastEvidenceFile("b.png", _png("blue")),
+						],
+					)
+			self.assertEqual(fake.objects, {})
+		finally:
+			parents = frappe.get_all("DA Broadcast", filters={"title": "orphan cleanup"}, pluck="name")
+			if parents:
+				frappe.db.delete("DA Broadcast Attachment", {"parent": ("in", parents)})
+				frappe.db.delete("DA Broadcast", {"name": ("in", parents)})
+
 	# -- GET /broadcasts --------------------------------------------------------
 
 	def _listed(self, user, **page):
