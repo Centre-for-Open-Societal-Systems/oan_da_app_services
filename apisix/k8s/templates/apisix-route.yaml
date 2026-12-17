@@ -774,10 +774,12 @@ spec:
       - /v1/da-services/attendance-punches
       - /v1/da-services/attendance-punches/today
       - /v1/da-services/beneficiary-segments
+      - /v1/da-services/broadcasts
       - /v1/da-services/crop-sown/intake-form
-      - /v1/da-services/dashboard/summary
       - /v1/da-services/dashboard/geography-breakdown
+      - /v1/da-services/dashboard/summary
       - /v1/da-services/dashboard/today
+      - /v1/da-services/documents/:document_id
       - /v1/da-services/experts
       - /v1/da-services/farmer-assignments
       - /v1/da-services/farmer-beneficiaries
@@ -827,7 +829,6 @@ spec:
       - /v1/da-services/profile/change-requests
       - /v1/da-services/profile/change-requests/:request_id/file
       - /v1/da-services/profile/documents/:document_id
-      - /v1/da-services/documents/:document_id
       - /v1/da-services/profile/my_profile
       - /v1/da-services/rbac-assignments
       - /v1/da-services/rbac-assignments/:assignment_id
@@ -988,6 +989,7 @@ spec:
       - /v1/da-services/grievances/:ticket_id/attachments
       - /v1/da-services/grievances/sync/retry
       - /v1/da-services/knowledge-base/articles
+      - /v1/da-services/knowledge-base/articles/:article_id/send-to-farmers
       - /v1/da-services/knowledge-base/categories
       - /v1/da-services/knowledge-base/videos
       - /v1/da-services/notifications/:notification_id/read
