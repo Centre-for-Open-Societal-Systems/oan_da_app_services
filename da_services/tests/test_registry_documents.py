@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import now_datetime
 
 from da_services.services import da_registry_config as cfg
 from da_services.services import registry_documents as svc
@@ -60,14 +59,13 @@ class TestRegistryDocuments(IntegrationTestCase):
 		self.assertIn("registry is required", str(ctx.exception))
 
 	def test_da_services_registry_presigns_broadcast_attachment(self):
+		# Farmers skips DA-area before_insert; patch enqueue so after_insert is a no-op.
 		doc = frappe.get_doc(
 			{
 				"doctype": "DA Broadcast",
 				"title": "doc link",
-				"scope": "all",
-				"sent_by": "Administrator",
-				"sent_at": now_datetime(),
-				"client_op_id": "bc-doc-link-test",
+				"recipient_group": "Farmers",
+				"in_app": 1,
 			}
 		)
 		doc.append(
@@ -79,7 +77,10 @@ class TestRegistryDocuments(IntegrationTestCase):
 			},
 		)
 		doc.flags.ignore_permissions = True
-		doc.insert()
+		with patch(
+			"da_services.da_services.doctype.da_broadcast.da_broadcast.broadcast_delivery.enqueue_job"
+		):
+			doc.insert()
 		child_name = doc.evidence[0].name
 		try:
 			fake = _FakeS3Client()
