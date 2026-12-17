@@ -74,6 +74,24 @@ class TestDAFarmerRegistryClient(IntegrationTestCase):
 			],
 		)
 
+	def test_a_client_with_a_session_sends_every_call_on_it(self):
+		"""A long job keeps one connection open instead of a TLS handshake per call."""
+		session = MagicMock(spec=requests.Session)
+		session.post.return_value = _answer()
+		client = FarmerRegistryClient(
+			base_url="https://farmer.example.org",
+			register_id="REG-1",
+			token="tok-1",
+			csrf_token="csrf-1",
+			session=session,
+		)
+		with patch(POST) as post:
+			client.search_in_a_register()
+			client.search_in_a_register(current_page=2)
+		post.assert_not_called()
+		self.assertEqual(session.post.call_count, 2)
+		self.assertEqual(session.post.call_args.kwargs["headers"]["X-CSRF-Token"], "csrf-1")
+
 	def _client(self):
 		return FarmerRegistryClient(
 			base_url="https://farmer.example.org", register_id="REG-1", token="tok-1", csrf_token="csrf-1"

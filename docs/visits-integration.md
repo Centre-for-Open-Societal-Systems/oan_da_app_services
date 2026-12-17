@@ -34,15 +34,24 @@ Required from the frontend:
 | `farmer_id` | Farmer id |
 | `farmer_name` | Farmer display name snapshot from the FE (required DocType field; no registry lookup) |
 | `scheduled_at` **or** `date` (+ optional `time`, default `09:00`) | Site-local datetime |
+| `notify_farmer_sms` | **Required** boolean (`true` / `false`). Omit → 400. |
+
+When `notify_farmer_sms` is `true`, `farmer_mobile` is **required** (FE snapshot). After a
+successful insert the service calls `queue_sms` in the create request; messaging owns
+outbox dispatch (no DA delivery job). The HTTP request never blocks on gateway send.
+SMS text:
+
+`Dear Farmer, your DA {User.full_name} will visit you on {date} at {time}.`
 
 Optional: `visit_type`, `purpose`, `duration_min`, `priority`, `priority_reason`,
-`location {lat,lng}`, `notify_farmer_sms`, `advisory_qa[]`, `client_op_id`, `da_id`
-(legacy/envelope only — row `da_id` always comes from `user.username`).
+`location {lat,lng}`, `farmer_mobile` (required only when SMS is on), `advisory_qa[]`,
+`client_op_id`, `da_id` (legacy/envelope only — row `da_id` always comes from
+`user.username`).
 Frappe sets document `owner` to the session user who creates the visit (no separate
 `assigned_by` / `created_by_user` DocType fields).
 
-Response: one serialized visit (`physical_status: Planned`). Idempotent on
-`client_op_id`.
+Response: one serialized visit (`physical_status: Planned`), including
+`notify_farmer_sms` and `farmer_mobile`. Idempotent on `client_op_id`.
 
 ### Batch (same route)
 

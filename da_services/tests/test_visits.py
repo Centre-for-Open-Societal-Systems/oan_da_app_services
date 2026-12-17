@@ -423,15 +423,24 @@ class TestDAVisit(IntegrationTestCase):
 
 	# -- scope --------------------------------------------------------------------
 
-	def _visible(self, user) -> set[str]:
+	def _visible(self, user, names: set[str]) -> set[str]:
+		"""da_ids visible among *fixture* visits only — ignore site leftovers (e.g. Postman)."""
 		frappe.set_user(user)
-		return {r.da_id for r in frappe.get_list("DA Visit", fields=["da_id"])}
+		return {
+			r.da_id
+			for r in frappe.get_list(
+				"DA Visit",
+				fields=["da_id"],
+				filters={"name": ["in", list(names)]},
+			)
+		}
 
 	def test_list_scope_per_role(self):
-		self.assertEqual(self._visible(DA1), {"DA-000001"})
-		self.assertEqual(self._visible(SUP), {"DA-000001"})
-		self.assertEqual(self._visible(EXEC), {"DA-000001"})
-		self.assertEqual(self._visible(ADMIN), {"DA-000001", "DA-000003"})
+		fixture = {self.v1["name"], self.v3["name"]}
+		self.assertEqual(self._visible(DA1, fixture), {"DA-000001"})
+		self.assertEqual(self._visible(SUP, fixture), {"DA-000001"})
+		self.assertEqual(self._visible(EXEC, fixture), {"DA-000001"})
+		self.assertEqual(self._visible(ADMIN, fixture), {"DA-000001", "DA-000003"})
 		frappe.set_user(COMMS)
 		with self.assertRaises(frappe.PermissionError):
 			frappe.get_list("DA Visit", fields=["da_id"])
@@ -581,3 +590,55 @@ class TestDAVisit(IntegrationTestCase):
 			self.assertEqual(total, 0)
 		finally:
 			frappe.set_user(ADMIN)
+
+	def test_plan_notify_true_requires_farmer_mobile(self):
+		frappe.set_user(DA1)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			visits.plan_visit(
+				farmer_id="FR-SMS-1",
+				farmer_name="SMS Farmer",
+				scheduled_at=self.tomorrow,
+				user=DA1,
+				notify_farmer_sms=True,
+			)
+		self.assertIn("farmer_mobile", str(ctx.exception))
+
+	def test_plan_notify_true_queues_sms(self):
+		frappe.set_user(DA1)
+		with (
+			patch("da_services.services.visits.queue_sms") as queue_sms,
+			patch("da_services.services.visits.clean_mobile", return_value="+251911234567"),
+		):
+			out = visits.plan_visit(
+				farmer_id="FR-SMS-2",
+				farmer_name="SMS Farmer",
+				scheduled_at=self.tomorrow,
+				user=DA1,
+				notify_farmer_sms=True,
+				farmer_mobile="0911234567",
+				client_op_id="visit-sms-queue",
+			)
+		self.assertEqual(out["notify_farmer_sms"], 1)
+		self.assertEqual(out["farmer_mobile"], "0911234567")
+		queue_sms.assert_called_once()
+		kwargs = queue_sms.call_args.kwargs
+		self.assertEqual(kwargs["recipient"], "0911234567")
+		self.assertEqual(kwargs["purpose"], "transactional")
+		self.assertEqual(kwargs["reference_doctype"], "DA Visit")
+		self.assertEqual(kwargs["reference_name"], out["name"])
+		self.assertEqual(kwargs["source_reference"], out["name"])
+		self.assertEqual(kwargs["event"], "visit.planned.sms")
+		self.assertIn("Dear Farmer, your DA", kwargs["text"])
+
+	def test_plan_notify_false_does_not_queue_sms(self):
+		frappe.set_user(DA1)
+		with patch("da_services.services.visits.queue_sms") as queue_sms:
+			visits.plan_visit(
+				farmer_id="FR-SMS-3",
+				farmer_name="SMS Farmer",
+				scheduled_at=self.tomorrow,
+				user=DA1,
+				notify_farmer_sms=False,
+				client_op_id="visit-sms-off",
+			)
+		queue_sms.assert_not_called()

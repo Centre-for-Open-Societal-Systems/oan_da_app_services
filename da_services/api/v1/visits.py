@@ -22,9 +22,10 @@ The plan body accepts either a single visit object, or a list under `visits`
 (1-5 items) for batch plan on the same route. Each item accepts either
 `scheduled_at` or the form's separate `date` + `time`. `user` is the DA User Link
 (required from the frontend on each item, or once on the envelope). `notify_farmer_sms`
-is recorded on the visit; the SMS itself needs the gateway (not yet available) and is
-sent by a later job, never from this request. `location` comes from the client (the
-farmer's parcel, once the Farmer Registry API exists) and is stored as given.
+is required (true/false). When true, `farmer_mobile` is required; SMS is queued after
+commit via ``oan_messaging_service`` and never blocks this request. `location` comes
+from the client (the farmer's parcel, once the Farmer Registry API exists) and is
+stored as given.
 
 List mode returns `{ created[], failed[], summary }` with partial success: failures
 echo the exact item payload plus the error so the DA can correct and resubmit.
@@ -51,6 +52,7 @@ from werkzeug.wrappers import Response
 
 from da_services.api.router import route
 from da_services.services import visits as svc
+from da_services.utils.parsers import require_bool
 from da_services.utils.ratelimit import rate_limited
 
 _INLINE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "application/pdf"})
@@ -69,6 +71,7 @@ PLAN_FIELDS = (
 	"plot_ref",
 	"location",
 	"notify_farmer_sms",
+	"farmer_mobile",
 	"advisory_qa",
 	"user",
 	"da_id",
@@ -178,7 +181,8 @@ def plan(**kwargs):
 		priority_reason=b.get("priority_reason"),
 		plot_ref=b.get("plot_ref"),
 		location=b.get("location") or None,
-		notify_farmer_sms=_truthy(b.get("notify_farmer_sms")),
+		notify_farmer_sms=require_bool(b.get("notify_farmer_sms"), "notify_farmer_sms"),
+		farmer_mobile=(b.get("farmer_mobile") or "").strip() or None,
 		advisory_qa=b.get("advisory_qa") or None,
 		user=(b.get("user") or "").strip(),
 		da_id=b.get("da_id"),

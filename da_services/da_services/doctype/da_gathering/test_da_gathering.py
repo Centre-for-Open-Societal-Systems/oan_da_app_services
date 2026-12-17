@@ -3,6 +3,8 @@
 
 """DA Gathering DocType + service: plan/list/get/cancel and product rules."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
@@ -123,13 +125,19 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 		ensure_kebele_assignment("DA-000003", self.geo["foreign_kebele"])
 		self.tomorrow = f"{add_days(today(), 1)} 09:00:00"
 		frappe.set_user(DA1)
-		self.gathering = gatherings.plan_gathering(
-			title="Fertilizer timing",
-			scheduled_at=self.tomorrow,
-			farmers=_farmers(F_IN, F_IN2),
-			location=_location(),
-			user=DA1,
-		)
+		# CI messaging may reject fixture phones / return None from queue_sms → Skipped.
+		with (
+			patch("da_services.services.gatherings.clean_mobile", side_effect=lambda p: p or None),
+			patch("da_services.services.gatherings.queue_sms", return_value="SMS-LOG-TEST"),
+		):
+			self.gathering = gatherings.plan_gathering(
+				title="Fertilizer timing",
+				scheduled_at=self.tomorrow,
+				farmers=_farmers(F_IN, F_IN2),
+				location=_location(),
+				notify_farmers_sms=True,
+				user=DA1,
+			)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 	def tearDown(self):
@@ -144,6 +152,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 				scheduled_at=self.tomorrow,
 				farmers=_farmers(F_IN),
 				location=_location(),
+				notify_farmers_sms=True,
 				user="",
 			)
 		self.assertIn("user is required", str(ctx.exception))
@@ -155,6 +164,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 				scheduled_at=self.tomorrow,
 				farmers=[{"farmer_id": F_IN, "farmer_name": "", "phone": "911234567"}],
 				location=_location(),
+				notify_farmers_sms=True,
 				user=DA1,
 			)
 		self.assertIn("farmer_name is required", str(missing_name.exception))
@@ -164,6 +174,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 				scheduled_at=self.tomorrow,
 				farmers=[{"farmer_id": F_IN, "farmer_name": "Name", "phone": ""}],
 				location=_location(),
+				notify_farmers_sms=True,
 				user=DA1,
 			)
 		self.assertIn("phone is required", str(missing_phone.exception))
@@ -175,6 +186,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 				scheduled_at=self.tomorrow,
 				farmers=_farmers(F_IN),
 				location={"name": "", "landmark": "x"},
+				notify_farmers_sms=True,
 				user=DA1,
 			)
 
@@ -193,8 +205,11 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 		self.assertEqual(doc.attendees[0].phone, "911234567")
 		self.assertEqual(len(doc.sms_logs), 2)
 		self.assertTrue(all(sms_log.status == "Queued" for sms_log in doc.sms_logs))
-		self.assertIn(doc.address, doc.sms_logs[0].message_body)
-		self.assertNotIn("9.032", doc.sms_logs[0].message_body)
+		self.assertTrue(all(sms_log.provider_ref for sms_log in doc.sms_logs))
+		body = doc.sms_logs[0].message_body
+		self.assertIn("Dear Farmer, you are invited to a gathering organized by", body)
+		self.assertIn("Venue: Kebele meeting hall.", body)
+		self.assertIn("Coordinates: 9.032, 38.7469.", body)
 		self.assertEqual(self.gathering["farmer_ids"], [F_IN, F_IN2])
 
 	def test_plan_rejects_more_than_20(self):
@@ -208,6 +223,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 				scheduled_at=self.tomorrow,
 				farmers=farmers,
 				location=_location(),
+				notify_farmers_sms=True,
 				user=DA1,
 			)
 
@@ -217,6 +233,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 			scheduled_at=self.tomorrow,
 			farmers=_farmers(F_IN),
 			location=_location(),
+			notify_farmers_sms=True,
 			user=DA1,
 			client_op_id="gath-op-1",
 		)
@@ -225,6 +242,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 			scheduled_at=self.tomorrow,
 			farmers=_farmers(F_IN2),
 			location=_location(),
+			notify_farmers_sms=True,
 			user=DA1,
 			client_op_id="gath-op-1",
 		)
@@ -237,6 +255,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 			scheduled_at=self.tomorrow,
 			farmers=_farmers(F_IN),
 			location=_location(),
+			notify_farmers_sms=True,
 			user=DA1,
 		)
 		self.assertEqual(result["assigned_by"], SUP)
@@ -274,6 +293,7 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 			scheduled_at=f"{add_days(today(), -7)} 09:00:00",
 			farmers=_farmers(F_IN),
 			location=_location(),
+			notify_farmers_sms=True,
 			user=DA1,
 		)
 		self.assertEqual(past["planner_status"], "overdue")
@@ -331,3 +351,60 @@ class IntegrationTestDAGathering(IntegrationTestCase):
 		)
 		with self.assertRaises(frappe.ValidationError):
 			doc.save()
+
+	def test_plan_without_sms_skips_logs_and_queue_sms(self):
+		from unittest.mock import patch
+
+		with patch("da_services.services.gatherings.queue_sms") as queue_sms:
+			result = gatherings.plan_gathering(
+				title="No SMS",
+				scheduled_at=self.tomorrow,
+				farmers=_farmers(F_IN),
+				location=_location(),
+				notify_farmers_sms=False,
+				user=DA1,
+				client_op_id="gath-no-sms",
+			)
+		doc = frappe.get_doc("DA Gathering", result["name"])
+		self.assertEqual(doc.notify_farmers_sms, 0)
+		self.assertEqual(len(doc.sms_logs), 0)
+		queue_sms.assert_not_called()
+
+	def test_plan_notify_true_queues_sms_and_skips_invalid(self):
+		from unittest.mock import patch
+
+		def _clean(phone):
+			return phone if phone and phone.isdigit() else None
+
+		with (
+			patch("da_services.services.gatherings.queue_sms", return_value="SMS-LOG-1") as queue_sms,
+			patch("da_services.services.gatherings.clean_mobile", side_effect=_clean),
+		):
+			planned = gatherings.plan_gathering(
+				title="Queue SMS",
+				scheduled_at=self.tomorrow,
+				farmers=[
+					{"farmer_id": "FR-GATH-OK", "farmer_name": "Ok", "phone": "911234567"},
+					{"farmer_id": "FR-GATH-BAD", "farmer_name": "Bad", "phone": "not-a-phone"},
+				],
+				location=_location(),
+				notify_farmers_sms=True,
+				user=DA1,
+				client_op_id="gath-queue-sms",
+			)
+
+		doc = frappe.get_doc("DA Gathering", planned["name"])
+		by_farmer = {row.farmer_id: row for row in doc.sms_logs}
+		self.assertEqual(by_farmer["FR-GATH-OK"].status, "Queued")
+		self.assertEqual(by_farmer["FR-GATH-OK"].provider_ref, "SMS-LOG-1")
+		self.assertEqual(by_farmer["FR-GATH-BAD"].status, "Skipped")
+		queue_sms.assert_called_once()
+		kwargs = queue_sms.call_args.kwargs
+		self.assertEqual(kwargs["purpose"], "transactional")
+		self.assertEqual(kwargs["reference_doctype"], "DA Gathering")
+		self.assertEqual(kwargs["reference_name"], planned["name"])
+		self.assertEqual(kwargs["source_reference"], by_farmer["FR-GATH-OK"].name)
+		self.assertEqual(kwargs["event"], "gathering.planned.sms")
+		attendees = {row.farmer_id: row.sms_status for row in doc.attendees}
+		self.assertEqual(attendees["FR-GATH-OK"], "Queued")
+		self.assertEqual(attendees["FR-GATH-BAD"], "Skipped")

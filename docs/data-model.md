@@ -294,7 +294,8 @@ tasks/visits/ODK/credit status at read time, not stored (FSD 3.4).
 | `next_action_note`, `next_action_date` | Data / Date | *(UI)* |
 | `outcome_submitted_at` | Datetime | *(UI)* "Submit visit report" |
 | `gps_lat`, `gps_lng`, `gps_accuracy_m`, `gps_captured_at` | Float / Float / Float / Datetime | FR-05b-iv fix before survey |
-| `notify_farmer_sms` | Check | plan dialog option |
+| `notify_farmer_sms` | Check | plan dialog option (API requires explicit true/false) |
+| `farmer_mobile` | Data | FE snapshot; required when `notify_farmer_sms` is set |
 | `rescheduled_from` | Link DA Visit | |
 | `attachments` | Table DA Visit Attachment | `file` (Data: private File URL or `s3://` URI), `kind` (Crop / Land / Animal / Document), `content_hash`, `captured_at`, `sync_state` |
 | `advisory_qa` | Table DA Visit Advisory QA | *(UI)* `question`, `answer`; Advisory visits only, shown on the farmer's Advisory tab |

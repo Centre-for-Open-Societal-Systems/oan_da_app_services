@@ -20,9 +20,13 @@ through a run (it expired), the account logs in again once.
 
 Counts are written without touching ``modified`` and without running the doctype hooks.
 
-Daily on the long queue (Scheduled Job Type
-``hierarchy_farmer_count.sync_farmer_counts_scheduled``, which can also be run with
-Execute), or by hand::
+One call per Kebele (tens of thousands), so the run is long: the registry connection is kept
+open between calls (one ``requests.Session``), and the Kebele counts are committed every
+``COMMIT_EVERY`` Kebeles, so a run that stops keeps what it read.
+
+Daily: the Scheduled Job Type ``hierarchy_farmer_count.sync_farmer_counts_scheduled`` (which can
+also be run with Execute) only queues ``run_farmer_count_sync`` on the long queue with its own
+``JOB_TIMEOUT_SECONDS``, as the scheduler's long-queue limit is too short. By hand::
 
     bench --site <site> execute da_services.services.hierarchy_farmer_count.sync_farmer_counts
 """
@@ -30,6 +34,7 @@ Execute), or by hand::
 from __future__ import annotations
 
 import frappe
+import requests
 
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
 from da_services.integrations import da_farmer_registry
@@ -38,6 +43,8 @@ from da_services.services import constants as C
 from da_services.services import geo, utils
 
 DOCTYPE = "DA Hierarchy"
+JOB_TIMEOUT_SECONDS = 4 * 60 * 60
+COMMIT_EVERY = 200
 KEBELE = "DA Kebele"
 # Location field -> (geo doctype, Farmer Registry filter key), as GET /farmers sends them.
 LOCATION_FIELDS = {
@@ -55,10 +62,16 @@ class FarmerCountSyncError(Exception):
 class RegistryCounter:
 	"""Farmer counts from the Farmer Registry, read with the Master Data Sync account's tokens."""
 
-	def __init__(self, login=sso_login, client_factory=da_farmer_registry.client_from_settings):
+	def __init__(self, login=sso_login, client_factory=None):
 		self._sso_login = login
-		self._client_factory = client_factory
+		self._session = requests.Session()  # one open connection for the whole run
+		self._client_factory = client_factory or (
+			lambda token, csrf: da_farmer_registry.client_from_settings(token, csrf, session=self._session)
+		)
 		self._client = None
+
+	def close(self) -> None:
+		self._session.close()
 
 	def count(self, filter_by: dict) -> int:
 		for attempt in (1, 2):
@@ -97,7 +110,13 @@ def sync_farmer_counts(counter: RegistryCounter | None = None) -> dict:
 	Returns ``{"kebeles": {...}, "nodes": {...}}``. Raises FarmerCountSyncError or
 	SSOLoginError, with nothing changed, when the account cannot sign in.
 	"""
-	kebeles = sync_kebele_farmer_counts(counter or RegistryCounter())
+	own_counter = counter is None
+	counter = counter or RegistryCounter()
+	try:
+		kebeles = sync_kebele_farmer_counts(counter)
+	finally:
+		if own_counter:
+			counter.close()
 	nodes = sync_hierarchy_farmer_counts()
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	return {"kebeles": kebeles, "nodes": nodes}
@@ -106,7 +125,8 @@ def sync_farmer_counts(counter: RegistryCounter | None = None) -> dict:
 def sync_kebele_farmer_counts(counter: RegistryCounter) -> dict:
 	"""Set ``farmer_count`` on every active DA Kebele but Not Assigned, from the registry.
 
-	Returns ``{"updated", "unchanged", "failed"}`` Kebele counts.
+	Returns ``{"updated", "unchanged", "failed"}`` Kebele counts. Commits every ``COMMIT_EVERY``
+	Kebeles, so a run that stops keeps the counts it read.
 	"""
 	kebeles = frappe.get_all(
 		KEBELE,
@@ -116,7 +136,9 @@ def sync_kebele_farmer_counts(counter: RegistryCounter) -> dict:
 	)
 	chain = _GeoChain()
 	counts = {"updated": 0, "unchanged": 0, "failed": 0}
-	for kebele in kebeles:
+	for done, kebele in enumerate(kebeles, start=1):
+		if done % COMMIT_EVERY == 0:
+			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		filter_by = chain.registry_filter(kebele.name, kebele.woreda)
 		try:
 			farmers = counter.count(filter_by)
@@ -159,7 +181,18 @@ def sync_hierarchy_farmer_counts() -> dict:
 
 
 def sync_farmer_counts_scheduled() -> None:
-	"""Scheduler entry point. Logs the error, and fails the job, when the run could not start."""
+	"""Scheduler entry point: queue the run as its own long job, one at a time."""
+	frappe.enqueue(
+		"da_services.services.hierarchy_farmer_count.run_farmer_count_sync",
+		queue="long",
+		timeout=JOB_TIMEOUT_SECONDS,
+		job_id="hierarchy_farmer_count.run_farmer_count_sync",
+		deduplicate=True,
+	)
+
+
+def run_farmer_count_sync() -> None:
+	"""Background job. Logs the error, and fails the job, when the run could not start."""
 	try:
 		counts = sync_farmer_counts()
 	except FarmerCountSyncError, SSOLoginError:

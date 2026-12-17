@@ -337,8 +337,13 @@ class TestPasswordReset(IntegrationTestCase):
 		self.clear_sessions.assert_called_once_with(self.user.name, force=True)
 
 	def test_forgot_and_change_send_the_otp_to_the_da_hierarchy_mobile_first(self):
+		from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
+
 		hierarchy_mobile = f"09{random.randint(10**7, 10**8 - 1)}"
 		masked = f"{hierarchy_mobile[:-6]}****{hierarchy_mobile[-2:]}"
+		# Other suites can leave the root as a leaf; parent insert requires is_group.
+		ensure_root()
+		frappe.db.set_value("DA Hierarchy", ROOT, "is_group", 1, update_modified=False)
 		frappe.get_doc(
 			{"doctype": "DA Hierarchy", "user": self.user.name, "mobile_number": hierarchy_mobile}
 		).insert(ignore_permissions=True)

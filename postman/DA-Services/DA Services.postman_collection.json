@@ -685,6 +685,68 @@
             "description": "Archive instead of delete."
           },
           "response": []
+        },
+        {
+          "name": "Send article to farmers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Send to farmers returns 201\", function () { pm.expect(pm.response.code).to.eql(201); });\nconst data = (pm.response.json() || {}).data || {};\npm.test(\"Send request is queued\", function () { pm.expect(data.delivery_status).to.eql(\"Queued\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Daily update on weather\",\n  \"language\": \"EN\",\n  \"channels\": [\n    \"sms\",\n    \"telegram\"\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/articles/{{article_id}}/send-to-farmers",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "articles",
+                "{{article_id}}",
+                "send-to-farmers"
+              ]
+            },
+            "description": "Send to Farmers modal: records a KB Send Request; background jobs log each farmer of the area (KB Send Log) and queue one SMS each. message must fit one SMS part; channels must include sms (telegram is stored, not sent); language is one of the article's versions; area within the caller's User Permissions."
+          }
         }
       ]
     },
@@ -1149,6 +1211,18 @@
     },
     {
       "key": "category_id",
+      "value": ""
+    },
+    {
+      "key": "region",
+      "value": ""
+    },
+    {
+      "key": "zone",
+      "value": ""
+    },
+    {
+      "key": "woreda",
       "value": ""
     }
   ]

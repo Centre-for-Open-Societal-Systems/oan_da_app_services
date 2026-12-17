@@ -15,8 +15,11 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import format_datetime, get_datetime, getdate, now_datetime
+from oan_messaging_service.api import queue_sms
+from oan_messaging_service.sms import clean_mobile
 
 from da_services.da_services.doctype.da_gathering.da_gathering import CANCELLED, COMPLETED, PLANNED
+from da_services.services.utils import user_full_names
 
 FIELDS = [
 	"name",
@@ -124,10 +127,59 @@ def serialize(gathering: Document) -> dict:
 	return payload
 
 
-def deliver_gathering_sms(gathering_name: str) -> None:
-	"""After-commit SMS job. Gateway not wired; Queued/Skipped rows stay as logged."""
-	if not gathering_name or not frappe.db.exists("DA Gathering", gathering_name):
-		return
+def _gathering_sms_text(gathering: Document) -> str:
+	"""Short invite SMS; omit Venue / Coordinates when those values are missing."""
+	scheduled = get_datetime(gathering.scheduled_at) if gathering.scheduled_at else None
+	schedule_date = format_datetime(scheduled, "yyyy-MM-dd") if scheduled else ""
+	schedule_time = format_datetime(scheduled, "HH:mm") if scheduled else ""
+	da_name = user_full_names({gathering.user}).get(gathering.user) or gathering.user or "DA"
+	parts = [
+		f"Dear Farmer, you are invited to a gathering organized by {da_name}"
+		f" on {schedule_date} at {schedule_time}."
+	]
+	venue = (gathering.location_name or "").strip() or (gathering.address or "").strip()
+	if venue:
+		parts.append(f" Venue: {venue}.")
+	lat, lng = gathering.location_lat, gathering.location_lng
+	if lat is not None and lng is not None and str(lat).strip() != "" and str(lng).strip() != "":
+		parts.append(f" Coordinates: {lat}, {lng}.")
+	return "".join(parts)
+
+
+def _queue_gathering_sms(gathering: Document) -> None:
+	"""Hand each SMS log to messaging outbox. ``queue_sms`` never raises; delivery is messaging's job."""
+	attendee_by_farmer = {row.farmer_id: row for row in (gathering.attendees or [])}
+	for sms_log in gathering.sms_logs or []:
+		phone = (sms_log.phone or "").strip()
+		attendee = attendee_by_farmer.get(sms_log.farmer_id)
+		if not phone or not clean_mobile(phone):
+			sms_log.status = "Skipped"
+			sms_log.error = "Invalid or missing mobile number"
+			if attendee:
+				attendee.sms_status = "Skipped"
+			continue
+		message = queue_sms(
+			recipient=phone,
+			text=sms_log.message_body or _gathering_sms_text(gathering),
+			purpose="transactional",
+			source_reference=sms_log.name,
+			reference_doctype="DA Gathering",
+			reference_name=gathering.name,
+			event="gathering.planned.sms",
+		)
+		if message:
+			sms_log.provider_ref = message
+			# Stay Queued: handed to messaging outbox; gateway send is async there.
+			sms_log.status = "Queued"
+			sms_log.error = None
+			if attendee:
+				attendee.sms_status = "Queued"
+		else:
+			sms_log.status = "Skipped"
+			sms_log.error = "SMS not queued"
+			if attendee:
+				attendee.sms_status = "Skipped"
+	gathering.save()
 
 
 def _normalize_farmers(farmers) -> list[dict]:
@@ -166,7 +218,7 @@ def plan_gathering(
 	user: str,
 	location: dict | None = None,
 	purpose: str | None = None,
-	notify_farmers_sms: bool = True,
+	notify_farmers_sms: bool,
 	da_id: str | None = None,
 	client_op_id: str | None = None,
 ) -> dict:
@@ -176,6 +228,7 @@ def plan_gathering(
 	Address + region/zone/woreda/kebele are stamped from the DA's Effective Kebele Assignment.
 	``farmers`` must include ``farmer_id``, ``farmer_name``, and ``phone`` from the FE.
 	``da_id`` body field is legacy/envelope only; row uses ``User.username``.
+	``notify_farmers_sms`` must be an explicit bool from the API (no silent default).
 	"""
 	user = (user or "").strip()
 	if not user:
@@ -227,16 +280,7 @@ def plan_gathering(
 		)
 
 	if notify_farmers_sms:
-		scheduled_datetime = get_datetime(gathering.scheduled_at) if gathering.scheduled_at else None
-		schedule_date = format_datetime(scheduled_datetime, "yyyy-MM-dd") if scheduled_datetime else ""
-		schedule_time = format_datetime(scheduled_datetime, "HH:mm") if scheduled_datetime else ""
-		sms_message = (
-			f"DA Gathering: {gathering.title} on {schedule_date} at {schedule_time}. "
-			f"Place: {gathering.address}."
-		)
-		if (gathering.landmark or "").strip():
-			sms_message += f" Landmark: {gathering.landmark.strip()}."
-		sms_message += " — Your DA"
+		sms_message = _gathering_sms_text(gathering)
 		queued_at = now_datetime()
 		for attendee in gathering.attendees:
 			attendee.sms_status = "Queued"
@@ -254,12 +298,8 @@ def plan_gathering(
 	gathering.insert()
 
 	if notify_farmers_sms:
-		frappe.enqueue(
-			"da_services.services.gatherings.deliver_gathering_sms",
-			gathering_name=gathering.name,
-			queue="short",
-			enqueue_after_commit=True,
-		)
+		# Messaging owns outbox + after-commit dispatch; no DA delivery job.
+		_queue_gathering_sms(gathering)
 
 	return serialize(gathering)
 

@@ -48,8 +48,14 @@ def base_url_from_domain(domain: str | None) -> str:
 	return domain
 
 
-def client_from_settings(token: str, csrf_token: str) -> FarmerRegistryClient:
-	"""A client for the domain and register id of DA Services Settings."""
+def client_from_settings(
+	token: str, csrf_token: str, *, session: requests.Session | None = None
+) -> FarmerRegistryClient:
+	"""A client for the domain and register id of DA Services Settings.
+
+	A job that makes many calls passes one ``session``: its connection to the registry stays open
+	between calls instead of a new TCP and TLS handshake for each.
+	"""
 	settings = (
 		frappe.db.get_value(
 			SETTINGS, SETTINGS, ["farmer_registry_domain", "farmer_registry_form_register_id"], as_dict=True
@@ -68,6 +74,7 @@ def client_from_settings(token: str, csrf_token: str) -> FarmerRegistryClient:
 		csrf_token=csrf_token,
 		sender_app=frappe.conf.get("farmer_registry_sender_app") or DEFAULT_SENDER_APP,
 		timeout=int(frappe.conf.get("farmer_registry_timeout_seconds") or 20),
+		session=session,
 	)
 
 
@@ -111,6 +118,7 @@ class FarmerRegistryClient:
 		csrf_token: str,
 		sender_app: str = DEFAULT_SENDER_APP,
 		timeout: int = 20,
+		session: requests.Session | None = None,
 	):
 		self.base_url = base_url.rstrip("/")
 		self.register_id = register_id
@@ -118,6 +126,7 @@ class FarmerRegistryClient:
 		self.csrf_token = csrf_token
 		self.sender_app = sender_app
 		self.timeout = timeout
+		self.session = session
 
 	def search_in_a_register(
 		self,
@@ -173,7 +182,7 @@ class FarmerRegistryClient:
 		# Double submit: a server-to-server call has no browser cookie, so the CSRF value
 		# goes in the header and, with the same value, in the cookie.
 		try:
-			response = requests.post(
+			response = (self.session or requests).post(
 				url,
 				headers={
 					"Authorization": f"Bearer {self.token}",

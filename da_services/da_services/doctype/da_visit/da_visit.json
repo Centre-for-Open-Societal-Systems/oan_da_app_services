@@ -24,6 +24,7 @@
   "sec_plan",
   "source",
   "notify_farmer_sms",
+  "farmer_mobile",
   "farmer_confirmation",
   "confirmation_note",
   "col_plan",
@@ -188,6 +189,12 @@
    "fieldname": "notify_farmer_sms",
    "fieldtype": "Check",
    "label": "Notify Farmer by SMS"
+  },
+  {
+   "description": "Farmer mobile snapshot from the FE. Required when notify_farmer_sms is set.",
+   "fieldname": "farmer_mobile",
+   "fieldtype": "Data",
+   "label": "Farmer Mobile"
   },
   {
    "default": "Unknown",
