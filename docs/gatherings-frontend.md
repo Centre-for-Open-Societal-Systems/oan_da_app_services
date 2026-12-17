@@ -27,10 +27,10 @@ Do not hardcode fixture farmers or invent kebele codes in the page.
 | Purpose / notes | `purpose` | Optional |
 | Date + time | `scheduled_at` or `date` + `time` | Site-local |
 | Venue | `location.name` | **Required.** Editable. |
-| Landmark | `location.landmark` | Optional; appended to SMS when set |
-| Map pin | `location.lat`, `location.lng` | Optional; **not** sent in SMS |
+| Landmark | `location.landmark` | Optional |
+| Map pin | `location.lat`, `location.lng` | Optional; included in SMS only when both are set |
 | Selected farmers | `farmers[]` | 1–20; each needs `farmer_id`, `farmer_name`, `phone` |
-| Notify by SMS | `notify_farmers_sms` | Default true |
+| Notify by SMS | `notify_farmers_sms` | **Required** true/false (no silent default) |
 | Idempotency | `client_op_id` | Optional UUID per create |
 | Address / Region / Zone / Woreda / Kebele | — | **Do not send.** Read-only on response after stamp. |
 

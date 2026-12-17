@@ -43,6 +43,7 @@ Required from the frontend:
 | `scheduled_at` **or** `date` (+ optional `time`, default `09:00`) | Site-local datetime |
 | `location.name` | **Venue** (editable). Required. |
 | `farmers` | List of 1–20 objects: `farmer_id`, `farmer_name`, `phone` — **all required** from FE |
+| `notify_farmers_sms` | **Required** boolean (`true` / `false`). Omit → 400. |
 
 Optional client location: `location.landmark`, `location.lat` / `location.lng` (map only).
 
@@ -51,8 +52,7 @@ Optional client location: `location.landmark`, `location.lat` / `location.lng` (
 `DA Kebele Assignment` via `ancestors_of_kebele`. Composed `address` =
 `Venue, Kebele, Woreda, Zone, Region` (display names when available).
 
-Also optional: `purpose`, `notify_farmers_sms` (default true), `client_op_id`,
-`da_id` (legacy/envelope only).
+Also optional: `purpose`, `client_op_id`, `da_id` (legacy/envelope only).
 
 Product rules (service / DocType):
 
@@ -65,11 +65,18 @@ Product rules (service / DocType):
 
 ### SMS (v1)
 
-When `notify_farmers_sms` is true, the service builds a human-readable message
-(title, date, time, composed address, optional landmark — **no coordinates**),
-writes one SMS log row per attendee (`Queued`), and enqueues `deliver_gathering_sms`
-after commit. The gateway is **not wired**; the job is a no-op until provider
-credentials exist. The HTTP request never blocks on send.
+When `notify_farmers_sms` is true, the service builds a short invite message
+(DA display name, date, time; **Venue** from `location_name` or composed `address` when
+venue is empty; **Coordinates** only when both lat and lng are present), writes one SMS
+log row per attendee, and calls `queue_sms` in the create request (`purpose=transactional`,
+`source_reference` = log name). Messaging owns outbox dispatch (no DA delivery job).
+Valid numbers stay `Queued` with `provider_ref` set; invalid numbers or a failed queue mark
+the row `Skipped`. Create never fails on SMS.
+
+Template:
+
+`Dear Farmer, you are invited to a gathering organized by {DA Name} on {Date} at {Time}.`
+optional ` Venue: {Location}.` optional ` Coordinates: {Latitude}, {Longitude}.`
 
 ### Example body
 

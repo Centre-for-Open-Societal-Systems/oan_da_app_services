@@ -11,8 +11,9 @@ Plan requires FE ``user`` (User Link) and ``farmers[]`` with ``farmer_id``,
 legacy/envelope only; the row uses ``User.username``. Location client
 inputs are venue (``location.name``), ``landmark``, lat/lng only — address +
 region/zone/woreda/kebele are stamped read-only from the DA's Effective Kebele
-Assignment. ``notify_farmers_sms`` records intent and writes SMS log rows; the
-gateway is not wired yet.
+Assignment. ``notify_farmers_sms`` is required (true/false). When true, SMS log
+rows are written and delivery is queued after commit via ``oan_messaging_service``;
+create never blocks on send.
 
 Datetimes: site-local time (System Settings), ISO 8601 without offset.
 
@@ -33,6 +34,7 @@ from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
 from da_services.services import gatherings as gatherings_service
+from da_services.utils.parsers import require_bool
 
 PLAN_FIELDS = (
 	"title",
@@ -83,12 +85,6 @@ def _parse_scheduled_at(fields: dict):
 	return None
 
 
-def _truthy(value) -> bool:
-	if value is None:
-		return True
-	return str(value).lower() in ("1", "true", "yes", "on")
-
-
 @route("/gatherings", methods=("POST",), status=201, summary="Plan a gathering")
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
@@ -100,7 +96,7 @@ def plan(**kwargs):
 		scheduled_at=_parse_scheduled_at(fields),
 		location=fields.get("location") or None,
 		farmers=fields.get("farmers"),
-		notify_farmers_sms=_truthy(fields.get("notify_farmers_sms")),
+		notify_farmers_sms=require_bool(fields.get("notify_farmers_sms"), "notify_farmers_sms"),
 		user=(fields.get("user") or "").strip(),
 		da_id=fields.get("da_id"),
 		client_op_id=fields.get("client_op_id") or None,

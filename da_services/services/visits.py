@@ -14,7 +14,9 @@ from io import BytesIO
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime, getdate, now_datetime
+from frappe.utils import cint, format_datetime, get_datetime, getdate, now_datetime
+from oan_messaging_service.api import queue_sms
+from oan_messaging_service.sms import clean_mobile
 from PIL import Image
 from pypdf import PdfReader
 
@@ -32,7 +34,8 @@ from da_services.services import constants as C
 from da_services.services import storage
 from da_services.services import visit_specializations as spec_svc
 from da_services.services.notifications import notify_da
-from da_services.services.utils import STORAGE_SETTINGS_DOCTYPE
+from da_services.services.utils import STORAGE_SETTINGS_DOCTYPE, user_full_names
+from da_services.utils.parsers import require_bool
 
 # Hourly Planned → Missed sweep: bound work per scheduler tick.
 _MISSED_JOB_BATCH = 100
@@ -59,6 +62,8 @@ FIELDS = [
 	"priority",
 	"priority_reason",
 	"source",
+	"notify_farmer_sms",
+	"farmer_mobile",
 	"farmer_confirmation",
 	"confirmation_note",
 	"plot_ref",
@@ -196,6 +201,13 @@ def _check_specialization_conflict(farmer_id: str, new_specializations: list[str
 	return None
 
 
+def _visit_sms_text(*, da_name: str, scheduled_at) -> str:
+	scheduled = get_datetime(scheduled_at) if scheduled_at else None
+	schedule_date = format_datetime(scheduled, "yyyy-MM-dd") if scheduled else ""
+	schedule_time = format_datetime(scheduled, "HH:mm") if scheduled else ""
+	return f"Dear Farmer, your DA {da_name} will visit you on {schedule_date} at {schedule_time}."
+
+
 def plan_visit(
 	*,
 	farmer_id: str,
@@ -209,6 +221,7 @@ def plan_visit(
 	plot_ref: str | None = None,
 	location: dict | None = None,
 	notify_farmer_sms: bool = False,
+	farmer_mobile: str | None = None,
 	advisory_qa: list[dict] | None = None,
 	user: str | None = None,
 	da_id: str | None = None,
@@ -219,6 +232,7 @@ def plan_visit(
 	No role / scope / permission helpers here — Frappe DocType Role permissions + User Permissions own access.
 	``da_id`` is optional (DocType ``fetch_from: user.username`` when present). Body ``da_id`` is
 	legacy/envelope only. ``farmer_name`` is an FE snapshot (required DocType field); no registry lookup.
+	``notify_farmer_sms`` must be an explicit bool from the API; ``farmer_mobile`` is required when true.
 	"""
 	if not farmer_id:
 		frappe.throw(_("farmer_id is required."), frappe.ValidationError)
@@ -231,6 +245,15 @@ def plan_visit(
 	if not user:
 		frappe.throw(_("user is required."), frappe.ValidationError)
 	# ``da_id`` kept for API/batch envelope compatibility; optional on the row.
+
+	farmer_mobile = (farmer_mobile or "").strip() or None
+	if notify_farmer_sms:
+		if not farmer_mobile:
+			frappe.throw(
+				_("farmer_mobile is required when notify_farmer_sms is true."), frappe.ValidationError
+			)
+		if not clean_mobile(farmer_mobile):
+			frappe.throw(_("farmer_mobile is not a valid mobile number."), frappe.ValidationError)
 
 	if client_op_id:
 		existing = frappe.db.get_value("DA Visit", {"client_op_id": client_op_id}, "name")
@@ -270,6 +293,7 @@ def plan_visit(
 			"location_lat": location.get("lat"),
 			"location_lng": location.get("lng"),
 			"notify_farmer_sms": 1 if notify_farmer_sms else 0,
+			"farmer_mobile": farmer_mobile,
 			"source": "Planned",
 			"client_op_id": client_op_id,
 		}
@@ -284,6 +308,20 @@ def plan_visit(
 
 	spec_svc.set_visit_specializations(doc, new_specializations)
 	doc.insert()
+
+	if notify_farmer_sms and farmer_mobile:
+		# Messaging owns outbox insert + after-commit dispatch; queue_sms never raises.
+		da_name = user_full_names({doc.user}).get(doc.user) or doc.user or "DA"
+		queue_sms(
+			recipient=farmer_mobile,
+			text=_visit_sms_text(da_name=da_name, scheduled_at=doc.scheduled_at),
+			purpose="transactional",
+			source_reference=doc.name,
+			reference_doctype="DA Visit",
+			reference_name=doc.name,
+			event="visit.planned.sms",
+		)
+
 	return serialize(doc)
 
 
@@ -343,7 +381,8 @@ def plan_visits_batch(
 					priority_reason=item.get("priority_reason"),
 					plot_ref=item.get("plot_ref"),
 					location=item.get("location") or None,
-					notify_farmer_sms=bool(item.get("notify_farmer_sms")),
+					notify_farmer_sms=require_bool(item.get("notify_farmer_sms"), "notify_farmer_sms"),
+					farmer_mobile=(item.get("farmer_mobile") or "").strip() or None,
 					advisory_qa=item.get("advisory_qa") or None,
 					user=(item.get("user") or envelope_user or "").strip(),
 					da_id=item.get("da_id") or da_id,

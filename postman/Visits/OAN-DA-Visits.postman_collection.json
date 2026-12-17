@@ -444,7 +444,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/visits",
-            "description": "POST /visits — plan a visit (201).\n\n### Body fields\n| Field | Required | Notes |\n| --- | --- | --- |\n| farmer_id | yes | FR-… or registry id; **not** verified against Farmer Registry today |\n| farmer_name | yes | FE display-name snapshot; required DocType field; no registry lookup |\n| user | yes | Frappe User name (email) for the assigned DA; da_id is fetched from User.da_registry_id. No session-user fallback |\n| scheduled_at | yes* | Site-local datetime; *or* use date + time |\n| date, time | alt | Form style; time defaults to 09:00 |\n| visit_type | no | Crop Survey / Livestock Survey / Services / Advisory / Follow-up (default Crop Survey) |\n| purpose | no | |\n| duration_min | no | default 45 |\n| priority | no | Low / Medium / High (default Medium) |\n| priority_reason | no | |\n| plot_ref | no | |\n| location | no | { lat, lng } |\n| notify_farmer_sms | no | recorded; SMS gateway not yet wired |\n| advisory_qa | no | Advisory visits only: [{ question, answer }] |\n| da_id | Supervisor | when Supervisor plans for a DA; DA self-plans omit or own id |\n| client_op_id | no | idempotency — same key returns existing visit |\n\nCreate allowed by DA Visit DocType permissions (DA / Supervisor / Admin).\n\nSet `user` in the environment (often same as `usr` for DA self-plan). Omitting `user` → validation error.\n\nStores visit_id from response `data.name`."
+            "description": "POST /visits — plan a visit (201).\n\n### Body fields\n| Field | Required | Notes |\n| --- | --- | --- |\n| farmer_id | yes | FR-… or registry id; **not** verified against Farmer Registry today |\n| farmer_name | yes | FE display-name snapshot; required DocType field; no registry lookup |\n| user | yes | Frappe User name (email) for the assigned DA; da_id is fetched from User.da_registry_id. No session-user fallback |\n| scheduled_at | yes* | Site-local datetime; *or* use date + time |\n| date, time | alt | Form style; time defaults to 09:00 |\n| visit_type | no | Crop Survey / Livestock Survey / Services / Advisory / Follow-up (default Crop Survey) |\n| purpose | no | |\n| duration_min | no | default 45 |\n| priority | no | Low / Medium / High (default Medium) |\n| priority_reason | no | |\n| plot_ref | no | |\n| location | no | { lat, lng } |\n| notify_farmer_sms | yes | required true/false; queue_sms in create request |\n| farmer_mobile | when SMS | required when notify_farmer_sms is true |\n| advisory_qa | no | Advisory visits only: [{ question, answer }] |\n| da_id | Supervisor | when Supervisor plans for a DA; DA self-plans omit or own id |\n| client_op_id | no | idempotency — same key returns existing visit |\n\nCreate allowed by DA Visit DocType permissions (DA / Supervisor / Admin).\n\nSet `user` in the environment (often same as `usr` for DA self-plan). Omitting `user` → validation error.\n\nStores visit_id from response `data.name`."
           },
           "response": [
             {
@@ -533,7 +533,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"farmer_id\": \"{{adv_farmer_id}}\",\n  \"farmer_name\": \"Advisory Postman Farmer\",\n  \"user\": \"{{user}}\",\n  \"date\": \"{{visit_date}}\",\n  \"time\": \"10:00\",\n  \"visit_type\": \"Advisory\",\n  \"purpose\": \"Advisory Q&A on fertilizer timing\",\n  \"duration_min\": 30,\n  \"priority\": \"High\",\n  \"priority_reason\": \"Overdue advisory\",\n  \"notify_farmer_sms\": true,\n  \"advisory_qa\": [\n    {\n      \"question\": \"When should top-dressing be applied?\",\n      \"answer\": \"At tillering, if moisture is adequate.\"\n    }\n  ],\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"farmer_id\": \"{{adv_farmer_id}}\",\n  \"farmer_name\": \"Advisory Postman Farmer\",\n  \"user\": \"{{user}}\",\n  \"date\": \"{{visit_date}}\",\n  \"time\": \"10:00\",\n  \"visit_type\": \"Advisory\",\n  \"purpose\": \"Advisory Q&A on fertilizer timing\",\n  \"duration_min\": 30,\n  \"priority\": \"High\",\n  \"priority_reason\": \"Overdue advisory\",\n  \"notify_farmer_sms\": true,\n  \"farmer_mobile\": \"0911234567\",\n  \"advisory_qa\": [\n    {\n      \"question\": \"When should top-dressing be applied?\",\n      \"answer\": \"At tillering, if moisture is adequate.\"\n    }\n  ],\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -591,7 +591,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user\": \"{{user}}\",\n  \"visits\": [\n    {\n      \"farmer_id\": \"{{batch_farmer_id}}\",\n      \"farmer_name\": \"Batch Postman Farmer\",\n      \"date\": \"{{visit_date}}\",\n      \"time\": \"11:00\",\n      \"visit_type\": \"Crop Survey\",\n      \"purpose\": \"Batch plan item\",\n      \"duration_min\": 45,\n      \"priority\": \"Medium\",\n      \"client_op_id\": \"{{client_op_id}}-a\"\n    }\n  ]\n}",
+              "raw": "{\n  \"user\": \"{{user}}\",\n  \"visits\": [\n    {\n      \"farmer_id\": \"{{batch_farmer_id}}\",\n      \"farmer_name\": \"Batch Postman Farmer\",\n      \"date\": \"{{visit_date}}\",\n      \"time\": \"11:00\",\n      \"visit_type\": \"Crop Survey\",\n      \"purpose\": \"Batch plan item\",\n      \"duration_min\": 45,\n      \"priority\": \"Medium\",\n      \"notify_farmer_sms\": false,\n      \"client_op_id\": \"{{client_op_id}}-a\"\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1376,6 +1376,7 @@
                   "  date: day,",
                   "  time: \"16:00\",",
                   "  purpose: \"Disposable cancel sample\",",
+                  "  notify_farmer_sms: false,",
                   "  client_op_id: \"cancel-src-\" + Date.now()",
                   "};",
                   "pm.sendRequest({",
