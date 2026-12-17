@@ -66,6 +66,17 @@ def _unpublished_visible(row, owners: set[str] | None) -> bool:
 	return row.status == "Published" or owners is None or row.owner in owners
 
 
+def add_can_archive(doctype: str, items: list[dict]) -> list[dict]:
+	"""Give each item (which already has ``owner``) ``can_archive``: the caller is a writer of
+	``doctype`` and the item's owner is one ``unpublished_owners`` allows (always true for a
+	writer it does not limit). A reader gets false."""
+	writer = is_writer(doctype)
+	owners = unpublished_owners() if writer else None
+	for item in items:
+		item["can_archive"] = writer and (owners is None or item.get("owner") in owners)
+	return items
+
+
 def clamp_page(limit, start) -> tuple[int, int]:
 	try:
 		limit, start = int(limit), int(start)

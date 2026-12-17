@@ -73,6 +73,12 @@ Who sees which status:
 This applies to the lists (`status` only narrows them further), to `GET` by id (an item the caller may not see
 is 404) and to `PATCH`, which loads the item the same way.
 
+With `status=Published`, every row of `GET /knowledge-base/articles` and `GET /knowledge-base/videos` also has
+`can_archive` (boolean): `true` when the caller is a writer and the item's `owner` is one their User Permissions on
+`User` allow (themselves and their DA Hierarchy team; every owner for a writer with no User Permission on `User`,
+and for Administrator). A reader always gets `false`. Without `status=Published` the field is not sent. It is a
+hint for the UI: `PATCH` itself does not check it.
+
 Every article and video in `GET` (list and by id), and in the create / update responses, also says who created
 it and who last changed it, and when:
 

@@ -410,6 +410,46 @@ class TestKnowledgeBase(IntegrationTestCase):
 		upd = article_api.update_article(created[("article", WRITER, "Draft")], summary="x")
 		self.assertEqual(_code(upd), "NOT_FOUND")
 
+	def test_published_list_says_who_may_archive_each_item(self):
+		from frappe.permissions import add_user_permission
+
+		created = {}
+		for user in (WRITER, EXECUTIVE, SUPERVISOR):
+			frappe.set_user(user)
+			for kind, make in (("article", _article), ("video", _video)):
+				created[(kind, user)] = make(title=f"{TAG} {user} pub", status="Published")["data"]["name"]
+		frappe.set_user("Administrator")
+		for allowed in (SUPERVISOR, EXECUTIVE):  # the Supervisor's team
+			add_user_permission("User", allowed, SUPERVISOR, ignore_permissions=True)
+		_commit()
+
+		for kind, list_items in (("article", article_api.list_articles), ("video", video_api.list_videos)):
+			ours = {created[(kind, u)]: u for u in (WRITER, EXECUTIVE, SUPERVISOR)}
+
+			def flags(user, kind=kind, list_items=list_items, ours=ours, **query):
+				frappe.set_user(user)
+				rows = list_items(search=TAG, limit=100, **query)["data"]
+				return {r["name"]: r.get("can_archive") for r in rows if r["name"] in ours}
+
+			# Supervisor: their own and their team's items, not another writer's
+			self.assertEqual(
+				flags(SUPERVISOR, status="Published"),
+				{
+					created[(kind, WRITER)]: False,
+					created[(kind, EXECUTIVE)]: True,
+					created[(kind, SUPERVISOR)]: True,
+				},
+				kind,
+			)
+			# A writer with no User Permission on User may archive every item
+			self.assertEqual(set(flags(WRITER, status="Published").values()), {True}, kind)
+			# A reader may archive nothing
+			reader = flags(READER_W01, status="Published")
+			self.assertTrue(reader, kind)
+			self.assertEqual(set(reader.values()), {False}, kind)
+			# Without status=Published the flag is not sent
+			self.assertEqual(set(flags(SUPERVISOR).values()), {None}, kind)
+
 	def test_unknown_item_is_not_found(self):
 		frappe.set_user(WRITER)
 		self.assertEqual(_code(article_api.get_article("KB-ART-NOPE")), "NOT_FOUND")

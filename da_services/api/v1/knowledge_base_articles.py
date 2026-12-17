@@ -99,7 +99,10 @@ def list_articles(category=None, source=None, status=None, language=None, search
 			item["title"] = chosen.title or item["title"]
 			item["summary"] = chosen.summary or item["summary"]
 		data.append(item)
-	return success_response(data=common.add_audit(data), meta=meta)
+	data = common.add_audit(data)
+	if status == "Published":
+		data = common.add_can_archive(DOCTYPE, data)
+	return success_response(data=data, meta=meta)
 
 
 @route(f"{BASE}/<article_id>", methods=("GET",), summary="One knowledge-base article")

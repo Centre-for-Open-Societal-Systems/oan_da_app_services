@@ -70,7 +70,10 @@ def list_videos(category=None, source=None, status=None, search=None, limit=20, 
 		limit=limit,
 		start=start,
 	)
-	return success_response(data=common.add_audit([dict(r) for r in rows]), meta=meta)
+	data = common.add_audit([dict(r) for r in rows])
+	if status == "Published":
+		data = common.add_can_archive(DOCTYPE, data)
+	return success_response(data=data, meta=meta)
 
 
 @route(f"{BASE}/<video_id>", methods=("GET",), summary="One knowledge-base video")
