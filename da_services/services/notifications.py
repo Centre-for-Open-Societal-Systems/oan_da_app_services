@@ -1,4 +1,4 @@
-﻿"""In-app notifications (data-model 5.10): the bell on the portal and mobile app.
+"""In-app notifications (data-model 5.10): the bell on the portal and mobile app.
 
 Other services call ``notify(...)`` (or ``notify_da(...)`` when they only know the DA-ID);
 the API reads a user's own rows. SMS / Telegram delivery is a later concern recorded on

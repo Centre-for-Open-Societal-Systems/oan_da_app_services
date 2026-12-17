@@ -1,4 +1,4 @@
-﻿"""v1 notifications: the bell list for the signed-in user (data-model 5.10, DA-196).
+"""v1 notifications: the bell list for the signed-in user (data-model 5.10, DA-196).
 
 GET  /api/v1/da-services/notifications?unread=1&limit=20&start=0
 POST /api/v1/da-services/notifications/<name>/read

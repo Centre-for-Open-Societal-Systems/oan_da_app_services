@@ -1,4 +1,4 @@
-﻿"""Broadcast notifications: Communications Officer -> DAs in a scope (T2)."""
+"""Broadcast notifications: Communications Officer -> DAs in a scope (T2)."""
 
 from io import BytesIO
 from types import SimpleNamespace
@@ -15,9 +15,8 @@ from da_services.api.v1 import notifications as api
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
 from da_services.services import broadcast_delivery as delivery
 from da_services.services import constants as C
-from da_services.services import geo
+from da_services.services import geo, storage
 from da_services.services import notifications as svc
-from da_services.services import storage
 from da_services.services.notifications import BroadcastEvidenceFile
 from da_services.tests.fixtures import as_user, ensure_geo_masters, insert_kebele_assignment
 
@@ -64,6 +63,7 @@ def _garage_patches(fake_client=None):
 		patch.object(storage, "_s3_client", return_value=fake_client),
 		patch("da_services.services.visits._evidence_max_bytes", return_value=10 * 1024 * 1024),
 	)
+
 
 DA_W01 = "bc-da-w01@da.local"  # ET04 / ET04-W01
 DA_W02 = "bc-da-w02@da.local"  # ET04 / ET04-W02
