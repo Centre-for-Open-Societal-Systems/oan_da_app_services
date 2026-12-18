@@ -24,6 +24,7 @@ and unique, and the text fields follow their field length. A refused value is a
 | `title` | Data | Required, unique |
 | `short_desc` | Data | Optional |
 | `long_desc` | Long Text | Optional |
+| `eligibility_criteria` | Small Text | One criterion per line, at least one. Trimmed; blank and repeated lines are dropped. Empty only on a segment saved before the field existed |
 | `is_active` | Check | Default `1` |
 
 ## `GET /beneficiary-segments`
@@ -47,6 +48,7 @@ Body:
 | `title` | yes | Unique |
 | `short_desc` | no | |
 | `long_desc` | no | |
+| `eligibility_criteria` | yes | One criterion per line |
 | `is_active` | no | Default `true` |
 
 Response `201`:
@@ -54,14 +56,15 @@ Response `201`:
 ```json
 {
   "status": "success",
-  "data": { "name": "BS-00001", "title": "…", "short_desc": "…", "long_desc": "…", "is_active": 1 }
+  "data": { "name": "BS-00001", "title": "…", "short_desc": "…", "long_desc": "…",
+            "eligibility_criteria": "Attended the training\nFollows the practice", "is_active": 1 }
 }
 ```
 
 ## `PATCH /beneficiary-segments/{id}`
 
-Body: any of `title`, `short_desc`, `long_desc`, `is_active`. Only what is sent
-changes. A description sent as `""` is cleared. `{"is_active": false}` switches
+Body: any of `title`, `short_desc`, `long_desc`, `eligibility_criteria`, `is_active`. Only
+what is sent changes. A description sent as `""` is cleared; criteria, once set, cannot be. `{"is_active": false}` switches
 the segment off: it leaves the active list and its Farmer Beneficiaries stay as
 they are. The response is the same row shape as create.
 
@@ -80,6 +83,18 @@ Every row also has a mandatory **Farmer Name** (`farmer_name`, Data, trimmed): a
 or with only spaces, is refused from any path (`MandatoryError`, 400 through the API). Rows saved
 before the field existed have no name until they are next saved with one.
 
+### Eligibility criteria
+
+A farmer is added only with every criterion of the segment confirmed. The client shows
+`eligibility_criteria`, and sends that text back as the farmer's `confirmed_criteria` once each line is
+confirmed. The DocType checks it on a new row, and on a row moved to another segment, from any path:
+
+- a segment without criteria takes no farmers;
+- a text that is missing, or no longer the segment's current one, is refused.
+
+The text is kept on the row and cannot be changed later (`set_only_once`). With `user` and `creation`
+it is the record of who confirmed what, and when. It is empty on rows from before the field existed.
+
 ### `GET /farmer-beneficiaries`
 
 Query: optional exact-match filters `farmer_id`, `beneficiary_segment`, `region`, `zone`, `woreda`,
@@ -91,7 +106,8 @@ permissions and User Permissions decide which ones the caller sees.
   "success": true,
   "data": [{"name": "FB-00012", "user": "da@example.org", "farmer_id": "FR-125", "farmer_name": "Abebe Kebede",
             "region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01", "kebele": "ET04-W01-K01",
-            "beneficiary_segment": "BS-00001", "creation": "...", "modified": "..."}],
+            "beneficiary_segment": "BS-00001", "confirmed_criteria": "Attended the training\nFollows the practice",
+            "creation": "...", "modified": "..."}],
   "meta": {"total": 1, "limit": 100, "start": 0, "filters": {}}
 }
 ```
@@ -101,8 +117,8 @@ permissions and User Permissions decide which ones the caller sees.
 ```json
 {
   "farmers": [
-    {"farmer_id": "FR-125", "farmer_name": "Abebe Kebede"},
-    {"farmer_id": "FR-126", "farmer_name": "Almaz Tesfaye"}
+    {"farmer_id": "FR-125", "farmer_name": "Abebe Kebede", "confirmed_criteria": "Attended the training\nFollows the practice"},
+    {"farmer_id": "FR-126", "farmer_name": "Almaz Tesfaye", "confirmed_criteria": "Attended the training\nFollows the practice"}
   ],
   "region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01", "kebele": "ET04-W01-K01",
   "beneficiary_segment": "BS-00001"
@@ -111,6 +127,7 @@ permissions and User Permissions decide which ones the caller sees.
 
 - `farmers` (required): a list, or a JSON list string, of 1-500 objects. Each needs a non-blank
   `farmer_id` and `farmer_name`; both are trimmed, and a repeated `farmer_id` keeps its first entry.
+- `confirmed_criteria` (required): see [Eligibility criteria](#eligibility-criteria).
 - `region`, `zone`, `woreda`, `kebele`, `beneficiary_segment` (all required) are shared by every
   row; the segment must be active. `user` is the caller.
 - The former `farmer_ids` (ids without names) is refused with 400: send `farmers` instead.
@@ -123,8 +140,9 @@ permissions and User Permissions decide which ones the caller sees.
 | Case | Answer |
 | --- | --- |
 | Role without create / write on the DocType | 403 `PERMISSION_DENIED` |
-| Missing or blank `title` | 400 `VALIDATION_ERROR` |
+| Missing or blank `title` or `eligibility_criteria` | 400 `VALIDATION_ERROR` |
 | `title` already used by another segment | 400 `VALIDATION_ERROR` |
 | Text longer than the field allows | 400 `VALIDATION_ERROR` |
 | Unknown id on PATCH | 404 `NOT_FOUND` |
 | `POST /farmer-beneficiaries`: `farmers` missing or empty, an item without `farmer_id` or `farmer_name`, or the former `farmer_ids` | 400 `VALIDATION_ERROR` |
+| `POST /farmer-beneficiaries`: the segment has no criteria, or a farmer's `confirmed_criteria` is missing or not current | 400 `VALIDATION_ERROR` |

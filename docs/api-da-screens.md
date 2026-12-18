@@ -380,7 +380,8 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Rule editing | `PATCH /beneficiaries/segments/{code}` (Supervisor/Admin) | ours |
 
 **Built so far** (Model Farmers > Packages): `GET` / `POST /beneficiary-segments` and
-`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType. Contract:
+`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType, and adding farmers with the
+segment's eligibility criteria confirmed (`POST /farmer-beneficiaries`). Contract:
 [beneficiary-integration.md](beneficiary-integration.md).
 
 ### 2.12 My Teams (`/my-teams`)

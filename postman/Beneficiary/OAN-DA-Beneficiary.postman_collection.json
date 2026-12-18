@@ -190,7 +190,7 @@
                   "pm.test(\"Create returns 201\", function () { pm.response.to.have.status(201); });",
                   "const data = (pm.response.json() || {}).data || {};",
                   "pm.test(\"Returns the new segment, active\", function () {",
-                  "  pm.expect(data).to.have.all.keys(\"name\", \"title\", \"short_desc\", \"long_desc\", \"is_active\");",
+                  "  pm.expect(data).to.have.all.keys(\"name\", \"title\", \"short_desc\", \"long_desc\", \"eligibility_criteria\", \"is_active\");",
                   "  pm.expect(data.name).to.match(/^BS-/);",
                   "  pm.expect(data.is_active).to.eql(1);",
                   "});",
@@ -215,7 +215,7 @@
             "description": "POST /beneficiary-segments: creates a package (201). Allowed by the DocType's role permission.\n\n### Body\n| Field | Required | Notes |\n| --- | --- | --- |\n| title | yes | Unique |\n| short_desc | no | Short text |\n| long_desc | no | Free text |\n| is_active | no | Default true |\n\nThe id (`BS-00001`) is set by the backend and stored in `segment_id`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"{{segment_title}}\",\n  \"is_active\": true,\n  \"short_desc\": \"Row planting steps for Meher-season teff\",\n  \"long_desc\": \"Seed rate, row spacing, weeding and urea top-dressing steps.\"\n}",
+              "raw": "{\n  \"title\": \"{{segment_title}}\",\n  \"is_active\": true,\n  \"eligibility_criteria\": \"Attended the training\\nFollows the practice\",\n  \"short_desc\": \"Row planting steps for Meher-season teff\",\n  \"long_desc\": \"Seed rate, row spacing, weeding and urea top-dressing steps.\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -254,7 +254,7 @@
             "description": "Title is unique on the DocType: Frappe refuses a second segment with the same title, 400 VALIDATION_ERROR.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"{{segment_title}}\"\n}",
+              "raw": "{\n  \"title\": \"{{segment_title}}\",\n  \"eligibility_criteria\": \"Attended the training\\nFollows the practice\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -292,7 +292,44 @@
             "description": "title is required: 400 VALIDATION_ERROR.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"short_desc\": \"No title\"\n}",
+              "raw": "{\n  \"short_desc\": \"No title\",\n  \"eligibility_criteria\": \"Attended the training\\nFollows the practice\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create without eligibility criteria (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Missing criteria returns 400\", function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"{{segment_title}} no criteria\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -636,7 +673,7 @@
             "description": "POST /farmer-beneficiaries: one Farmer Beneficiary per farmer (201), all in the same segment and area; `user` is the caller. A farmer already in the segment is listed in `skipped`.\n\n### Body\n| Field | Required | Notes |\n| --- | --- | --- |\n| farmers | yes | 1-500 objects `{farmer_id, farmer_name}`, both non-blank; a repeated `farmer_id` keeps its first entry |\n| region, zone, woreda, kebele | yes | Shared by every row |\n| beneficiary_segment | yes | An active segment |\n\nThe former `farmer_ids` (ids without names) is refused with 400: every row needs a Farmer Name.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"farmers\": [\n    {\"farmer_id\": \"{{farmer_id}}\", \"farmer_name\": \"{{farmer_name}}\"}\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
+              "raw": "{\n  \"farmers\": [\n    {\"farmer_id\": \"{{farmer_id}}\", \"farmer_name\": \"{{farmer_name}}\", \"confirmed_criteria\": \"Attended the training\\nFollows the practice\"}\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -676,6 +713,44 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"farmers\": [\n    {\"farmer_id\": \"{{farmer_id}}\"}\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create without the criteria confirmed (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Says the criteria must be confirmed\", function () { pm.expect(pm.response.json().message).to.include(\"must be confirmed\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmers\": [\n    {\"farmer_id\": \"{{farmer_id}}-X\", \"farmer_name\": \"{{farmer_name}}\"}\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

@@ -20,6 +20,7 @@ from da_services.api.v1 import beneficiary as api
 from da_services.services import constants as C
 
 TAG = "BENTEST"
+CRITERIA = "Attended the training\nFollows the practice"
 DA_W01 = "bentest-da-w01@da.local"
 DA_W02 = "bentest-da-w02@da.local"
 EXEC = "bentest-exec@da.local"
@@ -73,6 +74,7 @@ def _segment(title, short_desc="", is_active=1):
 				"doctype": "Beneficiary Segment",
 				"title": f"{TAG} {title}",
 				"short_desc": short_desc,
+				"eligibility_criteria": CRITERIA,
 				"is_active": is_active,
 			}
 		)
@@ -89,6 +91,7 @@ def _beneficiary(farmer_id, segment, loc, farmer_name="Test Farmer"):
 			"farmer_id": f"{TAG}-{farmer_id}",
 			"farmer_name": farmer_name,
 			"beneficiary_segment": segment,
+			"confirmed_criteria": CRITERIA,
 			**loc,
 		}
 	).insert(ignore_permissions=True)
@@ -96,7 +99,9 @@ def _beneficiary(farmer_id, segment, loc, farmer_name="Test Farmer"):
 
 def _farmers(*ids):
 	"""The ``farmers`` body of POST /farmer-beneficiaries for these short ids."""
-	return [{"farmer_id": f"{TAG}-{i}", "farmer_name": f"Farmer {i}"} for i in ids]
+	return [
+		{"farmer_id": f"{TAG}-{i}", "farmer_name": f"Farmer {i}", "confirmed_criteria": CRITERIA} for i in ids
+	]
 
 
 def _code(response: dict):
@@ -156,10 +161,18 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 
 	def test_admin_creates_an_active_segment_by_default(self):
 		frappe.set_user(ADMIN)
-		res = api.create_beneficiary_segment(title=f"  {TAG} New  ", short_desc=" teff ", long_desc=" rows ")
+		res = api.create_beneficiary_segment(
+			title=f"  {TAG} New  ",
+			short_desc=" teff ",
+			long_desc=" rows ",
+			eligibility_criteria=" Attended the training \n\nFollows the practice\nAttended the training",
+		)
 		self.assertEqual(_code(res), "ok")
 		data = res["data"]
-		self.assertEqual(set(data), {"name", "title", "short_desc", "long_desc", "is_active"})
+		self.assertEqual(
+			set(data), {"name", "title", "short_desc", "long_desc", "eligibility_criteria", "is_active"}
+		)
+		self.assertEqual(data["eligibility_criteria"], CRITERIA)  # trimmed, no blank or repeated line
 		self.assertTrue(data["name"].startswith("BS-"))
 		self.assertEqual(
 			(data["title"], data["short_desc"], data["long_desc"], data["is_active"]),
@@ -171,7 +184,9 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 
 	def test_create_can_start_inactive(self):
 		frappe.set_user(ADMIN)
-		res = api.create_beneficiary_segment(title=f"{TAG} Later", is_active=False)
+		res = api.create_beneficiary_segment(
+			title=f"{TAG} Later", eligibility_criteria=CRITERIA, is_active=False
+		)
 		self.assertEqual(_code(res), "ok")
 		self.assertEqual(res["data"]["is_active"], 0)
 		self.assertNotIn(
@@ -186,9 +201,11 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 			{"title": f"{TAG} " + "x" * 140},
 			{"title": f"{TAG} Alpha"},  # taken by setUp
 			{"title": f"{TAG} Ok", "short_desc": "y" * 141},
+			{"title": f"{TAG} Ok", "eligibility_criteria": " \n "},
 		):
 			with self.subTest(**kwargs):
-				self.assertEqual(_code(api.create_beneficiary_segment(**kwargs)), "VALIDATION_ERROR")
+				res = api.create_beneficiary_segment(**{"eligibility_criteria": CRITERIA, **kwargs})
+				self.assertEqual(_code(res), "VALIDATION_ERROR")
 		frappe.set_user("Administrator")
 		self.assertFalse(frappe.db.exists("Beneficiary Segment", {"title": f"{TAG} Ok"}))
 
@@ -240,6 +257,7 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 			{"title": "  "},
 			{"title": f"{TAG} Beta"},  # another segment's title
 			{"short_desc": "y" * 141},
+			{"eligibility_criteria": " "},
 		):
 			with self.subTest(**kwargs):
 				self.assertEqual(
@@ -275,7 +293,9 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		names = {r["name"] for r in res["data"]}
 		self.assertEqual(names, {self.seg_a, self.seg_b})
 		self.assertEqual(res["meta"]["total"], 2)
-		self.assertEqual(set(res["data"][0]), {"name", "title", "short_desc", "long_desc"})
+		self.assertEqual(
+			set(res["data"][0]), {"name", "title", "short_desc", "long_desc", "eligibility_criteria"}
+		)
 
 	def test_segments_search_matches_title_and_short_desc(self):
 		by_title = api.list_beneficiary_segments(search=f"{TAG} Beta")
@@ -402,7 +422,7 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 
 	def test_create_trims_and_keeps_the_first_entry_of_a_repeated_id(self):
 		farmers = [
-			{"farmer_id": f"{TAG}-N1", "farmer_name": "  First  "},
+			{"farmer_id": f"{TAG}-N1", "farmer_name": "  First  ", "confirmed_criteria": CRITERIA},
 			{"farmer_id": f" {TAG}-N1 ", "farmer_name": "Second"},
 			*_farmers("N2"),
 		]
@@ -472,6 +492,13 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 			[{"farmer_id": f"{TAG}-N1", "farmer_name": 7}],
 			[{"farmer_name": "No id"}],
 			[{"farmer_id": "  ", "farmer_name": "Blank id"}],
+			[
+				{
+					"farmer_id": f"{TAG}-N1",
+					"farmer_name": "N1",
+					"confirmed_criteria": ["Attended the training"],
+				}
+			],
 		)
 		for value in bad:
 			with self.subTest(farmers=value):
@@ -517,6 +544,38 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		res = self._create(_farmers("N1", "X" * 200))
 		self.assertNotEqual(_code(res), "ok")
 		self.assertFalse(self._exists("N1"))
+
+	# -- Eligibility criteria -------------------------------------------------------------
+
+	def test_create_needs_every_current_criterion_confirmed(self):
+		for confirmed in (None, "", "Attended the training", "An older text\nFollows the practice"):
+			with self.subTest(confirmed=confirmed):
+				farmers = [*_farmers("N1"), {**_farmers("N2")[0], "confirmed_criteria": confirmed}]
+				res = self._create(farmers)
+				self.assertEqual(_code(res), "VALIDATION_ERROR")
+				self.assertIn(f"{TAG}-N2", res["message"])
+				self.assertFalse(self._exists("N1"))
+
+	def test_a_segment_from_before_the_criteria_takes_no_farmers_but_can_be_switched(self):
+		frappe.db.set_value("Beneficiary Segment", self.seg_b, "eligibility_criteria", None)
+		_commit()
+		res = self._create(_farmers("N1"))
+		self.assertEqual(_code(res), "VALIDATION_ERROR")
+		self.assertIn("no eligibility criteria", res["message"])
+		self.assertEqual(_code(api.update_beneficiary_segment(self.seg_b, is_active=False)), "ok")
+
+	def test_the_confirmed_criteria_stay_as_they_were_confirmed(self):
+		name = self._create(_farmers("N1"))["data"]["created"][0]["name"]
+		self.assertEqual(
+			_code(api.update_beneficiary_segment(self.seg_b, eligibility_criteria="A new rule")), "ok"
+		)
+		listed = api.list_farmer_beneficiaries(farmer_id=f"{TAG}-N1")["data"]
+		self.assertEqual([r["confirmed_criteria"] for r in listed], [CRITERIA])
+		doc = frappe.get_doc("Farmer Beneficiary", name)
+		doc.save()  # an existing row is not asked for the new criteria
+		doc.confirmed_criteria = "A new rule"
+		with self.assertRaises(frappe.CannotChangeConstantError):
+			doc.save()
 
 	def test_create_needs_create_permission(self):
 		frappe.set_user(EXEC)

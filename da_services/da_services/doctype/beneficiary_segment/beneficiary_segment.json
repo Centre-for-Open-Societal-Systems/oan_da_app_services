@@ -10,7 +10,8 @@
   "title",
   "is_active",
   "short_desc",
-  "long_desc"
+  "long_desc",
+  "eligibility_criteria"
  ],
  "fields": [
   {
@@ -32,6 +33,12 @@
    "label": "Long Description"
   },
   {
+   "description": "One criterion per line. Each one must be confirmed before a farmer is added to this segment.",
+   "fieldname": "eligibility_criteria",
+   "fieldtype": "Small Text",
+   "label": "Eligibility Criteria"
+  },
+  {
    "default": "1",
    "fieldname": "is_active",
    "fieldtype": "Check",
@@ -41,7 +48,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-20 22:01:14.717498",
+ "modified": "2026-12-17 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "Beneficiary Segment",

@@ -1,8 +1,9 @@
 """v1: Beneficiary Segment list / create / update and Farmer Beneficiary get / create.
 
 GET   /api/v1/da-services/beneficiary-segments?search=&limit=100&start=0&get_count=&include_inactive=
-POST  /api/v1/da-services/beneficiary-segments        {"title", "short_desc"?, "long_desc"?, "is_active"?}
-PATCH /api/v1/da-services/beneficiary-segments/{id}   any of {"title", "short_desc", "long_desc", "is_active"}
+POST  /api/v1/da-services/beneficiary-segments        {"title", "eligibility_criteria", "short_desc"?, "long_desc"?,
+                                                       "is_active"?}
+PATCH /api/v1/da-services/beneficiary-segments/{id}   any of the fields of POST
 
 The list returns the active (``is_active = 1``) Beneficiary Segment rows, newest first. ``search`` matches title or
 short description. ``get_count=true`` adds each segment's Farmer Beneficiary count. ``include_inactive=true`` adds the
@@ -23,9 +24,9 @@ from da_services.api.v1.common import request_fields, truthy
 from da_services.utils.permissions import require_permission
 
 DOCTYPE = "Beneficiary Segment"
-FIELDS = ["name", "title", "short_desc", "long_desc"]
+FIELDS = ["name", "title", "short_desc", "long_desc", "eligibility_criteria"]
 # What a create / update body may carry.
-SEGMENT_INPUT = ("title", "short_desc", "long_desc", "is_active")
+SEGMENT_INPUT = ("title", "short_desc", "long_desc", "eligibility_criteria", "is_active")
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 
@@ -54,7 +55,8 @@ def list_beneficiary_segments(search=None, limit=None, start=None, get_count=Non
 	Returns:
 	    {
 	        "success": true,
-	        "data": [{"name", "title", "short_desc", "long_desc", "is_active"?, "farmer_beneficiary_count"?}],
+	        "data": [{"name", "title", "short_desc", "long_desc", "eligibility_criteria", "is_active"?,
+	                  "farmer_beneficiary_count"?}],
 	        "meta": {"total", "limit", "start", "search", "get_count", "include_inactive"}
 	    }
 	"""
@@ -134,11 +136,12 @@ def _segment_row(doc) -> dict:
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def create_beneficiary_segment(**kwargs):
-	"""Body: {"title" (required, unique), "short_desc", "long_desc", "is_active" (default true)}.
+	"""Body: {"title" (required, unique), "eligibility_criteria" (required, one criterion per line),
+	"short_desc", "long_desc", "is_active" (default true)}.
 	The id ("BS-00001") is set here. Who may create is the DocType's role permission.
 
 	Returns:
-	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "is_active"}}
+	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "eligibility_criteria", "is_active"}}
 	"""
 	require_permission(DOCTYPE, "create")
 	doc = frappe.new_doc(DOCTYPE)
@@ -151,13 +154,13 @@ def create_beneficiary_segment(**kwargs):
 @frappe.whitelist(methods=["PATCH", "POST"])
 @handle_api_errors
 def update_beneficiary_segment(segment_id: str, **kwargs):
-	"""Body: any of {"title", "short_desc", "long_desc", "is_active"}; only what is sent changes, and
-	a description sent as "" is cleared. ``{"is_active": false}`` switches the segment off: it
-	leaves the active list, its Farmer Beneficiaries stay as they are. Who may update is the
-	DocType's role permission.
+	"""Body: any of {"title", "short_desc", "long_desc", "eligibility_criteria", "is_active"}; only what
+	is sent changes, and a description sent as "" is cleared (the criteria cannot be).
+	``{"is_active": false}`` switches the segment off: it leaves the active list, its Farmer
+	Beneficiaries stay as they are. Who may update is the DocType's role permission.
 
 	Returns:
-	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "is_active"}}
+	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "eligibility_criteria", "is_active"}}
 	"""
 	require_permission(DOCTYPE, "write")
 	doc = frappe.get_doc(DOCTYPE, segment_id)
@@ -188,8 +191,8 @@ def _farmer_beneficiary_counts(segments: list[str]) -> dict[str, int]:
 #
 # GET  /api/v1/da-services/farmer-beneficiaries?farmer_id=&beneficiary_segment=&region=&zone=&woreda=&kebele=&limit=&start=
 # POST /api/v1/da-services/farmer-beneficiaries
-#      {"farmers": [{"farmer_id", "farmer_name"}, ...], "region", "zone", "woreda", "kebele",
-#       "beneficiary_segment"}
+#      {"farmers": [{"farmer_id", "farmer_name", "confirmed_criteria"}, ...], "region", "zone",
+#       "woreda", "kebele", "beneficiary_segment"}
 #
 # Frappe's DocType permissions decide who may read and create.
 # ---------------------------------------------------------------------------
@@ -205,6 +208,7 @@ FB_FIELDS = [
 	"woreda",
 	"kebele",
 	"beneficiary_segment",
+	"confirmed_criteria",
 	"creation",
 	"modified",
 ]
@@ -225,7 +229,7 @@ def list_farmer_beneficiaries(**kwargs):
 	    {
 	        "success": true,
 	        "data": [{"name", "user", "farmer_id", "farmer_name", "region", "zone", "woreda", "kebele",
-	                  "beneficiary_segment", "creation", "modified"}],
+	                  "beneficiary_segment", "confirmed_criteria", "creation", "modified"}],
 	        "meta": {"total", "limit", "start", "filters"}
 	    }
 	"""
@@ -259,12 +263,14 @@ def list_farmer_beneficiaries(**kwargs):
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def create_farmer_beneficiary(**kwargs):
-	"""Body: {"farmers": [{"farmer_id": "FR-1", "farmer_name": "Abebe Kebede"}, ...], "region",
-	"zone", "woreda", "kebele", "beneficiary_segment"}, all required. One Farmer Beneficiary is
-	created per farmer, all with the same segment and location; ``user`` is the caller.
+	"""Body: {"farmers": [{"farmer_id": "FR-1", "farmer_name": "Abebe Kebede", "confirmed_criteria":
+	"..."}, ...], "region", "zone", "woreda", "kebele", "beneficiary_segment"}, all required. One Farmer
+	Beneficiary is created per farmer, all with the same segment and location; ``user`` is the caller.
 
 	- ``farmers`` is a list (or a JSON list string) of 1-500 objects, each with a non-blank
 	  ``farmer_id`` and ``farmer_name``; a repeated ``farmer_id`` keeps its first entry.
+	- ``confirmed_criteria`` is the segment's ``eligibility_criteria`` as it was shown and confirmed for
+	  that farmer. The DocType refuses a row where it is missing or no longer current.
 	- The former ``farmer_ids`` (ids without names) is refused: every row needs a Farmer Name.
 	- The segment must be active.
 	- A farmer already in the segment is skipped and listed in ``skipped``.
@@ -315,7 +321,7 @@ def create_farmer_beneficiary(**kwargs):
 				"doctype": FB_DOCTYPE,
 				"user": frappe.session.user,
 				"farmer_id": farmer_id,
-				"farmer_name": farmers[farmer_id],
+				**farmers[farmer_id],
 				**values,
 			}
 		)
@@ -332,14 +338,14 @@ def create_farmer_beneficiary(**kwargs):
 	)
 
 
-def _farmers(raw) -> dict[str, str]:
-	"""``farmers`` as {farmer_id: farmer_name}, in the order sent; a repeated id keeps its first
+def _farmers(raw) -> dict[str, dict]:
+	"""``farmers`` as {farmer_id: its other fields}, in the order sent; a repeated id keeps its first
 	entry. Every item must be an object with a non-blank ``farmer_id`` and ``farmer_name``."""
 	if raw in (None, ""):
 		return {}
 	if not isinstance(raw, list | tuple):
 		frappe.throw(_("farmers must be a list of {farmer_id, farmer_name} objects."), frappe.ValidationError)
-	farmers: dict[str, str] = {}
+	farmers: dict[str, dict] = {}
 	for i, item in enumerate(raw):
 		farmer_id = item.get("farmer_id") if isinstance(item, dict) else None
 		farmer_name = item.get("farmer_name") if isinstance(item, dict) else None
@@ -352,5 +358,11 @@ def _farmers(raw) -> dict[str, str]:
 			frappe.throw(
 				_("farmers[{0}] ({1}) needs a farmer_name.").format(i, farmer_id), frappe.ValidationError
 			)
-		farmers.setdefault(farmer_id, farmer_name.strip())
+		confirmed = item.get("confirmed_criteria")
+		if confirmed is not None and not isinstance(confirmed, str):
+			frappe.throw(
+				_("farmers[{0}] ({1}): confirmed_criteria must be text.").format(i, farmer_id),
+				frappe.ValidationError,
+			)
+		farmers.setdefault(farmer_id, {"farmer_name": farmer_name.strip(), "confirmed_criteria": confirmed})
 	return farmers
