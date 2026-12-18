@@ -147,19 +147,15 @@ def _gathering_sms_text(gathering: Document) -> str:
 
 
 def _queue_gathering_sms(gathering: Document) -> None:
-	"""Hand each SMS log to messaging outbox. ``queue_sms`` never raises; delivery is messaging's job."""
+	"""Hand each SMS log to messaging outbox. ``queue_sms`` never raises; delivery is messaging's job.
+
+	Only attendees with a valid mobile get an SMS log row (see ``plan_gathering``).
+	"""
 	attendee_by_farmer = {row.farmer_id: row for row in (gathering.attendees or [])}
 	for sms_log in gathering.sms_logs or []:
-		phone = (sms_log.phone or "").strip()
 		attendee = attendee_by_farmer.get(sms_log.farmer_id)
-		if not phone or not clean_mobile(phone):
-			sms_log.status = "Skipped"
-			sms_log.error = "Invalid or missing mobile number"
-			if attendee:
-				attendee.sms_status = "Skipped"
-			continue
 		message = queue_sms(
-			recipient=phone,
+			recipient=sms_log.phone,
 			text=sms_log.message_body or _gathering_sms_text(gathering),
 			purpose="transactional",
 			source_reference=sms_log.name,
@@ -183,7 +179,7 @@ def _queue_gathering_sms(gathering: Document) -> None:
 
 
 def _normalize_farmers(farmers) -> list[dict]:
-	"""Require FE ``farmers[]`` with farmer_id, farmer_name, phone (no cache lookup)."""
+	"""Require FE ``farmers[]`` with farmer_id, farmer_name; phone optional (no cache lookup)."""
 	if not isinstance(farmers, (list, tuple)):
 		frappe.throw(_("farmers must be a list."), frappe.ValidationError)
 	normalized: list[dict] = []
@@ -201,8 +197,6 @@ def _normalize_farmers(farmers) -> list[dict]:
 			frappe.throw(_("farmers[{0}].farmer_id is required.").format(index), frappe.ValidationError)
 		if not farmer_name:
 			frappe.throw(_("farmers[{0}].farmer_name is required.").format(index), frappe.ValidationError)
-		if not phone:
-			frappe.throw(_("farmers[{0}].phone is required.").format(index), frappe.ValidationError)
 		if farmer_id in seen_farmer_ids:
 			frappe.throw(_("Duplicate farmer_id {0}.").format(farmer_id), frappe.ValidationError)
 		seen_farmer_ids.add(farmer_id)
@@ -226,7 +220,8 @@ def plan_gathering(
 
 	Location client inputs: venue (``location.name``), landmark, lat, lng only.
 	Address + region/zone/woreda/kebele are stamped from the DA's Effective Kebele Assignment.
-	``farmers`` must include ``farmer_id``, ``farmer_name``, and ``phone`` from the FE.
+	``farmers`` must include ``farmer_id`` and ``farmer_name`` from the FE; ``phone`` is optional
+	and farmers without a valid mobile get no SMS (attendee ``Skipped``, no SMS log row).
 	``da_id`` body field is legacy/envelope only; row uses ``User.username``.
 	``notify_farmers_sms`` must be an explicit bool from the API (no silent default).
 	"""
@@ -283,6 +278,9 @@ def plan_gathering(
 		sms_message = _gathering_sms_text(gathering)
 		queued_at = now_datetime()
 		for attendee in gathering.attendees:
+			if not attendee.phone or not clean_mobile(attendee.phone):
+				attendee.sms_status = "Skipped"
+				continue
 			attendee.sms_status = "Queued"
 			gathering.append(
 				"sms_logs",

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-gatherings",
     "name": "OAN DA Gatherings",
-    "description": "Plan / list / get / cancel farmer gatherings (max 20 farmers).\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login — set `user` to the DA Frappe User (email)\n2. Plan a gathering (requires `user`, `title`, `scheduled_at`, `location.name`, `farmers[{farmer_id, farmer_name, phone}]` 1–20). Address geo is stamped from Effective Kebele Assignment.\n3. Get gathering / List gatherings\n4. Cancel gathering\n\n## Auth\nSSO Login only. Native DocType — Bearer token, no staff CSRF.\n\n## Scope\nRole DocPerm + User Permissions on geo Links. No `require_roles` / ScopeContext on handlers.\n\n## SMS\n`notify_farmers_sms` is required (true/false). When true, SMS log rows + in-request `queue_sms` (messaging owns dispatch).\n\nDatetimes are site-local ISO without offset.",
+    "description": "Plan / list / get / cancel farmer gatherings (max 20 farmers).\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login — set `user` to the DA Frappe User (email)\n2. Plan a gathering (requires `user`, `title`, `scheduled_at`, `location.name`, `farmers[{farmer_id, farmer_name, phone?}]` 1–20; farmers without `phone` get no SMS). Address geo is stamped from Effective Kebele Assignment.\n3. Get gathering / List gatherings\n4. Cancel gathering\n\n## Auth\nSSO Login only. Native DocType — Bearer token, no staff CSRF.\n\n## Scope\nRole DocPerm + User Permissions on geo Links. No `require_roles` / ScopeContext on handlers.\n\n## SMS\n`notify_farmers_sms` is required (true/false). When true, SMS log rows + in-request `queue_sms` (messaging owns dispatch).\n\nDatetimes are site-local ISO without offset.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -74,16 +74,16 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"SSO Login returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const data = (pm.response.json() || {}).data || {};",
+                  "const res = (pm.response.json() || {}).data || {};",
                   "function save(key, value) {",
                   "    if (!value) return;",
                   "    pm.collectionVariables.set(key, value);",
                   "    if (pm.environment.name) pm.environment.set(key, value);",
                   "}",
-                  "save(\"access_token\", data.access_token);",
-                  "save(\"csrf_token\", data.csrf_token);",
+                  "save(\"access_token\", res.access_token);",
+                  "save(\"csrf_token\", res.csrf_token);",
                   "// Plan bodies need the Frappe User Link from whoami (often *@iam.internal), not the Keycloak username.",
-                  "const who = data.user || {};",
+                  "const who = res.user || {};",
                   "const frappeUser = who.user || who.email || who.name;",
                   "if (frappeUser) {",
                   "  save(\"user\", frappeUser);",
@@ -137,15 +137,22 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Plan returns 201\", function () { pm.response.to.have.status(201); });",
-                  "const data = (pm.response.json() || {}).data || {};",
+                  "const res = (pm.response.json() || {}).data || {};",
                   "pm.test(\"Has name and Planned status\", function () {",
-                  "  pm.expect(data.name).to.be.a(\"string\");",
-                  "  pm.expect(data.status).to.eql(\"Planned\");",
-                  "  pm.expect(data.user).to.be.ok;",
+                  "  pm.expect(res.name).to.be.a(\"string\");",
+                  "  pm.expect(res.status).to.eql(\"Planned\");",
+                  "  pm.expect(res.user).to.be.ok;",
                   "});",
-                  "if (data.name) {",
-                  "  pm.collectionVariables.set(\"gathering_id\", data.name);",
-                  "  pm.environment.set(\"gathering_id\", data.name);",
+                  "pm.test(\"Farmer without phone is Skipped with no SMS log\", function () {",
+                  "  const noPhoneId = pm.variables.get(\"farmer_id\") + \"-NOPHONE\";",
+                  "  const attendee = (res.attendees || []).find(function (a) { return a.farmer_id === noPhoneId; });",
+                  "  pm.expect(attendee, \"attendee\").to.be.ok;",
+                  "  pm.expect(attendee.sms_status).to.eql(\"Skipped\");",
+                  "  pm.expect((res.sms_logs || []).some(function (l) { return l.farmer_id === noPhoneId; })).to.eql(false);",
+                  "});",
+                  "if (res.name) {",
+                  "  pm.collectionVariables.set(\"gathering_id\", res.name);",
+                  "  pm.environment.set(\"gathering_id\", res.name);",
                   "}"
                 ]
               }
@@ -159,11 +166,11 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user\": \"{{user}}\",\n  \"title\": \"Fertilizer timing training\",\n  \"purpose\": \"Seasonal advisory\",\n  \"scheduled_at\": \"{{scheduled_at}}\",\n  \"location\": {\n    \"name\": \"Kebele meeting hall\",\n    \"landmark\": \"Beside the church\",\n    \"lat\": 9.032,\n    \"lng\": 38.7469\n  },\n  \"farmers\": [\n    {\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"farmer_name\": \"Gathering Postman Farmer\",\n      \"phone\": \"911111111\"\n    }\n  ],\n  \"notify_farmers_sms\": true,\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"user\": \"{{user}}\",\n  \"title\": \"Fertilizer timing training\",\n  \"purpose\": \"Seasonal advisory\",\n  \"scheduled_at\": \"{{scheduled_at}}\",\n  \"location\": {\n    \"name\": \"Kebele meeting hall\",\n    \"landmark\": \"Beside the church\",\n    \"lat\": 9.032,\n    \"lng\": 38.7469\n  },\n  \"farmers\": [\n    {\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"farmer_name\": \"Gathering Postman Farmer\",\n      \"phone\": \"911111111\"\n    },\n    {\n      \"farmer_id\": \"{{farmer_id}}-NOPHONE\",\n      \"farmer_name\": \"Gathering Postman Farmer Without Phone\"\n    }\n  ],\n  \"notify_farmers_sms\": true,\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
               "options": { "raw": { "language": "json" } }
             },
             "url": "{{base_url}}/api/v1/da-services/gatherings",
-            "description": "POST /gatherings — plan (201).\n\n### Body\n| Field | Required | Notes |\n| --- | --- | --- |\n| user | yes | User Link for assigned DA; no session fallback |\n| title | yes | |\n| scheduled_at | yes* | or date + time |\n| location.name | yes | Venue (editable) |\n| location.landmark | no | |\n| location.lat/lng | no | map only |\n| farmers | yes | 1–20; each needs farmer_id, farmer_name, phone |\n| notify_farmers_sms | yes | required true/false; queue_sms in create request |\n| client_op_id | no | idempotency |\n\nAddress + region/zone/woreda/kebele are stamped read-only from Effective Kebele Assignment.\nRoles: DocPerm Development Agent / Supervisor / Admin."
+            "description": "POST /gatherings — plan (201).\n\n### Body\n| Field | Required | Notes |\n| --- | --- | --- |\n| user | yes | User Link for assigned DA; no session fallback |\n| title | yes | |\n| scheduled_at | yes* | or date + time |\n| location.name | yes | Venue (editable) |\n| location.landmark | no | |\n| location.lat/lng | no | map only |\n| farmers | yes | 1–20; each needs farmer_id, farmer_name; phone optional (missing or invalid phone → attendee sms_status Skipped, no sms_logs row) |\n| notify_farmers_sms | yes | required true/false; queue_sms in create request |\n| client_op_id | no | idempotency |\n\nAddress + region/zone/woreda/kebele are stamped read-only from Effective Kebele Assignment.\nRoles: DocPerm Development Agent / Supervisor / Admin."
           }
         },
         {
@@ -281,11 +288,11 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Get returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const data = (pm.response.json() || {}).data || {};",
+                  "const res = (pm.response.json() || {}).data || {};",
                   "pm.test(\"Includes attendees and location\", function () {",
-                  "  pm.expect(data.attendees).to.be.an(\"array\");",
-                  "  pm.expect(data.location).to.be.an(\"object\");",
-                  "  pm.expect(data.location.name).to.be.ok;",
+                  "  pm.expect(res.attendees).to.be.an(\"array\");",
+                  "  pm.expect(res.location).to.be.an(\"object\");",
+                  "  pm.expect(res.location.name).to.be.ok;",
                   "});"
                 ]
               }
@@ -312,8 +319,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Cancel returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "pm.test(\"Status Cancelled\", function () { pm.expect(data.status).to.eql(\"Cancelled\"); });"
+                  "const res = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Status Cancelled\", function () { pm.expect(res.status).to.eql(\"Cancelled\"); });"
                 ]
               }
             }
@@ -342,15 +349,48 @@
           "name": "Complete gathering",
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Plan a fresh Planned gathering: the one from \"1. Plan\" may already be cancelled.",
+                  "pm.sendRequest({",
+                  "  url: pm.variables.get(\"base_url\") + \"/api/v1/da-services/gatherings\",",
+                  "  method: \"POST\",",
+                  "  header: {",
+                  "    \"Content-Type\": \"application/json\",",
+                  "    \"Accept\": \"application/json\",",
+                  "    \"Authorization\": \"Bearer \" + pm.variables.get(\"access_token\")",
+                  "  },",
+                  "  body: {",
+                  "    mode: \"raw\",",
+                  "    raw: JSON.stringify({",
+                  "      user: pm.variables.get(\"user\"),",
+                  "      title: \"Gathering to complete\",",
+                  "      scheduled_at: pm.variables.get(\"scheduled_at\"),",
+                  "      location: { name: \"Kebele meeting hall\" },",
+                  "      farmers: [{ farmer_id: pm.variables.get(\"farmer_id\"), farmer_name: \"Gathering Postman Farmer\" }],",
+                  "      notify_farmers_sms: false,",
+                  "      client_op_id: \"gath-complete-\" + Date.now()",
+                  "    })",
+                  "  }",
+                  "}, function (err, res) {",
+                  "  const planned = (!err && res.code === 201) ? (res.json().data || {}) : {};",
+                  "  if (planned.name) pm.variables.set(\"gathering_id\", planned.name);",
+                  "});"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Complete returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "pm.test(\"Status Completed\", function () { pm.expect(data.status).to.eql(\"Completed\"); });",
-                  "pm.test(\"Planner reads it as completed\", function () { pm.expect(data.planner_status).to.eql(\"completed\"); });",
-                  "pm.test(\"completed_at is set\", function () { pm.expect(data.completed_at).to.be.a(\"string\"); });"
+                  "const res = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Status Completed\", function () { pm.expect(res.status).to.eql(\"Completed\"); });",
+                  "pm.test(\"Planner reads it as completed\", function () { pm.expect(res.planner_status).to.eql(\"completed\"); });",
+                  "pm.test(\"completed_at is set\", function () { pm.expect(res.completed_at).to.be.a(\"string\"); });"
                 ]
               }
             }
@@ -359,7 +399,7 @@
             "method": "POST",
             "header": [{ "key": "Accept", "value": "application/json" }],
             "url": "{{base_url}}/api/v1/da-services/gatherings/{{gathering_id}}/complete",
-            "description": "POST /gatherings/<id>/complete — Planned → Completed, stamps completed_at. No body. Needs a Planned gathering: plan a new one first, a cancelled or completed gathering is refused (400)."
+            "description": "POST /gatherings/<id>/complete — Planned → Completed, stamps completed_at. No body. Needs a Planned gathering (a cancelled or completed one is refused, 400), so the pre-request script plans a fresh one and uses its id."
           }
         }
       ]
