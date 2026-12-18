@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-broadcast",
     "name": "OAN DA Broadcast",
-    "description": "Send a Broadcast message to Development Agents, and read it from the DA's side.\n\nBase path: /api/v1/da-services\n\nRoute: POST /notifications/broadcast (any role with create on DA Broadcast). A broadcast is saved and then sent by background jobs: one notification for every Development Agent the sender sees for the area in the My Team list. The area is the lowest of region, zone, woreda and kebele sent; none sent is every area.\n\n## Run order\n1. Login as a Communications Officer or Admin (0. Sign in)\n2. Send a broadcast (1. Send a broadcast)\n3. Requests that are refused (2. Refused requests)\n4. Login as a DA inside the scope, then read the notification (3. DA side)\n\n## Area rule\n- Who may send is the create permission on DA Broadcast.\n- Where is the sender's User Permissions on the area: an area outside them is refused with 403, and so is sending no area for a sender limited to some areas.\n\n\nEvidence: multipart \file / \files uploads go to Garage (Desk DA Storage Settings). Response evidence[{document_id, file_name}]. Open with GET /documents/{{document_id}}?registry=da-services.\n\n## Auth\nBearer {{access_token}}. These routes are DA Services DocTypes and call no registry, so the local Login token works. SSO login works too and is what a deployed server uses; the collection then also sends X-CSRF-Token.\n\nSaved responses are written from the API contract (da_services/api/v1/notifications.py), not captured live. Tokens, usr and pwd stay empty in the committed environment.",
+    "description": "Send a Broadcast message to Development Agents, and read it from the DA side.\n\nBase path: /api/v1/da-services\n\nDA create → approval_status=Pending (no delivery). Supervisor Approve/Reject via POST /approvals/action (Supervisor-only Workflow). After Approve, owner / respective Supervisor / Admin may POST /notifications/broadcast/{{broadcast_id}}/send once. Supervisor/Admin Send notifies the owning DA (broadcast_live). Comms/Admin/Supervisor keep create-and-queue (Approved + Queued).\n\n## Run order\n1. Login as Comms/Admin (0. Sign in) → 1. Send a broadcast (privileged)\n2. Refused requests (2)\n3. DA approval flow (4): DA create → Supervisor approve → Supervisor send → second send refused\n4. DA side notifications (3)\n\nSee docs/broadcast-integration.md. Tokens, usr and pwd stay empty in the committed environment.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -90,6 +90,26 @@
     },
     {
       "key": "notification_id",
+      "value": ""
+    },
+    {
+      "key": "broadcast_id",
+      "value": ""
+    },
+    {
+      "key": "supervisor_usr",
+      "value": ""
+    },
+    {
+      "key": "supervisor_pwd",
+      "value": ""
+    },
+    {
+      "key": "supervisor_sso_key",
+      "value": "agent"
+    },
+    {
+      "key": "kebele",
       "value": ""
     }
   ],
@@ -389,7 +409,7 @@
     },
     {
       "name": "1. Send a broadcast",
-      "description": "Body: title (required, 140 characters or fewer), body, href (a portal path such as /notifications), region, zone, woreda, kebele (optional area codes: the lowest one sent is the area reached, none sent is every area, and the levels above it must be its parents), source, recipient_group and channels.\n\nReturns broadcast_id, region, zone, woreda, kebele, recipients and delivery_status (Queued). The call saves the DA Broadcast; background jobs then log the recipients, notify the agents and queue the SMS. GET /broadcasts shows how far it is. Every call is a new broadcast. Every send is recorded as a DA Broadcast row and a DA Audit Event. Multipart may include file/files evidence (Garage). Response includes evidence[{document_id, file_name}] (empty when none).",
+      "description": "Privileged senders (Comms/Admin/Supervisor): create as Approved + Queued. Returns broadcast_id, approval_status, delivery_status, can_send, evidence.",
       "item": [
         {
           "name": "Send to all DAs",
@@ -438,7 +458,15 @@
                   "pm.test(\"Send to all DAs returns 200\", function () { pm.response.to.have.status(200); });",
                   "const data = (pm.response.json() || {}).data || {};",
                   "pm.test(\"recipients is at least 1\", function () { pm.expect(data.recipients).to.be.at.least(1); });",
-                  "pm.test(\"it is queued\", function () { pm.expect(data.delivery_status).to.eql(\"Queued\"); });"
+                  "pm.test(\"privileged create is Approved and Queued\", function () {",
+                  "    pm.expect(data.approval_status).to.eql(\"Approved\");",
+                  "    pm.expect(data.delivery_status).to.eql(\"Queued\");",
+                  "    pm.expect(data.can_send).to.eql(false);",
+                  "});",
+                  "if (data.broadcast_id) {",
+                  "    pm.collectionVariables.set(\"broadcast_id\", data.broadcast_id);",
+                  "    if (pm.environment.name) pm.environment.set(\"broadcast_id\", data.broadcast_id);",
+                  "}"
                 ]
               }
             }
@@ -490,7 +518,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast queued for 12 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": null,\n    \"zone\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 12,\n    \"delivery_status\": \"Queued\",\n    \"evidence\": []\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Broadcast queued for 12 DA(s).\",\n  \"data\": {\n    \"broadcast_id\": \"BROADCAST_ID\",\n    \"region\": null,\n    \"zone\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"recipients\": 12,\n    \"delivery_status\": \"Queued\",\n    \"evidence\": [],\n    \"approval_status\": \"Approved\",\n    \"can_send\": false\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -2001,6 +2029,278 @@
               "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": [\n    {\n      \"id\": \"BROADCAST_ID\",\n      \"broadcast_id\": \"BROADCAST_ID\",\n      \"title\": \"Fertiliser distribution starts Monday\",\n      \"body\": \"Collect vouchers at the Woreda office.\",\n      \"href\": \"/notifications\",\n      \"source\": \"Informational\",\n      \"region\": \"{{region}}\",\n      \"zone\": \"{{zone}}\",\n      \"woreda\": \"{{woreda}}\",\n      \"kebele\": null,\n      \"recipient_group\": \"Development Agents\",\n      \"channels\": [\n        \"in_app\"\n      ],\n      \"recipients\": 12,\n      \"sent_by_me\": true,\n      \"at\": \"2026-11-13T10:15:00\"\n    }\n  ],\n  \"meta\": {\n    \"api_version\": \"v1\",\n    \"total\": 1,\n    \"limit\": 20,\n    \"start\": 0\n  }\n}"
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "4. DA approval then send",
+      "description": "DA creates Pending → Supervisor Approve via /approvals/action → Supervisor Send (owner live notify) → second Send refused. Requires site Workflow on DA Broadcast (Supervisor-only Approve). Set da_* and supervisor_* credentials; kebele/woreda in the DA grant.",
+      "item": [
+        {
+          "name": "DA create (Pending)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base = pm.variables.get(\"base_url\");",
+                  "const daUsr = pm.variables.get(\"da_usr\");",
+                  "const daPwd = pm.variables.get(\"da_pwd\");",
+                  "const ssoKey = pm.variables.get(\"da_sso_key\") || \"agent\";",
+                  "if (!daUsr || !daPwd) { throw new Error(\"Set da_usr and da_pwd\"); }",
+                  "pm.sendRequest({",
+                  "    url: base + \"/api/v1/da-services/sso/login\",",
+                  "    method: \"POST\",",
+                  "    header: { \"Content-Type\": \"application/json\", \"Accept\": \"application/json\" },",
+                  "    body: { mode: \"raw\", raw: JSON.stringify({ username: daUsr, password: daPwd, key: ssoKey }) }",
+                  "}, function (err, res) {",
+                  "    if (err) { throw err; }",
+                  "    const data = (res.json() || {}).data || {};",
+                  "    if (!data.access_token) { throw new Error(\"DA SSO login failed: \" + res.text()); }",
+                  "    function save(key, value) {",
+                  "        if (!value) return;",
+                  "        pm.collectionVariables.set(key, value);",
+                  "        if (pm.environment.name) pm.environment.set(key, value);",
+                  "    }",
+                  "    save(\"access_token\", data.access_token);",
+                  "    save(\"csrf_token\", data.csrf_token);",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"DA create returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Pending and not sendable yet\", function () {",
+                  "    pm.expect(data.approval_status).to.eql(\"Pending\");",
+                  "    pm.expect(data.can_send).to.eql(false);",
+                  "    pm.expect(data.delivery_status == null || data.delivery_status === \"\").to.be.true;",
+                  "});",
+                  "if (data.broadcast_id) {",
+                  "    pm.collectionVariables.set(\"broadcast_id\", data.broadcast_id);",
+                  "    if (pm.environment.name) pm.environment.set(\"broadcast_id\", data.broadcast_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/notifications/broadcast",
+            "description": "DA submit for supervisor approval. Use a woreda in the DA grant.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"DA needs approval\",\n  \"body\": \"Pre-planned for tomorrow\",\n  \"woreda\": \"{{woreda}}\",\n  \"href\": \"/broadcast\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Send while Pending (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Send while Pending is refused\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([400, 403, 422]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/notifications/broadcast/{{broadcast_id}}/send",
+            "description": "After a fresh DA create (Pending), send must fail until Approve. Re-run DA create first if this id is already Queued."
+          },
+          "response": []
+        },
+        {
+          "name": "Supervisor Approve",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base = pm.variables.get(\"base_url\");",
+                  "const usr = pm.variables.get(\"supervisor_usr\") || pm.variables.get(\"usr\");",
+                  "const pwd = pm.variables.get(\"supervisor_pwd\") || pm.variables.get(\"pwd\");",
+                  "const ssoKey = pm.variables.get(\"supervisor_sso_key\") || pm.variables.get(\"sso_key\") || \"agent\";",
+                  "if (!usr || !pwd) { throw new Error(\"Set supervisor_usr/pwd or usr/pwd\"); }",
+                  "pm.sendRequest({",
+                  "    url: base + \"/api/v1/da-services/sso/login\",",
+                  "    method: \"POST\",",
+                  "    header: { \"Content-Type\": \"application/json\", \"Accept\": \"application/json\" },",
+                  "    body: { mode: \"raw\", raw: JSON.stringify({ username: usr, password: pwd, key: ssoKey }) }",
+                  "}, function (err, res) {",
+                  "    if (err) { throw err; }",
+                  "    const data = (res.json() || {}).data || {};",
+                  "    if (!data.access_token) { throw new Error(\"Supervisor SSO login failed: \" + res.text()); }",
+                  "    function save(key, value) {",
+                  "        if (!value) return;",
+                  "        pm.collectionVariables.set(key, value);",
+                  "        if (pm.environment.name) pm.environment.set(key, value);",
+                  "    }",
+                  "    save(\"access_token\", data.access_token);",
+                  "    save(\"csrf_token\", data.csrf_token);",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Approve returns 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/approvals/action",
+            "description": "Requires site Workflow on DA Broadcast. Same Approvals API as PCR/Kebele.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"update_action\": \"approve\",\n  \"reference_doctype\": \"DA Broadcast\",\n  \"reference_name\": \"{{broadcast_id}}\",\n  \"remark\": \"Looks good\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Supervisor Send approved broadcast",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base = pm.variables.get(\"base_url\");",
+                  "const usr = pm.variables.get(\"supervisor_usr\") || pm.variables.get(\"usr\");",
+                  "const pwd = pm.variables.get(\"supervisor_pwd\") || pm.variables.get(\"pwd\");",
+                  "const ssoKey = pm.variables.get(\"supervisor_sso_key\") || pm.variables.get(\"sso_key\") || \"agent\";",
+                  "if (!usr || !pwd) { throw new Error(\"Set supervisor_usr/pwd or usr/pwd\"); }",
+                  "pm.sendRequest({",
+                  "    url: base + \"/api/v1/da-services/sso/login\",",
+                  "    method: \"POST\",",
+                  "    header: { \"Content-Type\": \"application/json\", \"Accept\": \"application/json\" },",
+                  "    body: { mode: \"raw\", raw: JSON.stringify({ username: usr, password: pwd, key: ssoKey }) }",
+                  "}, function (err, res) {",
+                  "    if (err) { throw err; }",
+                  "    const data = (res.json() || {}).data || {};",
+                  "    if (!data.access_token) { throw new Error(\"Supervisor SSO login failed: \" + res.text()); }",
+                  "    function save(key, value) {",
+                  "        if (!value) return;",
+                  "        pm.collectionVariables.set(key, value);",
+                  "        if (pm.environment.name) pm.environment.set(key, value);",
+                  "    }",
+                  "    save(\"access_token\", data.access_token);",
+                  "    save(\"csrf_token\", data.csrf_token);",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Send returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Queued after supervisor send\", function () {",
+                  "    pm.expect(data.approval_status).to.eql(\"Approved\");",
+                  "    pm.expect(data.delivery_status).to.eql(\"Queued\");",
+                  "    pm.expect(data.can_send).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/notifications/broadcast/{{broadcast_id}}/send",
+            "description": "Respective Supervisor (or Admin) may Send after Approve. Owner also may. When sender is not the owner, DA gets broadcast_live notification. Requires Approved and empty delivery_status."
+          },
+          "response": []
+        },
+        {
+          "name": "Second Send refused (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Duplicate Send is refused\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([400, 422]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/notifications/broadcast/{{broadcast_id}}/send",
+            "description": "After delivery_status is set, further Send is refused for everyone."
+          },
+          "response": []
         }
       ]
     }

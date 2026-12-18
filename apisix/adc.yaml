@@ -592,6 +592,7 @@ services:
     - /v1/da-services/knowledge-base/videos
     - /v1/da-services/notifications/:notification_id/read
     - /v1/da-services/notifications/broadcast
+    - /v1/da-services/notifications/broadcast/:broadcast_id/send
     - /v1/da-services/notifications/read-all
     - /v1/da-services/password/change
     - /v1/da-services/password/change/verify

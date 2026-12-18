@@ -16,8 +16,8 @@ from frappe.utils import now_datetime, today
 from oan_messaging_service.outbox import enabled as sms_enabled
 from oan_messaging_service.sms import fits_one_sms
 
+from da_services.services import broadcast_delivery, geo, storage, utils
 from da_services.services import constants as C
-from da_services.services import geo, storage, utils
 from da_services.utils import audit as audit_log
 from da_services.utils.permissions import require_permission
 
@@ -224,6 +224,12 @@ BROADCAST_SOURCES = ("Knowledge", "Emergency", "Weather", "Informational")
 BROADCAST_GROUPS = ("Development Agents", "Farmers")
 BROADCAST_CHANNELS = ("in_app", "sms", "telegram")
 BROADCAST_SENT = "notification.broadcast.sent"
+BROADCAST_SUBMITTED = "notification.broadcast.submitted"
+APPROVAL_PENDING = "Pending"
+APPROVAL_APPROVED = "Approved"
+APPROVAL_REJECTED = "Rejected"
+# Immediate create-and-send (skip supervisor approval). DA-only creators wait for Approve.
+_PRIVILEGED_BROADCAST_ROLES = frozenset({C.ROLE_SUPERVISOR, C.ROLE_COMMS, C.ROLE_ADMIN, "System Manager"})
 BROADCAST_FIELDS = [
 	"name",
 	"owner",
@@ -235,6 +241,7 @@ BROADCAST_FIELDS = [
 	"recipient_group",
 	*BROADCAST_CHANNELS,
 	"recipients",
+	"approval_status",
 	"delivery_status",
 	"creation",
 ]
@@ -394,6 +401,99 @@ def _validate_every_area() -> None:
 		)
 
 
+def _needs_broadcast_approval() -> bool:
+	"""True when the caller is a Development Agent without a privileged broadcast role."""
+	roles = set(frappe.get_roles())
+	if C.ROLE_DA not in roles:
+		return False
+	return not roles.intersection(_PRIVILEGED_BROADCAST_ROLES)
+
+
+_SEND_ADMIN_ROLES = frozenset({C.ROLE_ADMIN, "System Manager"})
+
+
+def _is_respective_supervisor_of_owner(*, owner: str, woreda: str | None) -> bool:
+	"""True when the caller is the owner's hierarchy boss, or (no boss) supervises their woreda."""
+	from da_services.services.da_service import _boss_of
+	from da_services.services.profile import _supervises
+
+	boss = _boss_of(owner)
+	if boss and boss.user == frappe.session.user:
+		return True
+	scope_woreda = woreda or frappe.db.get_value("DA Hierarchy", {"user": owner}, "woreda")
+	return _supervises(scope_woreda)
+
+
+def _is_broadcast_sender(record) -> bool:
+	"""Owner, Admin/System Manager, or the owner's respective Supervisor may Send."""
+	user = frappe.session.user
+	if record.get("owner") == user:
+		return True
+	roles = set(frappe.get_roles())
+	if roles.intersection(_SEND_ADMIN_ROLES):
+		return True
+	if C.ROLE_SUPERVISOR not in roles:
+		return False
+	return _is_respective_supervisor_of_owner(owner=record.get("owner"), woreda=record.get("woreda"))
+
+
+def _can_send_broadcast(record) -> bool:
+	"""FE Send button: Approved, not yet queued, and caller may Send."""
+	approval_status = record.get("approval_status") or APPROVAL_APPROVED
+	if approval_status != APPROVAL_APPROVED or record.get("delivery_status"):
+		return False
+	return _is_broadcast_sender(record)
+
+
+def _notify_owner_broadcast_live(record) -> None:
+	"""Tell the owning DA their broadcast is live after Supervisor/Admin Send.
+
+	Best effort: never fails the Send.
+	"""
+	owner = record.get("owner")
+	if not owner or owner in ("Administrator", "Guest") or owner == frappe.session.user:
+		return
+	try:
+		notify(
+			owner,
+			kind="Broadcast",
+			title=_("Your broadcast is live"),
+			body=record.get("title") or None,
+			href="/broadcast",
+			event="broadcast_live",
+			reference_doctype="DA Broadcast",
+			reference_name=record.name,
+		)
+	except Exception:
+		frappe.log_error(title=f"DA Broadcast {record.name}: live notification failed")
+
+
+def _claim_broadcast_send(name: str) -> bool:
+	"""Set delivery_status to Queued only while still empty. Returns False if already claimed.
+
+	Caller must hold a row lock (``for_update``) so two Sends cannot both pass the empty check.
+	"""
+	if frappe.db.get_value("DA Broadcast", name, "delivery_status"):
+		return False
+	frappe.db.set_value("DA Broadcast", name, "delivery_status", "Queued")
+	return True
+
+
+def _broadcast_payload(record) -> dict:
+	"""Create/send response shape for one DA Broadcast."""
+	approval_status = record.get("approval_status") or APPROVAL_APPROVED
+	delivery_status = record.get("delivery_status") or None
+	return {
+		"broadcast_id": record.name,
+		**{level: record.get(level) for level in geo.LEVEL_DOCTYPE},
+		"recipients": int(record.recipients or 0),
+		"approval_status": approval_status,
+		"delivery_status": delivery_status,
+		"can_send": _can_send_broadcast(record),
+		"evidence": _evidence_list(record.name),
+	}
+
+
 def broadcast(
 	*,
 	title: str | None,
@@ -408,19 +508,15 @@ def broadcast(
 	channels: list[str] | None = None,
 	files: list[BroadcastEvidenceFile] | None = None,
 ) -> dict:
-	"""Validate a broadcast and save it as a DA Broadcast; returns what the sender is told.
+	"""Validate and save a DA Broadcast; returns what the sender is told.
 
-	Nothing is sent here: DA Broadcast ``after_insert`` queues the jobs of ``broadcast_delivery``,
-	which build the recipient logs, notify the agents and queue the SMS. The insert runs with the
-	sender's permissions, so Frappe checks the create permission and their User Permissions on the
-	area. Every call is a new broadcast, recorded as a DA Audit Event.
+	Development Agents submit for supervisor approval (``approval_status=Pending``); delivery
+	starts only after Approve and ``POST …/broadcast/<id>/send``. Privileged senders
+	(Comms / Admin / Supervisor / System Manager) create as Approved with ``delivery_status=Queued``;
+	``after_insert`` then queues ``broadcast_delivery`` jobs.
 
-	Evidence files go to Garage (DA Storage Settings); child row names are document_ids for
-	GET /documents?registry=da-services.
-
-	Returns {broadcast_id, region, zone, woreda, kebele, recipients, delivery_status, evidence}.
-	``recipients`` is the Development Agents the sender's My Team list shows for the area; it is 0
-	for farmers, who are counted by the job.
+	Returns {broadcast_id, region, zone, woreda, kebele, recipients, approval_status,
+	delivery_status, can_send, evidence}.
 	"""
 	area = _requested_area(region=region, zone=zone, woreda=woreda, kebele=kebele)
 	title = (title or "").strip()
@@ -452,6 +548,9 @@ def broadcast(
 	files = list(files or [])
 	_validate_evidence_files(files)
 
+	needs_approval = _needs_broadcast_approval()
+	# Always insert Pending so an active site Workflow accepts the create; privileged
+	# senders are then marked Approved + Queued below (db_set), without a fake transition.
 	record = frappe.get_doc(
 		{
 			"doctype": "DA Broadcast",
@@ -462,13 +561,24 @@ def broadcast(
 			**area,
 			"recipient_group": recipient_group,
 			**{channel: int(channel in channels) for channel in BROADCAST_CHANNELS},
-			"delivery_status": "Queued",
+			"approval_status": APPROVAL_PENDING,
+			"delivery_status": "",
 		}
 	).insert()
 	_attach_evidence(record, files)
+
+	if needs_approval:
+		approval_status = APPROVAL_PENDING
+	else:
+		approval_status = APPROVAL_APPROVED
+		_auto_approve_privileged(record)
+		frappe.db.set_value("DA Broadcast", record.name, "delivery_status", "Queued", update_modified=False)
+		record.delivery_status = "Queued"
+		broadcast_delivery.enqueue_job("build_recipient_logs", record.name)
+
 	saved_area = {level: record.get(level) for level in geo.LEVEL_DOCTYPE}
 	audit_log.record(
-		BROADCAST_SENT,
+		BROADCAST_SUBMITTED if needs_approval else BROADCAST_SENT,
 		entity_type="DA Broadcast",
 		entity_name=record.name,
 		details={
@@ -477,17 +587,85 @@ def broadcast(
 			"recipient_group": recipient_group,
 			"channels": channels,
 			"recipients": record.recipients,
+			"approval_status": approval_status,
 			"evidence_count": len(record.get("evidence") or []),
 		},
 		user=frappe.session.user,
 	)
-	return {
-		"broadcast_id": record.name,
-		**saved_area,
-		"recipients": record.recipients,
-		"delivery_status": record.delivery_status,
-		"evidence": _evidence_list(record.name),
-	}
+	return _broadcast_payload(record)
+
+
+def _auto_approve_privileged(record) -> None:
+	"""Mark a privileged create Approved without a Supervisor click.
+
+	Uses ``db_set`` so Comms/Admin (who may lack the Workflow Approve role) are not
+	blocked by Workflow transitions; open Approvals inbox rows are closed.
+	"""
+	frappe.db.set_value(
+		"DA Broadcast",
+		record.name,
+		"approval_status",
+		APPROVAL_APPROVED,
+		update_modified=False,
+	)
+	record.approval_status = APPROVAL_APPROVED
+	for name in frappe.get_all(
+		"Workflow Action",
+		filters={
+			"reference_doctype": "DA Broadcast",
+			"reference_name": record.name,
+			"status": "Open",
+		},
+		pluck="name",
+	):
+		frappe.db.set_value("Workflow Action", name, "status", "Completed", update_modified=False)
+
+
+def send_broadcast(broadcast_id: str) -> dict:
+	"""Queue delivery for an Approved broadcast (owner, respective Supervisor, or Admin).
+
+	Requires ``approval_status=Approved`` and empty ``delivery_status``. Sets Queued once
+	(compare-and-set), enqueues ``build_recipient_logs``, and notifies the owning DA when
+	someone else Sends (``broadcast_live``). Records ``BROADCAST_SENT``.
+	"""
+	# Lock the row so two concurrent Sends cannot both claim Queued.
+	frappe.db.get_value("DA Broadcast", broadcast_id, "name", for_update=True)
+	record = frappe.get_doc("DA Broadcast", broadcast_id)
+	if record.approval_status != APPROVAL_APPROVED:
+		frappe.throw(
+			_("This broadcast must be approved before it can be sent."),
+			frappe.ValidationError,
+		)
+	if record.delivery_status:
+		frappe.throw(_("This broadcast has already been sent."), frappe.ValidationError)
+	if not _is_broadcast_sender(record):
+		frappe.throw(
+			_("Only the owner, their supervisor, or an administrator may send this broadcast."),
+			frappe.PermissionError,
+		)
+
+	if not _claim_broadcast_send(record.name):
+		frappe.throw(_("This broadcast has already been sent."), frappe.ValidationError)
+	record.delivery_status = "Queued"
+	broadcast_delivery.enqueue_job("build_recipient_logs", record.name)
+	_notify_owner_broadcast_live(record)
+	saved_area = {level: record.get(level) for level in geo.LEVEL_DOCTYPE}
+	channels = [channel for channel in BROADCAST_CHANNELS if record.get(channel)]
+	audit_log.record(
+		BROADCAST_SENT,
+		entity_type="DA Broadcast",
+		entity_name=record.name,
+		details={
+			**saved_area,
+			"title": record.title,
+			"recipient_group": record.recipient_group,
+			"channels": channels,
+			"recipients": record.recipients,
+			"evidence_count": len(record.get("evidence") or []),
+		},
+		user=frappe.session.user,
+	)
+	return _broadcast_payload(record)
 
 
 def _validate_evidence_files(files: list[BroadcastEvidenceFile]) -> None:
@@ -562,25 +740,30 @@ def list_broadcasts(*, limit: int = 20, start: int = 0) -> tuple[list[dict], dic
 	# PostgreSQL refuses next to COUNT(*).
 	total = frappe.get_list("DA Broadcast", fields=[{"COUNT": "*", "as": "total"}], order_by="")[0].total
 	evidence = _evidence_by_broadcast([r.name for r in rows])
-	broadcasts = [
-		{
-			"id": r.name,
-			"broadcast_id": r.name,
-			"title": r.title,
-			"body": r.body,
-			"href": r.href,
-			"source": r.source,
-			**{level: r.get(level) for level in geo.LEVEL_DOCTYPE},
-			"recipient_group": r.recipient_group,
-			"channels": [channel for channel in BROADCAST_CHANNELS if r.get(channel)],
-			"recipients": int(r.recipients or 0),
-			"delivery_status": r.delivery_status,
-			"sent_by_me": r.owner == frappe.session.user,
-			"at": r.creation.isoformat(),
-			"evidence": evidence.get(r.name, []),
-		}
-		for r in rows
-	]
+	broadcasts = []
+	for r in rows:
+		approval_status = r.get("approval_status") or APPROVAL_APPROVED
+		delivery_status = r.delivery_status or None
+		broadcasts.append(
+			{
+				"id": r.name,
+				"broadcast_id": r.name,
+				"title": r.title,
+				"body": r.body,
+				"href": r.href,
+				"source": r.source,
+				**{level: r.get(level) for level in geo.LEVEL_DOCTYPE},
+				"recipient_group": r.recipient_group,
+				"channels": [channel for channel in BROADCAST_CHANNELS if r.get(channel)],
+				"recipients": int(r.recipients or 0),
+				"approval_status": approval_status,
+				"delivery_status": delivery_status,
+				"can_send": _can_send_broadcast(r),
+				"sent_by_me": r.owner == frappe.session.user,
+				"at": r.creation.isoformat(),
+				"evidence": evidence.get(r.name, []),
+			}
+		)
 	return broadcasts, {"total": total, "limit": limit, "start": start}
 
 

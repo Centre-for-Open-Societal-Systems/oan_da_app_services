@@ -7,7 +7,11 @@ The area is the Region / Zone / Woreda / Kebele Links: the lowest one filled is 
 goes to, and none filled is every area. Who sent it and when are Frappe's own ``owner`` and
 ``creation``.
 
-Saving a new one starts the send: ``after_insert`` queues ``broadcast_delivery.build_recipient_logs``.
+A Development Agent submission starts ``Pending`` and waits for Supervisor Approve/Reject
+(Frappe Workflow / Approvals). Delivery starts only after an explicit Send once ``Approved``,
+or immediately for privileged senders (Comms / Admin / Supervisor) who insert as ``Approved``
+with ``delivery_status=Queued``.
+
 Rows are history; no role has delete permission.
 """
 
@@ -16,6 +20,10 @@ from frappe import _
 from frappe.model.document import Document
 
 from da_services.services import broadcast_delivery, geo
+
+APPROVAL_PENDING = "Pending"
+APPROVAL_APPROVED = "Approved"
+APPROVAL_REJECTED = "Rejected"
 
 
 class DABroadcast(Document):
@@ -31,7 +39,46 @@ class DABroadcast(Document):
 			)
 
 	def after_insert(self):
-		broadcast_delivery.enqueue_job("build_recipient_logs", self.name)
+		# Privileged create-and-send only. DA Pending waits for Approve then explicit Send.
+		if self.approval_status == APPROVAL_APPROVED and self.delivery_status == "Queued":
+			broadcast_delivery.enqueue_job("build_recipient_logs", self.name)
+
+	def on_update(self):
+		if self.flags.in_insert:
+			return
+		before = self.get_doc_before_save()
+		if not before or before.approval_status == self.approval_status:
+			return
+		if before.approval_status != APPROVAL_PENDING:
+			return
+		if self.approval_status in (APPROVAL_APPROVED, APPROVAL_REJECTED):
+			self._notify_owner_outcome()
+
+	def _notify_owner_outcome(self):
+		"""Tell the submitting DA that their broadcast was approved or rejected.
+
+		Best effort: a failure is logged and never fails the workflow save.
+		"""
+		if self.flags.get("skip_approval_notify"):
+			return
+		if not self.owner or self.owner in ("Administrator", "Guest"):
+			return
+		from da_services.services.notifications import notify
+
+		approved = self.approval_status == APPROVAL_APPROVED
+		try:
+			notify(
+				self.owner,
+				kind="Approval",
+				title=(_("Your broadcast was approved") if approved else _("Your broadcast was rejected")),
+				body=self.title or None,
+				href="/broadcast",
+				event="broadcast_approved" if approved else "broadcast_rejected",
+				reference_doctype=self.doctype,
+				reference_name=self.name,
+			)
+		except Exception:
+			frappe.log_error(title=f"DA Broadcast {self.name}: approval notification failed")
 
 	def area_filter(self) -> dict[str, str]:
 		"""The lowest area level filled, as ``{level: code}``; empty for every area."""
