@@ -38,10 +38,9 @@ class FarmerBeneficiary(Document):
 			)
 
 	def _validate_criteria_confirmed(self):
-		"""Every eligibility criterion of the segment, as it reads now, is confirmed for this farmer."""
-		criteria = frappe.db.get_value(
-			"Beneficiary Segment", self.beneficiary_segment, "eligibility_criteria"
-		)
+		"""The segment's criteria as they are now (its written criteria, or its criteria document) are
+		confirmed for this farmer."""
+		criteria = frappe.get_cached_doc("Beneficiary Segment", self.beneficiary_segment).confirmation()
 		if not criteria:
 			frappe.throw(
 				_(

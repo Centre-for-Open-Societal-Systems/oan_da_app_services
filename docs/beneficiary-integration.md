@@ -24,7 +24,9 @@ and unique, and the text fields follow their field length. A refused value is a
 | `title` | Data | Required, unique |
 | `short_desc` | Data | Optional |
 | `long_desc` | Long Text | Optional |
-| `eligibility_criteria` | Small Text | One criterion per line, at least one. Trimmed; blank and repeated lines are dropped. Empty only on a segment saved before the field existed |
+| `eligibility_criteria` | Small Text | One criterion per line. Trimmed; blank and repeated lines are dropped. Empty when the criteria are a document, and on a segment saved before the field existed |
+| `criteria_document` | Data | Storage pointer (`s3://…`) of the criteria document. Never sent by the API |
+| `criteria_document_name` | Data | File name of the criteria document; empty when the criteria are written |
 | `is_active` | Check | Default `1` |
 
 ## `GET /beneficiary-segments`
@@ -48,7 +50,7 @@ Body:
 | `title` | yes | Unique |
 | `short_desc` | no | |
 | `long_desc` | no | |
-| `eligibility_criteria` | yes | One criterion per line |
+| `eligibility_criteria` | yes, unless a `file` is sent | One criterion per line |
 | `is_active` | no | Default `true` |
 
 Response `201`:
@@ -57,18 +59,40 @@ Response `201`:
 {
   "status": "success",
   "data": { "name": "BS-00001", "title": "…", "short_desc": "…", "long_desc": "…",
-            "eligibility_criteria": "Attended the training\nFollows the practice", "is_active": 1 }
+            "eligibility_criteria": "Attended the training\nFollows the practice",
+            "criteria_document_name": "guideline.pdf", "is_active": 1 }
 }
 ```
 
 ## `PATCH /beneficiary-segments/{id}`
 
 Body: any of `title`, `short_desc`, `long_desc`, `eligibility_criteria`, `is_active`. Only
-what is sent changes. A description sent as `""` is cleared; criteria, once set, cannot be. `{"is_active": false}` switches
+what is sent changes. A description sent as `""` is cleared. The criteria can change form (text or document) but a segment cannot be left with neither. `{"is_active": false}` switches
 the segment off: it leaves the active list and its Farmer Beneficiaries stay as
 they are. The response is the same row shape as create.
 
 There is no delete.
+
+## Criteria document
+
+A segment gives its criteria one way: written (`eligibility_criteria`) or as one document (a guideline,
+a circular). Both together are refused, and so is a new segment with neither.
+
+- **Upload**: send `POST` or `PATCH` as `multipart/form-data`, the fields above as form fields and the
+  file as `file`. PDF, JPG or PNG, readable, within the evidence size limit of **DA Storage Settings**
+  (10 MB by default); anything else is `400 VALIDATION_ERROR` and nothing is saved. The file goes to
+  Garage, as broadcast evidence does.
+- **Replace**: a `PATCH` with a `file` part. The former file is deleted from storage.
+- **Change to a document**: `PATCH` with a `file` part and `eligibility_criteria: ""`.
+- **Change to written criteria**: `PATCH` with `eligibility_criteria` and `remove_document: true`.
+- A `PATCH` without `file` and `remove_document` keeps the document.
+- **Read**: every row has `criteria_document_name` (null when there is none). The file is opened with
+  the common `GET /documents/{segment id}?registry=da-services`, which returns
+  `{document_id, url, registry}` with a short-lived URL. It needs read permission on the segment;
+  a segment without a document is `404`.
+- **Adding a farmer**: the client shows the document, and sends `"Document: <criteria_document_name>"`
+  as the farmer's `confirmed_criteria` once the user has opened it and confirmed. See
+  [Eligibility criteria](#eligibility-criteria).
 
 ## Farmer Beneficiary: one row per farmer and segment
 
@@ -85,11 +109,11 @@ before the field existed have no name until they are next saved with one.
 
 ### Eligibility criteria
 
-A farmer is added only with every criterion of the segment confirmed. The client shows
+A farmer is added only with the segment's criteria confirmed. For written criteria the client shows
 `eligibility_criteria`, and sends that text back as the farmer's `confirmed_criteria` once each line is
-confirmed. The DocType checks it on a new row, and on a row moved to another segment, from any path:
+confirmed. For a criteria document it shows the document and sends `"Document: <criteria_document_name>"`. The DocType checks it on a new row, and on a row moved to another segment, from any path:
 
-- a segment without criteria takes no farmers;
+- a segment with neither criteria nor a document takes no farmers;
 - a text that is missing, or no longer the segment's current one, is refused.
 
 The text is kept on the row and cannot be changed later (`set_only_once`). With `user` and `creation`
@@ -140,7 +164,7 @@ permissions and User Permissions decide which ones the caller sees.
 | Case | Answer |
 | --- | --- |
 | Role without create / write on the DocType | 403 `PERMISSION_DENIED` |
-| Missing or blank `title` or `eligibility_criteria` | 400 `VALIDATION_ERROR` |
+| Missing or blank `title`; neither `eligibility_criteria` nor a criteria document, or both | 400 `VALIDATION_ERROR` |
 | `title` already used by another segment | 400 `VALIDATION_ERROR` |
 | Text longer than the field allows | 400 `VALIDATION_ERROR` |
 | Unknown id on PATCH | 404 `NOT_FOUND` |

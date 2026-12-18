@@ -11,7 +11,9 @@
   "is_active",
   "short_desc",
   "long_desc",
-  "eligibility_criteria"
+  "eligibility_criteria",
+  "criteria_document",
+  "criteria_document_name"
  ],
  "fields": [
   {
@@ -33,10 +35,25 @@
    "label": "Long Description"
   },
   {
-   "description": "One criterion per line. Each one must be confirmed before a farmer is added to this segment.",
+   "description": "One criterion per line. Each one must be confirmed before a farmer is added to this segment. Empty when the criteria are given as a document.",
    "fieldname": "eligibility_criteria",
    "fieldtype": "Small Text",
    "label": "Eligibility Criteria"
+  },
+  {
+   "description": "Storage pointer (s3://) of the document that holds the criteria, in place of the written ones. Set through the API.",
+   "fieldname": "criteria_document",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Criteria Document",
+   "length": 500,
+   "read_only": 1
+  },
+  {
+   "fieldname": "criteria_document_name",
+   "fieldtype": "Data",
+   "label": "Criteria Document Name",
+   "read_only": 1
   },
   {
    "default": "1",
@@ -48,7 +65,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-17 17:00:00.000000",
+ "modified": "2026-12-18 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "Beneficiary Segment",

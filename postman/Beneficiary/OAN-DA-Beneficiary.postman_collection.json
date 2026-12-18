@@ -190,7 +190,7 @@
                   "pm.test(\"Create returns 201\", function () { pm.response.to.have.status(201); });",
                   "const data = (pm.response.json() || {}).data || {};",
                   "pm.test(\"Returns the new segment, active\", function () {",
-                  "  pm.expect(data).to.have.all.keys(\"name\", \"title\", \"short_desc\", \"long_desc\", \"eligibility_criteria\", \"is_active\");",
+                  "  pm.expect(data).to.have.all.keys(\"name\", \"title\", \"short_desc\", \"long_desc\", \"eligibility_criteria\", \"criteria_document_name\", \"is_active\");",
                   "  pm.expect(data.name).to.match(/^BS-/);",
                   "  pm.expect(data.is_active).to.eql(1);",
                   "});",
@@ -378,6 +378,114 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"title\": \"{{segment_title}} v2\",\n  \"short_desc\": \"Updated short description\",\n  \"long_desc\": \"Updated long description\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Change to a criteria document (multipart)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Upload returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"The row names the document\", function () { pm.expect(pm.response.json().data.criteria_document_name).to.be.a(\"string\").and.not.empty; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments/{{segment_id}}",
+            "description": "PATCH /beneficiary-segments/{id} as multipart/form-data: the `file` part becomes the segment's criteria document (PDF, JPG or PNG; a new one replaces the former) and `eligibility_criteria` sent empty clears the written criteria. A segment has written criteria or a document, not both. Choose a file for `file` before sending. Needs Garage configured in DA Storage Settings.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "eligibility_criteria",
+                  "value": "",
+                  "type": "text",
+                  "description": "Empty: the document takes the place of the written criteria"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "PDF, JPG or PNG"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Open the criteria document",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Open returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Returns a short-lived URL\", function () { pm.expect(pm.response.json().data.url).to.match(/^https?:/); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/documents/{{segment_id}}?registry=da-services",
+            "description": "GET /documents/{segment id}?registry=da-services: the common document API with a Beneficiary Segment id returns `{document_id, url, registry}` for its criteria document. Needs read permission on the segment; 404 when the segment has no document."
+          }
+        },
+        {
+          "name": "Change back to written criteria",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Remove returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"The row has no document\", function () { pm.expect(pm.response.json().data.criteria_document_name).to.eql(null); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments/{{segment_id}}",
+            "description": "PATCH /beneficiary-segments/{id} with `eligibility_criteria` and `remove_document: true`: the segment has written criteria again and the document is deleted from storage. `remove_document` alone is refused: a segment cannot be left with neither.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eligibility_criteria\": \"Attended the training\\nFollows the practice\",\n  \"remove_document\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"

@@ -84,7 +84,7 @@
    "reqd": 1
   },
   {
-   "description": "The segment's eligibility criteria as User confirmed them when the farmer was added.",
+   "description": "What User confirmed when the farmer was added: the segment's written criteria, or \"Document: <file name>\" for a segment with a criteria document.",
    "fieldname": "confirmed_criteria",
    "fieldtype": "Small Text",
    "label": "Confirmed Criteria",
