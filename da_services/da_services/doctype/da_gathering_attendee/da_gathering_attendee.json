@@ -28,12 +28,11 @@
    "reqd": 1
   },
   {
-   "description": "Snapshot from the FE at plan time (required for SMS).",
+   "description": "Snapshot from the FE at plan time (optional; SMS skipped when empty).",
    "fieldname": "phone",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Phone",
-   "reqd": 1
+   "label": "Phone"
   },
   {
    "default": "Pending",
@@ -47,7 +46,7 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-11-17 01:10:00.000000",
+ "modified": "2026-12-18 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Gathering Attendee",
