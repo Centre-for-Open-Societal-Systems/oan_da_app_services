@@ -11,15 +11,22 @@ link to:
 """
 
 import json
+from contextlib import contextmanager
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import frappe
 from frappe.permissions import add_user_permission
 from frappe.tests import IntegrationTestCase
+from PIL import Image
 
 from da_services.api.v1 import beneficiary as api
 from da_services.services import constants as C
+from da_services.services import registry_documents, storage
 
 TAG = "BENTEST"
+CRITERIA = "Attended the training\nFollows the practice"
 DA_W01 = "bentest-da-w01@da.local"
 DA_W02 = "bentest-da-w02@da.local"
 EXEC = "bentest-exec@da.local"
@@ -73,6 +80,7 @@ def _segment(title, short_desc="", is_active=1):
 				"doctype": "Beneficiary Segment",
 				"title": f"{TAG} {title}",
 				"short_desc": short_desc,
+				"eligibility_criteria": CRITERIA,
 				"is_active": is_active,
 			}
 		)
@@ -89,6 +97,7 @@ def _beneficiary(farmer_id, segment, loc, farmer_name="Test Farmer"):
 			"farmer_id": f"{TAG}-{farmer_id}",
 			"farmer_name": farmer_name,
 			"beneficiary_segment": segment,
+			"confirmed_criteria": CRITERIA,
 			**loc,
 		}
 	).insert(ignore_permissions=True)
@@ -96,7 +105,54 @@ def _beneficiary(farmer_id, segment, loc, farmer_name="Test Farmer"):
 
 def _farmers(*ids):
 	"""The ``farmers`` body of POST /farmer-beneficiaries for these short ids."""
-	return [{"farmer_id": f"{TAG}-{i}", "farmer_name": f"Farmer {i}"} for i in ids]
+	return [
+		{"farmer_id": f"{TAG}-{i}", "farmer_name": f"Farmer {i}", "confirmed_criteria": CRITERIA} for i in ids
+	]
+
+
+class _FakeS3:
+	"""Garage stand-in: the objects it holds, by (bucket, key)."""
+
+	def __init__(self):
+		self.objects = {}
+
+	def put_object(self, Bucket, Key, Body, ContentType):
+		self.objects[(Bucket, Key)] = Body
+
+	def delete_object(self, Bucket, Key):
+		self.objects.pop((Bucket, Key), None)
+
+	def generate_presigned_url(self, ClientMethod, Params=None, ExpiresIn=300):
+		return f"https://garage.test/{Params['Bucket']}/{Params['Key']}"
+
+
+def _png() -> bytes:
+	out = BytesIO()
+	Image.new("RGB", (1, 1)).save(out, "PNG")
+	return out.getvalue()
+
+
+@contextmanager
+def _garage(file_name=None, content=None):
+	"""Storage on a fake Garage; with ``file_name``, the request is multipart with that ``file`` part."""
+	fake = _FakeS3()
+	settings = SimpleNamespace(
+		use_external_storage=1,
+		s3_bucket="da-docs",
+		s3_key_prefix="da-services",
+		s3_endpoint="http://garage:3900",
+		s3_region="us-east-1",
+		s3_access_key="key",
+		get_password=lambda *_a, **_k: "secret",
+	)
+	files = {"file": SimpleNamespace(filename=file_name, read=lambda: content)} if file_name else {}
+	request = SimpleNamespace(files=files, get_json=lambda silent=True: None)
+	with (
+		patch.object(storage, "_get_settings", return_value=settings),
+		patch.object(storage, "_s3_client", return_value=fake),
+		patch.object(frappe.local, "request", request, create=True),
+	):
+		yield fake
 
 
 def _code(response: dict):
@@ -156,10 +212,27 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 
 	def test_admin_creates_an_active_segment_by_default(self):
 		frappe.set_user(ADMIN)
-		res = api.create_beneficiary_segment(title=f"  {TAG} New  ", short_desc=" teff ", long_desc=" rows ")
+		res = api.create_beneficiary_segment(
+			title=f"  {TAG} New  ",
+			short_desc=" teff ",
+			long_desc=" rows ",
+			eligibility_criteria=" Attended the training \n\nFollows the practice\nAttended the training",
+		)
 		self.assertEqual(_code(res), "ok")
 		data = res["data"]
-		self.assertEqual(set(data), {"name", "title", "short_desc", "long_desc", "is_active"})
+		self.assertEqual(
+			set(data),
+			{
+				"name",
+				"title",
+				"short_desc",
+				"long_desc",
+				"eligibility_criteria",
+				"criteria_document_name",
+				"is_active",
+			},
+		)
+		self.assertEqual(data["eligibility_criteria"], CRITERIA)  # trimmed, no blank or repeated line
 		self.assertTrue(data["name"].startswith("BS-"))
 		self.assertEqual(
 			(data["title"], data["short_desc"], data["long_desc"], data["is_active"]),
@@ -171,7 +244,9 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 
 	def test_create_can_start_inactive(self):
 		frappe.set_user(ADMIN)
-		res = api.create_beneficiary_segment(title=f"{TAG} Later", is_active=False)
+		res = api.create_beneficiary_segment(
+			title=f"{TAG} Later", eligibility_criteria=CRITERIA, is_active=False
+		)
 		self.assertEqual(_code(res), "ok")
 		self.assertEqual(res["data"]["is_active"], 0)
 		self.assertNotIn(
@@ -186,11 +261,81 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 			{"title": f"{TAG} " + "x" * 140},
 			{"title": f"{TAG} Alpha"},  # taken by setUp
 			{"title": f"{TAG} Ok", "short_desc": "y" * 141},
+			{"title": f"{TAG} Ok", "eligibility_criteria": " \n "},
 		):
 			with self.subTest(**kwargs):
-				self.assertEqual(_code(api.create_beneficiary_segment(**kwargs)), "VALIDATION_ERROR")
+				res = api.create_beneficiary_segment(**{"eligibility_criteria": CRITERIA, **kwargs})
+				self.assertEqual(_code(res), "VALIDATION_ERROR")
 		frappe.set_user("Administrator")
 		self.assertFalse(frappe.db.exists("Beneficiary Segment", {"title": f"{TAG} Ok"}))
+
+	def test_a_criteria_document_stands_in_for_the_written_criteria(self):
+		frappe.set_user(ADMIN)
+		with _garage("rules.png", _png()) as fake:
+			res = api.create_beneficiary_segment(title=f"{TAG} Doc")
+			self.assertEqual(_code(res), "ok")
+			name = res["data"]["name"]
+			self.assertEqual(
+				(res["data"]["criteria_document_name"], res["data"]["eligibility_criteria"]),
+				("rules.png", None),
+			)
+			self.assertEqual(len(fake.objects), 1)
+			first = next(iter(fake.objects))
+			# Whoever may read the segment opens it through the common document API.
+			frappe.set_user(DA_W01)
+			link = registry_documents.document_link(document_id=name, registry="da-services")
+			self.assertEqual(
+				(link["document_id"], link["url"]), (name, f"https://garage.test/{first[0]}/{first[1]}")
+			)
+			frappe.set_user(EXEC)
+			with self.assertRaises(frappe.PermissionError):
+				registry_documents.document_link(document_id=name, registry="da-services")
+		_commit()
+		# A farmer is added with the document confirmed, by its file name.
+		frappe.set_user(DA_W01)
+		for confirmed, code in ((CRITERIA, "VALIDATION_ERROR"), ("Document: rules.png", "ok")):
+			farmers = [{**_farmers("D1")[0], "confirmed_criteria": confirmed}]
+			res = api.create_farmer_beneficiary(farmers=farmers, beneficiary_segment=name, **LOC_W01)
+			self.assertEqual(_code(res), code)
+		frappe.set_user(ADMIN)
+		with _garage("rules-v2.png", _png()) as fake:
+			fake.objects[first] = b"old"
+			res = api.update_beneficiary_segment(name)
+			self.assertEqual(res["data"]["criteria_document_name"], "rules-v2.png")
+			self.assertEqual(len(fake.objects), 1)  # the replaced file is deleted
+			second = next(iter(fake.objects))
+			self.assertNotEqual(second, first)
+		_commit()
+		with _garage() as fake:
+			fake.objects[second] = b"kept"
+			# Text and a document together are refused, and so is a segment left with neither.
+			for kwargs in ({"eligibility_criteria": CRITERIA}, {"remove_document": "true"}):
+				self.assertEqual(_code(api.update_beneficiary_segment(name, **kwargs)), "VALIDATION_ERROR")
+			self.assertEqual(list(fake.objects), [second])
+			# Changing to written criteria takes the document off.
+			res = api.update_beneficiary_segment(name, eligibility_criteria=CRITERIA, remove_document="true")
+			self.assertEqual(
+				(res["data"]["criteria_document_name"], res["data"]["eligibility_criteria"]), (None, CRITERIA)
+			)
+			self.assertFalse(fake.objects)
+			with self.assertRaises(frappe.DoesNotExistError):
+				registry_documents.document_link(document_id=name, registry="da-services")
+
+	def test_a_document_of_another_type_or_unreadable_saves_nothing(self):
+		frappe.set_user(ADMIN)
+		for file_name, content in (("rules.mp3", b"ID3"), ("rules", _png()), ("rules.png", b"not an image")):
+			with self.subTest(file_name=file_name), _garage(file_name, content) as fake:
+				self.assertEqual(
+					_code(api.create_beneficiary_segment(title=f"{TAG} Doc")), "VALIDATION_ERROR"
+				)
+				self.assertFalse(fake.objects)
+		# The segment itself is refused (title taken; text and a document together): the stored file is deleted again.
+		for kwargs in ({"title": f"{TAG} Alpha"}, {"title": f"{TAG} Doc", "eligibility_criteria": CRITERIA}):
+			with self.subTest(**kwargs), _garage("rules.png", _png()) as fake:
+				self.assertEqual(_code(api.create_beneficiary_segment(**kwargs)), "VALIDATION_ERROR")
+				self.assertFalse(fake.objects)
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Beneficiary Segment", {"title": f"{TAG} Doc"}))
 
 	def test_create_and_update_need_the_doctype_permission(self):
 		for user in (DA_W01, EXEC):
@@ -240,6 +385,7 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 			{"title": "  "},
 			{"title": f"{TAG} Beta"},  # another segment's title
 			{"short_desc": "y" * 141},
+			{"eligibility_criteria": " "},
 		):
 			with self.subTest(**kwargs):
 				self.assertEqual(
@@ -275,7 +421,10 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		names = {r["name"] for r in res["data"]}
 		self.assertEqual(names, {self.seg_a, self.seg_b})
 		self.assertEqual(res["meta"]["total"], 2)
-		self.assertEqual(set(res["data"][0]), {"name", "title", "short_desc", "long_desc"})
+		self.assertEqual(
+			set(res["data"][0]),
+			{"name", "title", "short_desc", "long_desc", "eligibility_criteria", "criteria_document_name"},
+		)
 
 	def test_segments_search_matches_title_and_short_desc(self):
 		by_title = api.list_beneficiary_segments(search=f"{TAG} Beta")
@@ -402,7 +551,7 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 
 	def test_create_trims_and_keeps_the_first_entry_of_a_repeated_id(self):
 		farmers = [
-			{"farmer_id": f"{TAG}-N1", "farmer_name": "  First  "},
+			{"farmer_id": f"{TAG}-N1", "farmer_name": "  First  ", "confirmed_criteria": CRITERIA},
 			{"farmer_id": f" {TAG}-N1 ", "farmer_name": "Second"},
 			*_farmers("N2"),
 		]
@@ -472,6 +621,13 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 			[{"farmer_id": f"{TAG}-N1", "farmer_name": 7}],
 			[{"farmer_name": "No id"}],
 			[{"farmer_id": "  ", "farmer_name": "Blank id"}],
+			[
+				{
+					"farmer_id": f"{TAG}-N1",
+					"farmer_name": "N1",
+					"confirmed_criteria": ["Attended the training"],
+				}
+			],
 		)
 		for value in bad:
 			with self.subTest(farmers=value):
@@ -517,6 +673,38 @@ class TestBeneficiaryAPI(IntegrationTestCase):
 		res = self._create(_farmers("N1", "X" * 200))
 		self.assertNotEqual(_code(res), "ok")
 		self.assertFalse(self._exists("N1"))
+
+	# -- Eligibility criteria -------------------------------------------------------------
+
+	def test_create_needs_every_current_criterion_confirmed(self):
+		for confirmed in (None, "", "Attended the training", "An older text\nFollows the practice"):
+			with self.subTest(confirmed=confirmed):
+				farmers = [*_farmers("N1"), {**_farmers("N2")[0], "confirmed_criteria": confirmed}]
+				res = self._create(farmers)
+				self.assertEqual(_code(res), "VALIDATION_ERROR")
+				self.assertIn(f"{TAG}-N2", res["message"])
+				self.assertFalse(self._exists("N1"))
+
+	def test_a_segment_from_before_the_criteria_takes_no_farmers_but_can_be_switched(self):
+		frappe.db.set_value("Beneficiary Segment", self.seg_b, "eligibility_criteria", None)
+		_commit()
+		res = self._create(_farmers("N1"))
+		self.assertEqual(_code(res), "VALIDATION_ERROR")
+		self.assertIn("no eligibility criteria", res["message"])
+		self.assertEqual(_code(api.update_beneficiary_segment(self.seg_b, is_active=False)), "ok")
+
+	def test_the_confirmed_criteria_stay_as_they_were_confirmed(self):
+		name = self._create(_farmers("N1"))["data"]["created"][0]["name"]
+		self.assertEqual(
+			_code(api.update_beneficiary_segment(self.seg_b, eligibility_criteria="A new rule")), "ok"
+		)
+		listed = api.list_farmer_beneficiaries(farmer_id=f"{TAG}-N1")["data"]
+		self.assertEqual([r["confirmed_criteria"] for r in listed], [CRITERIA])
+		doc = frappe.get_doc("Farmer Beneficiary", name)
+		doc.save()  # an existing row is not asked for the new criteria
+		doc.confirmed_criteria = "A new rule"
+		with self.assertRaises(frappe.CannotChangeConstantError):
+			doc.save()
 
 	def test_create_needs_create_permission(self):
 		frappe.set_user(EXEC)
