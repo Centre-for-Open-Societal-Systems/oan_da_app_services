@@ -381,7 +381,10 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Rule editing | `PATCH /beneficiaries/segments/{code}` (Supervisor/Admin) | ours |
 
 **Built so far** (Model Farmers > Packages): `GET` / `POST /beneficiary-segments` and
-`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType. Contract:
+`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType, and adding farmers with the
+segment's eligibility criteria confirmed (`POST /farmer-beneficiaries`). A segment gives its criteria as text or
+as one criteria document (multipart `file` on `POST` / `PATCH`, `criteria_document_name` on every row), opened with
+`GET /documents/{segment id}?registry=da-services`. Contract:
 [beneficiary-integration.md](beneficiary-integration.md).
 
 ### 2.12 My Teams (`/my-teams`)
@@ -541,7 +544,7 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 | Change photo, education records, certificates, family members | `POST /profile/change-requests` JSON `{changes: [{section, action, changes[{property,old,new}]}], reason?, user_id}` (`user_id` required; multiple sections allowed). Family update/delete: `property: family` + `record_id` in old/new. Cert/photo: put `document_id` from `/profile/uploads` in `new`. → `Pending` → Desk Workflow/Approvals. Preview: `GET /profile/documents/{document_id}`. Pending/verified list: `GET /profile/certificates` | ours: DA Profile Change Request, DA Certificate |
 | Edit profile (Contact: mobile/telegram/email; Qualifications: specialisation; Identity: marital_status) | Same `POST /profile/change-requests` with required `user_id` (DA User.name), grouped `changes[{section, action, changes}]` (legacy single-section body still wraps). Multiple open PCRs may target the same field. → `Pending` → Desk Workflow/Approvals. Approve pushes **each** distinct section to the registry **before** `Approved` (`docs/da-registry-integration.md`). Location / reports_to not editable here (assignments). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
 | Open a registry file by document_id | `GET /documents/{document_id}?registry=da` (common; `registry` required); or `GET /profile/documents/{document_id}` (DA-owned) | DA Registry `get_documents` |
-| Open DA Services Garage evidence (e.g. broadcast) | `GET /documents/{document_id}?registry=da-services` → `{document_id, url, registry}` short-lived Garage URL | ours: DA Broadcast Attachment + **DA Storage Settings** |
+| Open DA Services Garage evidence (e.g. broadcast) | `GET /documents/{document_id}?registry=da-services` → `{document_id, url, registry}` short-lived Garage URL. `document_id` is a broadcast evidence id, or a Beneficiary Segment id for its criteria document | ours: DA Broadcast Attachment, Beneficiary Segment + **DA Storage Settings** |
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
 | Certificates | `GET /profile/certificates`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
 | Leave | `GET /profile/leave` → balances + history; `POST /profile/leave-requests {leave_type, from_date, to_date, reason, coverage}` | ours: DA Leave Balance, DA Leave Request (6.3) |

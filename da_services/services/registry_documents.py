@@ -3,7 +3,8 @@
 Pluggable by ``registry`` query key:
 
 - ``da`` — DA Registry ``get_documents`` (presigned URL from the registry)
-- ``da-services`` — Garage blob on a ``DA Broadcast Attachment`` (DA Storage Settings)
+- ``da-services`` — Garage blob on a ``DA Broadcast Attachment`` (DA Storage Settings), or the
+  criteria document of a ``Beneficiary Segment`` when ``document_id`` is a segment id
 """
 
 from __future__ import annotations
@@ -64,6 +65,8 @@ def _da_services_document_link(document_id: str) -> dict:
 		["name", "file", "parent", "parenttype"],
 		as_dict=True,
 	)
+	if not row and frappe.db.exists("Beneficiary Segment", document_id):
+		return _beneficiary_segment_document_link(document_id)
 	if not row or row.parenttype != "DA Broadcast" or not row.parent:
 		raise frappe.DoesNotExistError(_("Document {0} was not found.").format(document_id))
 	# DocPerm on the parent broadcast (same grant as reading the send record).
@@ -78,3 +81,13 @@ def _da_services_document_link(document_id: str) -> dict:
 			frappe.ValidationError,
 		)
 	return {"document_id": document_id, "url": url, "registry": REGISTRY_DA_SERVICES}
+
+
+def _beneficiary_segment_document_link(segment: str) -> dict:
+	"""The criteria document of a Beneficiary Segment, for whoever may read the segment."""
+	frappe.has_permission("Beneficiary Segment", "read", doc=segment, throw=True)
+	pointer = frappe.db.get_value("Beneficiary Segment", segment, "criteria_document")
+	url = storage.presigned_url(pointer) if storage.is_s3_uri(pointer) else None
+	if not url:
+		raise frappe.DoesNotExistError(_("Document {0} was not found.").format(segment))
+	return {"document_id": segment, "url": url, "registry": REGISTRY_DA_SERVICES}
