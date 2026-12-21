@@ -1,7 +1,7 @@
 {
  "app": "da_services",
  "charts": [],
- "content": "[{\"id\": \"dasvc0000\", \"type\": \"card\", \"data\": {\"card_name\": \"Knowledge Base\", \"col\": 4}}, {\"id\": \"dasvc0001\", \"type\": \"card\", \"data\": {\"card_name\": \"Others\", \"col\": 4}}, {\"id\": \"dasvcbnfg\", \"type\": \"card\", \"data\": {\"card_name\": \"Beneficiary\", \"col\": 4}}, {\"id\": \"dasvcusrm\", \"type\": \"card\", \"data\": {\"card_name\": \"User Management\", \"col\": 4}}, {\"id\": \"dasvc0002\", \"type\": \"card\", \"data\": {\"card_name\": \"Settings\", \"col\": 4}}]",
+ "content": "[{\"id\": \"dasvc0000\", \"type\": \"card\", \"data\": {\"card_name\": \"Knowledge Base\", \"col\": 4}}, {\"id\": \"dasvc0001\", \"type\": \"card\", \"data\": {\"card_name\": \"Others\", \"col\": 4}}, {\"id\": \"dasvcbnfg\", \"type\": \"card\", \"data\": {\"card_name\": \"Beneficiary\", \"col\": 4}}, {\"id\": \"dasvcusrm\", \"type\": \"card\", \"data\": {\"card_name\": \"User Management\", \"col\": 4}}]",
  "creation": "2026-11-09 12:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -17,7 +17,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Knowledge Base",
-   "link_count": 5,
+   "link_count": 6,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -74,20 +74,20 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Others",
-   "link_count": 10,
+   "label": "KB Send Request",
+   "link_count": 0,
+   "link_to": "KB Send Request",
+   "link_type": "DocType",
    "onboard": 0,
-   "type": "Card Break"
+   "type": "Link"
   },
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "DA Administrative Area",
-   "link_count": 0,
-   "link_to": "DA Administrative Area",
-   "link_type": "DocType",
+   "label": "Others",
+   "link_count": 9,
    "onboard": 0,
-   "type": "Link"
+   "type": "Card Break"
   },
   {
    "hidden": 0,
@@ -212,7 +212,7 @@
    "is_query_report": 0,
    "onboard": 0,
    "label": "User Management",
-   "link_count": 6,
+   "link_count": 5,
    "type": "Card Break"
   },
   {
@@ -264,47 +264,9 @@
    "link_to": "DA Kebele Assignment",
    "link_type": "DocType",
    "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "onboard": 0,
-   "label": "DA Portal Menu Item",
-   "link_count": 0,
-   "link_to": "DA Portal Menu Item",
-   "link_type": "DocType",
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Settings",
-   "link_count": 2,
-   "onboard": 0,
-   "type": "Card Break"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "DA Services Settings",
-   "link_count": 0,
-   "link_to": "DA Services Settings",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "DA Storage Settings",
-   "link_count": 0,
-   "link_to": "DA Storage Settings",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
   }
  ],
- "modified": "2026-12-05 15:15:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Services",
