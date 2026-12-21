@@ -97,6 +97,9 @@ def build_recipient_logs(broadcast_name: str, registry: SyncAccountRegistry | No
 	broadcast = frappe.get_doc(BROADCAST, broadcast_name)
 	if broadcast.logs_ready:
 		return
+	# Pending / Rejected DA submissions must not deliver (empty = legacy, treat as Approved).
+	if (broadcast.get("approval_status") or "Approved") != "Approved":
+		return
 	job_user = frappe.session.user
 	frappe.set_user(broadcast.owner)
 	try:

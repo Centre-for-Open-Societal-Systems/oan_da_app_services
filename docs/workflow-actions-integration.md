@@ -1,8 +1,9 @@
 # Workflow Actions (approvals inbox)
 
 `GET /api/v1/da-services/approvals` lists the Frappe **Workflow Actions** waiting on the caller, for
-any doctype a Workflow is applied to. Today that is **DA Profile Change Request** and **DA Kebele
-Assignment**; a doctype that gets a Workflow later shows up without a code change.
+any doctype a Workflow is applied to. Today that is **DA Profile Change Request**, **DA Kebele
+Assignment**, and **DA Broadcast** (when the site Workflow is configured); a doctype that gets a
+Workflow later shows up without a code change.
 
 Code: `da_services/api/v1/workflow.py` (endpoints), `da_services/services/workflow_actions.py` (list and actions). Tests: `da_services/tests/test_workflow_actions.py` (the action tests run on a temporary workflow on Frappe's Note, since the DA workflows live in the site database, not in this repo). Postman: `postman/Workflow/`.
 
@@ -23,7 +24,7 @@ own rules apply:
 | --- | --- | --- |
 | `status` | `Open` | `Open`, `Completed` or `all`. Anything else is `400 VALIDATION_ERROR`. `Completed` / `all` only add rows for Administrator. |
 | `reference_doctype` | | Multi-select (comma-separated, JSON array or repeated): e.g. `DA Profile Change Request`. |
-| `workflow_state` | | Multi-select: values from each doctype's Workflow (PCR: `Pending`, `Approved`, `Rejected`, `Cancelled`). |
+| `workflow_state` | | Multi-select: values from each doctype's Workflow (PCR: `Pending`, `Approved`, `Rejected`, `Cancelled`; Broadcast: `Pending`, `Approved`, `Rejected`). |
 | `limit`, `start` | 50, 0 | `limit` at most 500. |
 
 ## Response
@@ -157,3 +158,12 @@ bulk, or Desk), PCR `before_save` runs registry `create_change_request` **before
 `Approved`. Sync failure blocks Approved (row stays `Pending`) and appears in bulk `failed`. HTTP
 decide / cancel / retry / close / bulk-decide on `/profile/change-requests/…` remain removed — status
 moves only through this Approvals API (or Desk Workflow).
+
+**DA Broadcast:** Site Workflow on `DA Broadcast` with `workflow_state_field = approval_status`,
+states `Pending` / `Approved` / `Rejected`, transitions Approve / Reject from Pending for
+**Supervisor only** (do not put OAN Administrator on those transitions). Development Agent
+create starts Pending; Approve notifies the DA (`broadcast_approved`) but does **not** deliver —
+Send is `POST /notifications/broadcast/{id}/send` by the owner, that DA's respective Supervisor,
+or Admin. When Supervisor/Admin Sends, the owner gets `broadcast_live`. Reject notifies
+(`broadcast_rejected`). Privileged senders (Comms / Admin / Supervisor) skip this inbox (create
+as Approved + Queued). Contract: [broadcast-integration.md](broadcast-integration.md).

@@ -134,11 +134,10 @@ def broadcast():
 	Permissions on the area doctypes: an area outside them is a 403, and so is no area at all for
 	a sender limited to some areas.
 
-	This call validates the request and saves the DA Broadcast; background jobs do the rest. The
-	first one, running as the sender, logs every recipient: the Development Agents POST /da-agents
-	lists for the area, or the farmers GET /farmers lists for it. ``in_app`` goes to each agent's
-	notification bell there. Once the logs are ready, a second one queues the SMS from them through
-	OAN Messaging. GET /broadcasts shows ``delivery_status``: Queued, Sending, Completed or Failed.
+	Development Agents create with ``approval_status=Pending`` (no delivery yet); Approve/Reject
+	is ``POST /approvals/action``, then ``POST /notifications/broadcast/<id>/send`` queues delivery.
+	Comms / Admin / Supervisor create as Approved with ``delivery_status=Queued`` and background
+	jobs run immediately.
 
 	An area with none of the sender's Development Agents is refused (400). The text of an ``sms`` is
 	``body`` (``title`` when there is none); it must fit one SMS part and the site must have SMS set
@@ -146,7 +145,8 @@ def broadcast():
 
 	Returns:
 	    {"success": true, "data": {"broadcast_id", "region", "zone", "woreda", "kebele",
-	                               "recipients", "delivery_status", "evidence"}}
+	                               "recipients", "approval_status", "delivery_status",
+	                               "can_send", "evidence"}}
 
 	``recipients`` is the Development Agents the sender's list shows for the area; 0 for farmers,
 	who are counted by the job. ``evidence`` is ``[{document_id, file_name}]`` (empty when none).
@@ -177,6 +177,32 @@ def broadcast():
 		channels=_parse_channels(data.get("channels")),
 		files=_read_broadcast_uploads(),
 	)
+	if out["approval_status"] == svc.APPROVAL_PENDING:
+		message = "Broadcast submitted for approval."
+	elif out["recipients"]:
+		message = f"Broadcast queued for {out['recipients']} DA(s)."
+	else:
+		message = "Broadcast queued. Farmers will receive it by SMS shortly."
+	return success_response(data=out, message=message)
+
+
+@route(
+	"/notifications/broadcast/<broadcast_id>/send",
+	methods=("POST",),
+	summary="Send an approved broadcast",
+)
+@frappe.whitelist(methods=["POST"])
+@handle_api_errors
+def send_broadcast(broadcast_id: str):
+	"""Queue delivery for an Approved DA Broadcast.
+
+	Allowed callers: the owning DA, that DA's respective Supervisor, or Admin / System Manager.
+	Requires ``approval_status=Approved`` and empty ``delivery_status``. Supervisors Approve via
+	``POST /approvals/action`` first. When Supervisor/Admin Sends, the owner gets a
+	``broadcast_live`` notification. Returns the same shape as create after send.
+	"""
+	require_permission("DA Broadcast", "create")
+	out = svc.send_broadcast(broadcast_id)
 	if out["recipients"]:
 		message = f"Broadcast queued for {out['recipients']} DA(s)."
 	else:

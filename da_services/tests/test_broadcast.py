@@ -70,12 +70,14 @@ DA_W02 = "bc-da-w02@da.local"  # ET04 / ET04-W02
 DA_ET03 = "bc-da-et03@da.local"  # ET03 / ET03-W01
 COMMS_NATIONAL = "bc-comms@da.local"  # no scope on grant
 COMMS_W01 = "bc-comms-w01@da.local"  # woreda ET04-W01 only
-SUP = "bc-sup@da.local"
+SUP = "bc-sup@da.local"  # Supervisor of ET04-W01 (respective for DA_W01)
+SUP_OTHER = "bc-sup-other@da.local"  # Supervisor of ET04-W02 (not respective for DA_W01)
+ADMIN = "bc-admin@da.local"  # OAN Administrator
 EXEC = "bc-exec@da.local"  # no scope on grant
 KEBELE_W01 = "BC-K01"  # in ET04-W01; DA_W01 is posted here
 KEBELE_W02 = "BC-K02"  # in ET04-W02; DA_W02 is posted here
 
-ALL_USERS = (DA_W01, DA_W02, DA_ET03, COMMS_NATIONAL, COMMS_W01, SUP, EXEC)
+ALL_USERS = (DA_W01, DA_W02, DA_ET03, COMMS_NATIONAL, COMMS_W01, SUP, SUP_OTHER, ADMIN, EXEC)
 # A broadcast goes to the Development Agents of the DA Hierarchy (the My Team list): each DA has a node.
 DA_POS, BOSS_POS = "ZZTEST-BC-DA", "ZZTEST-BC-BOSS"
 MOBILE_W01 = "+251911000101"
@@ -176,6 +178,8 @@ class TestBroadcast(IntegrationTestCase):
 		_user(COMMS_NATIONAL, [C.ROLE_COMMS])
 		_user(COMMS_W01, [C.ROLE_COMMS])
 		_user(SUP, [C.ROLE_SUPERVISOR])
+		_user(SUP_OTHER, [C.ROLE_SUPERVISOR])
+		_user(ADMIN, [C.ROLE_ADMIN])
 		_user(EXEC, [C.ROLE_EXECUTIVE])
 		_grant(DA_W01, C.ROLE_DA, da_id="DA-BC0001", region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(DA_W02, C.ROLE_DA, da_id="DA-BC0002", region_scope="ET04", woreda_scope="ET04-W02")
@@ -183,6 +187,8 @@ class TestBroadcast(IntegrationTestCase):
 		_grant(COMMS_NATIONAL, C.ROLE_COMMS)
 		_grant(COMMS_W01, C.ROLE_COMMS, region_scope="ET04", woreda_scope="ET04-W01")
 		_grant(SUP, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
+		_grant(SUP_OTHER, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W02")
+		_grant(ADMIN, C.ROLE_ADMIN)
 		frappe.db.delete("DA Kebele Assignment", {"kebele": ("in", (KEBELE_W01, KEBELE_W02))})
 		_kebele(KEBELE_W01, "ET04-W01")
 		_kebele(KEBELE_W02, "ET04-W02")
@@ -217,7 +223,7 @@ class TestBroadcast(IntegrationTestCase):
 		frappe.db.delete("DA Kebele Assignment", {"kebele": ("in", (KEBELE_W01, KEBELE_W02))})
 
 	def _send(self, **kw):
-		"""Send a broadcast and run its background jobs."""
+		"""Create a privileged (or already-Approved) broadcast and run its background jobs."""
 		out = svc.broadcast(**kw)
 		self._run_jobs(out["broadcast_id"])
 		return out
@@ -225,6 +231,24 @@ class TestBroadcast(IntegrationTestCase):
 	def _run_jobs(self, name):
 		delivery.build_recipient_logs(name)
 		delivery.queue_broadcast_sms(name)
+
+	def _set_approval(self, name, status):
+		"""Move approval_status the way Desk does: Workflow when present, else direct save."""
+		from frappe.model.workflow import apply_workflow, get_transitions, get_workflow_name
+
+		doc = frappe.get_doc("DA Broadcast", name)
+		if get_workflow_name("DA Broadcast"):
+			action = {"Approved": "Approve", "Rejected": "Reject"}.get(status)
+			self.assertIsNotNone(action, status)
+			doc.flags.ignore_permissions = True
+			allowed = {(t.action or "") for t in get_transitions(doc)}
+			self.assertIn(action, allowed, f"Workflow missing {action} from {doc.approval_status}")
+			apply_workflow(doc, action)
+		else:
+			doc.approval_status = status
+			doc.flags.ignore_permissions = True
+			doc.save()
+		return frappe.get_doc("DA Broadcast", name)
 
 	def _team_total(self, user, **area):
 		"""How many agents the My Team list (POST /da-agents) shows ``user`` for the area."""
@@ -384,15 +408,25 @@ class TestBroadcast(IntegrationTestCase):
 	def test_da_can_target_own_kebele(self):
 		ctx = DA_W01
 		with as_user(ctx):
-			out = self._send(title="own kebele", kebele=KEBELE_W01)
+			out = svc.broadcast(title="own kebele", kebele=KEBELE_W01)
+		self.assertEqual(out["approval_status"], "Pending")
 		self.assertEqual(out["recipients"], 1)
+		self.assertIsNone(out["delivery_status"])
+		self.assertFalse(out["can_send"])
+		self.assertEqual(self._rows(DA_W02), [])
+		frappe.set_user("Administrator")
+		self._set_approval(out["broadcast_id"], "Approved")
+		with as_user(ctx):
+			sent = svc.send_broadcast(out["broadcast_id"])
+		self._run_jobs(sent["broadcast_id"])
+		self.assertEqual(len(self._rows(DA_W01)), 1)
 		self.assertEqual(self._rows(DA_W02), [])
 
 	def test_da_cannot_target_other_kebele(self):
 		ctx = DA_W01
 		with self.assertRaises(frappe.PermissionError):
 			with as_user(ctx):
-				self._send(title="x", kebele=KEBELE_W02)
+				svc.broadcast(title="x", kebele=KEBELE_W02)
 
 	def test_da_cannot_broadcast_wider_than_their_grant(self):
 		# A scoped grant (Region ET04 / Woreda ET04-W01) bounds where the DA may broadcast.
@@ -400,13 +434,172 @@ class TestBroadcast(IntegrationTestCase):
 		for area in ({}, {"woreda": "ET04-W09"}, {"region": "ET03"}):
 			with self.assertRaises(frappe.PermissionError):
 				with as_user(ctx):
-					self._send(title="x", **area)
+					svc.broadcast(title="x", **area)
 
 	def test_da_without_a_kebele_cannot_broadcast(self):
 		ctx = DA_ET03
 		with self.assertRaises(frappe.PermissionError):
 			with as_user(ctx):
-				self._send(title="x", kebele=KEBELE_W01)
+				svc.broadcast(title="x", kebele=KEBELE_W01)
+
+	def test_da_submit_stays_pending_until_send(self):
+		self.enqueue.reset_mock()
+		with as_user(DA_W01):
+			out = svc.broadcast(title="Wait for approve", kebele=KEBELE_W01)
+		self.assertEqual(out["approval_status"], "Pending")
+		self.assertFalse(out["can_send"])
+		self.enqueue.assert_not_called()
+		self.assertEqual(self._rows(DA_W01), [])
+		with self.assertRaises(frappe.ValidationError):
+			with as_user(DA_W01):
+				svc.send_broadcast(out["broadcast_id"])
+
+		frappe.set_user("Administrator")
+		self._set_approval(out["broadcast_id"], "Approved")
+		titles = frappe.get_all(
+			"DA Notification",
+			filters={"user": DA_W01, "kind": "Approval", "event": "broadcast_approved"},
+			pluck="title",
+		)
+		self.assertTrue(titles)
+		with as_user(DA_W01):
+			rows, _meta = svc.list_broadcasts(limit=50)
+			row = next(r for r in rows if r["broadcast_id"] == out["broadcast_id"])
+			self.assertTrue(row["can_send"])
+			sent = svc.send_broadcast(out["broadcast_id"])
+		self.assertEqual(sent["delivery_status"], "Queued")
+		self.assertFalse(sent["can_send"])
+		self._run_jobs(sent["broadcast_id"])
+		self.assertEqual([r.title for r in self._rows(DA_W01)], ["Wait for approve"])
+
+	def test_da_reject_notifies_and_blocks_send(self):
+		with as_user(DA_W01):
+			out = svc.broadcast(title="Will reject", kebele=KEBELE_W01)
+		frappe.set_user("Administrator")
+		self._set_approval(out["broadcast_id"], "Rejected")
+		self.assertTrue(
+			frappe.get_all(
+				"DA Notification",
+				filters={"user": DA_W01, "kind": "Approval", "event": "broadcast_rejected"},
+			)
+		)
+		with self.assertRaises(frappe.ValidationError):
+			with as_user(DA_W01):
+				svc.send_broadcast(out["broadcast_id"])
+
+	def test_unrelated_da_cannot_send_approved_broadcast(self):
+		with as_user(DA_W01):
+			out = svc.broadcast(title="Not other DA", kebele=KEBELE_W01)
+		frappe.set_user("Administrator")
+		self._set_approval(out["broadcast_id"], "Approved")
+		with self.assertRaises(frappe.PermissionError):
+			with as_user(DA_W02):
+				svc.send_broadcast(out["broadcast_id"])
+
+	def test_respective_supervisor_can_send_and_notifies_owner(self):
+		with as_user(DA_W01):
+			out = svc.broadcast(title="Sup will send", kebele=KEBELE_W01)
+		frappe.set_user("Administrator")
+		self._set_approval(out["broadcast_id"], "Approved")
+		frappe.db.delete(
+			"DA Notification",
+			{"user": DA_W01, "event": "broadcast_live", "reference_name": out["broadcast_id"]},
+		)
+		with as_user(SUP):
+			self.assertTrue(svc._can_send_broadcast(frappe.get_doc("DA Broadcast", out["broadcast_id"])))
+			sent = svc.send_broadcast(out["broadcast_id"])
+		self.assertEqual(sent["delivery_status"], "Queued")
+		self.assertFalse(sent["can_send"])
+		live = frappe.get_all(
+			"DA Notification",
+			filters={
+				"user": DA_W01,
+				"kind": "Broadcast",
+				"event": "broadcast_live",
+				"reference_name": out["broadcast_id"],
+			},
+			fields=["title"],
+		)
+		self.assertEqual(len(live), 1)
+		self.assertEqual(live[0].title, "Your broadcast is live")
+
+	def test_unrelated_supervisor_cannot_send(self):
+		with as_user(DA_W01):
+			out = svc.broadcast(title="Wrong woreda sup", kebele=KEBELE_W01)
+		frappe.set_user("Administrator")
+		self._set_approval(out["broadcast_id"], "Approved")
+		with self.assertRaises(frappe.PermissionError):
+			with as_user(SUP_OTHER):
+				svc.send_broadcast(out["broadcast_id"])
+
+	def test_admin_can_send_and_notifies_owner(self):
+		with as_user(DA_W01):
+			out = svc.broadcast(title="Admin will send", kebele=KEBELE_W01)
+		frappe.set_user("Administrator")
+		self._set_approval(out["broadcast_id"], "Approved")
+		frappe.db.delete(
+			"DA Notification",
+			{"user": DA_W01, "event": "broadcast_live", "reference_name": out["broadcast_id"]},
+		)
+		with as_user(ADMIN):
+			sent = svc.send_broadcast(out["broadcast_id"])
+		self.assertEqual(sent["delivery_status"], "Queued")
+		self.assertTrue(
+			frappe.get_all(
+				"DA Notification",
+				filters={
+					"user": DA_W01,
+					"kind": "Broadcast",
+					"event": "broadcast_live",
+					"reference_name": out["broadcast_id"],
+				},
+			)
+		)
+
+	def test_owner_send_does_not_emit_broadcast_live(self):
+		with as_user(DA_W01):
+			out = svc.broadcast(title="Owner sends self", kebele=KEBELE_W01)
+		frappe.set_user("Administrator")
+		self._set_approval(out["broadcast_id"], "Approved")
+		frappe.db.delete(
+			"DA Notification",
+			{"user": DA_W01, "event": "broadcast_live", "reference_name": out["broadcast_id"]},
+		)
+		with as_user(DA_W01):
+			svc.send_broadcast(out["broadcast_id"])
+		self.assertFalse(
+			frappe.get_all(
+				"DA Notification",
+				filters={
+					"user": DA_W01,
+					"event": "broadcast_live",
+					"reference_name": out["broadcast_id"],
+				},
+			)
+		)
+
+	def test_second_send_is_refused(self):
+		with as_user(DA_W01):
+			out = svc.broadcast(title="Once only", kebele=KEBELE_W01)
+		frappe.set_user("Administrator")
+		self._set_approval(out["broadcast_id"], "Approved")
+		with as_user(DA_W01):
+			svc.send_broadcast(out["broadcast_id"])
+		with self.assertRaises(frappe.ValidationError):
+			with as_user(DA_W01):
+				svc.send_broadcast(out["broadcast_id"])
+		with self.assertRaises(frappe.ValidationError):
+			with as_user(SUP):
+				svc.send_broadcast(out["broadcast_id"])
+
+	def test_privileged_create_still_queues_immediately(self):
+		with as_user(COMMS_NATIONAL):
+			out = svc.broadcast(title="Comms immediate", woreda="ET04-W01")
+		self.assertEqual(out["approval_status"], "Approved")
+		self.assertEqual(out["delivery_status"], "Queued")
+		self.assertFalse(out["can_send"])
+		job = self.enqueue.call_args
+		self.assertTrue(job.args[0].endswith("broadcast_delivery.build_recipient_logs"))
 
 	def test_source_is_stored_on_the_notification(self):
 		ctx = COMMS_NATIONAL
