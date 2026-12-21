@@ -150,56 +150,19 @@ def kebele_chain(kebele: str) -> dict:
 
 
 def live_geo() -> dict:
-	"""Active master chain for this site (do not invent Admin Area / dummy codes).
+	"""The fixture geography as a master chain: a Kebele, a sibling Kebele in its Woreda and
+	a Kebele of another Region.
 
-	Seeds/reactivates the shared test masters first so callers stay green after
-	``test_geo_master_sync`` clears tables (or on a fresh CI site with no kebeles).
+	Seeds/reactivates the shared test masters first (``test_geo_master_sync`` clears the
+	tables; a fresh CI site has none) and always uses the fixture codes, never whatever
+	Kebele the site lists first: a site with real geo data has other rows.
 	"""
 	ensure_geo_masters()
-	rows = frappe.get_all(
-		"DA Kebele", filters={"is_active": 1}, fields=["name", "woreda"], order_by="name asc", limit=1
-	)
-	if not rows:
-		frappe.throw("ensure_geo_masters left no active DA Kebele for live_geo()")
-	row = rows[0]
-	primary = kebele_chain(row.name)
-	siblings = frappe.get_all(
-		"DA Kebele",
-		filters={"woreda": primary["woreda"], "is_active": 1, "name": ("!=", primary["kebele"])},
-		pluck="name",
-		order_by="name asc",
-		limit=1,
-	)
-	foreign = None
-	for other_region in frappe.get_all(
-		"DA Region", filters={"name": ("!=", primary["region"])}, pluck="name", order_by="name asc"
-	):
-		zones = frappe.get_all("DA Zone", filters={"region": other_region}, pluck="name", limit=1)
-		if not zones:
-			continue
-		woredas = frappe.get_all("DA Woreda", filters={"zone": zones[0]}, pluck="name", limit=1)
-		if not woredas:
-			continue
-		kebeles = frappe.get_all(
-			"DA Kebele", filters={"woreda": woredas[0], "is_active": 1}, pluck="name", limit=1
-		)
-		if kebeles:
-			foreign = kebele_chain(kebeles[0])
-			break
-	if foreign is None:
-		cand = frappe.get_all(
-			"DA Kebele",
-			filters={"is_active": 1, "woreda": ("!=", primary["woreda"])},
-			pluck="name",
-			order_by="name asc",
-			limit=1,
-		)
-		if not cand:
-			frappe.throw("ensure_geo_masters left no foreign DA Kebele for live_geo()")
-		foreign = kebele_chain(cand[0])
+	primary = kebele_chain("ET04-W01-K01")
+	foreign = kebele_chain("ET03-W02-K01")
 	return {
 		**primary,
-		"other_kebele": siblings[0] if siblings else primary["kebele"],
+		"other_kebele": "ET04-W01-K02",
 		"foreign_kebele": foreign["kebele"],
 		"foreign_woreda": foreign["woreda"],
 		"foreign_region": foreign["region"],
