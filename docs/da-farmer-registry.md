@@ -166,8 +166,23 @@ fixed message that does not name internal hosts.
 
 ## Farmer count on DA Kebele and DA Hierarchy
 
-A daily job on the long queue (Scheduled Job Type
-`hierarchy_farmer_count.sync_farmer_counts_scheduled`) runs two steps:
+A daily sync (Scheduled Job Type `hierarchy_farmer_count.sync_farmer_counts_scheduled`) runs
+**one long-queue job per Woreda**:
+
+- The scheduled job only queues the dispatcher, `run_farmer_count_sync`. It signs in once,
+  shares the registry tokens with every job through the Redis cache (30 min), puts every
+  Woreda that has an active Kebele in a Redis list, and starts 20 Woreda jobs
+  (`MAX_PARALLEL_WOREDA_JOBS`).
+- Each `run_woreda_farmer_count` job runs step 1 for its Woreda's Kebeles, then step 2 for the
+  nodes of that Woreda (its own and its Kebeles'), then queues the next Woreda of the list. At
+  most 20 run at once, which spares the registry and keeps the long queue under Frappe's
+  `max_queued_jobs` limit.
+- A Redis counter of the Woredas left tells the last job to run step 2 for every node, so Zone,
+  Region and no-location nodes get their totals. A Woreda job that fails is logged
+  (**DA Woreda farmer count failed**) and still counts as done. If a worker is killed mid-job,
+  that day's full roll-up is skipped and the next run fixes it.
+
+The two steps:
 
 1. **DA Kebele** (`sync_kebele_farmer_counts`): `DA Kebele.farmer_count` (read-only Int) is set
    for every active Kebele but **Not Assigned**, from the registry.
@@ -195,7 +210,8 @@ its Woreda's or Region's sum; `farmers_by_location`).
 GET /agents/my-team returns it on each agent as `farmer_count` (the agent's node, joined on
 `user`; `null` when the agent has no node).
 
-By hand: `bench --site <site> execute da_services.services.hierarchy_farmer_count.sync_farmer_counts`.
+By hand, in one process (every Kebele, then every node):
+`bench --site <site> execute da_services.services.hierarchy_farmer_count.sync_farmer_counts`.
 
 ## Code
 
@@ -205,7 +221,7 @@ By hand: `bench --site <site> execute da_services.services.hierarchy_farmer_coun
 | `da_services/integrations/da_farmer_registry/client.py` | `FarmerRegistryClient.search_in_a_register`, `client_from_settings` |
 | `da_services/integrations/da_farmer_registry/errors.py` | `FarmerRegistryError` with a `kind` (`config`, `unauthorized`, `unavailable`, `rejected`) |
 | `da_services/services/utils.py` (`apply_geo_user_permissions`) | Geo codes of `filter_by` from User Permissions, sent as names |
-| `da_services/services/hierarchy_farmer_count.py` | Daily `farmer_count` sync: DA Kebele from the registry, then DA Hierarchy |
+| `da_services/services/hierarchy_farmer_count.py` | Daily `farmer_count` sync, one job per Woreda: DA Kebele from the registry, then DA Hierarchy |
 | `da_services/tests/test_da_farmer_registry.py` | Tests; the registry is mocked |
 | `da_services/tests/test_geo_user_permission_filter.py` | Tests of `apply_geo_user_permissions` |
 

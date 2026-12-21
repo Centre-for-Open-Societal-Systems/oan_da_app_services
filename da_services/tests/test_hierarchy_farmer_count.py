@@ -17,6 +17,8 @@ from da_services.tests.fixtures import ensure_geo_masters
 WOREDA_USER = "zztest-fc-woreda@example.com"
 WOREDA_USER_2 = "zztest-fc-woreda2@example.com"
 KEBELE_USER = "zztest-fc-kebele@example.com"
+ZONE_USER = "zztest-fc-zone@example.com"
+USERS = (KEBELE_USER, WOREDA_USER_2, WOREDA_USER, ZONE_USER)  # leaves first
 WOREDA = {"region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01"}
 WOREDA_FILTER = {
 	"region_name": {"eq": "Oromia"},
@@ -30,6 +32,9 @@ class FakeCounter:
 
 	def __init__(self, counts, fail=()):
 		self.counts, self.fail, self.calls = counts, fail, []
+
+	def close(self):
+		pass
 
 	def count(self, filter_by):
 		self.calls.append(filter_by)
@@ -51,10 +56,10 @@ def _node(user, location, is_group=0):
 
 def _cleanup():
 	"""Remove only this module's nodes and users (leaves first)."""
-	for user in (KEBELE_USER, WOREDA_USER_2, WOREDA_USER):
+	for user in USERS:
 		if frappe.db.exists("DA Hierarchy", user):
 			frappe.delete_doc("DA Hierarchy", user, ignore_permissions=True, force=True)
-	for user in (KEBELE_USER, WOREDA_USER_2, WOREDA_USER):
+	for user in USERS:
 		if frappe.db.exists("User", user):
 			frappe.delete_doc("User", user, ignore_permissions=True, force=True)
 
@@ -73,6 +78,8 @@ class TestHierarchyFarmerCount(IntegrationTestCase):
 		_node(WOREDA_USER, WOREDA, is_group=1)
 		_node(WOREDA_USER_2, WOREDA)
 		_node(KEBELE_USER, {**WOREDA, "kebele": "ET04-W01-K01"})
+		frappe.cache.delete_value(hierarchy_farmer_count.TOKEN_CACHE_KEY)
+		self.addCleanup(frappe.cache.delete_value, hierarchy_farmer_count.TOKEN_CACHE_KEY)
 
 	def _count(self, name):
 		return frappe.db.get_value("DA Hierarchy", name, "farmer_count")
@@ -133,6 +140,99 @@ class TestHierarchyFarmerCount(IntegrationTestCase):
 		)
 		self.assertTrue(enqueue.call_args.kwargs["deduplicate"])
 
+	def _run(self, woredas):
+		"""A run in Redis, as the dispatcher starts one; its keys are removed after the test."""
+		run_id = frappe.generate_hash(length=12)
+		hierarchy_farmer_count._start_run(run_id, woredas)
+		self.addCleanup(
+			frappe.cache.delete,
+			hierarchy_farmer_count._run_key(run_id, "todo"),
+			hierarchy_farmer_count._run_key(run_id, "pending"),
+		)
+		return run_id
+
+	def _pending(self, run_id):
+		value = frappe.cache.get(hierarchy_farmer_count._run_key(run_id, "pending"))
+		return None if value is None else int(value)
+
+	def test_dispatcher_signs_in_once_and_starts_capped_woreda_jobs(self):
+		with (
+			patch.object(hierarchy_farmer_count.RegistryCounter, "sign_in") as sign_in,
+			patch.object(hierarchy_farmer_count.frappe, "enqueue", return_value=object()) as enqueue,
+			patch.object(hierarchy_farmer_count, "MAX_PARALLEL_WOREDA_JOBS", 1),
+			patch.object(
+				hierarchy_farmer_count, "_start_run", wraps=hierarchy_farmer_count._start_run
+			) as start,
+		):
+			hierarchy_farmer_count.run_farmer_count_sync()
+
+		sign_in.assert_called_once()
+		run_id, woredas = start.call_args.args
+		self.addCleanup(
+			frappe.cache.delete,
+			hierarchy_farmer_count._run_key(run_id, "todo"),
+			hierarchy_farmer_count._run_key(run_id, "pending"),
+		)
+		self.assertIn("ET04-W01", woredas)
+		self.assertNotIn("ET04-W02", woredas)  # no Kebeles: no job
+		self.assertEqual(enqueue.call_count, 1)  # capped; each job queues the next
+		kwargs = enqueue.call_args.kwargs
+		self.assertEqual(enqueue.call_args.args[0], hierarchy_farmer_count.WOREDA_JOB)
+		self.assertEqual((kwargs["queue"], kwargs["woreda"], kwargs["run_id"]), ("long", woredas[0], run_id))
+		self.assertEqual(kwargs["job_id"], f"hierarchy_farmer_count.woreda.{woredas[0]}")
+		self.assertTrue(kwargs["deduplicate"])
+		self.assertEqual(self._pending(run_id), len(woredas))
+		todo = frappe.cache.lrange(hierarchy_farmer_count._run_name(run_id, "todo"), 0, -1)
+		self.assertEqual([w.decode() for w in todo], woredas[1:])
+
+	def test_woreda_job_counts_its_kebeles_and_nodes_then_queues_the_next(self):
+		_node(ZONE_USER, {"region": "ET04", "zone": "ET04-Z01"})
+		run_id = self._run(["ET04-W01", "ET03-W02"])
+		# The dispatcher already popped ET04-W01 to queue its job.
+		frappe.cache.lpop(hierarchy_farmer_count._run_name(run_id, "todo"))
+		fake = FakeCounter({"Bako 01": 7, "Bako 02": 5, "Ankober 01": 9})
+		with (
+			patch.object(hierarchy_farmer_count, "RegistryCounter", return_value=fake),
+			patch.object(hierarchy_farmer_count.frappe, "enqueue", return_value=object()) as enqueue,
+		):
+			hierarchy_farmer_count.run_woreda_farmer_count("ET04-W01", run_id)
+
+		# Only this Woreda's Kebeles were asked for.
+		self.assertTrue(fake.calls)
+		self.assertTrue(all(call["woreda_name"] == {"eq": "Bako Tibe"} for call in fake.calls))
+		self.assertEqual((self._count(KEBELE_USER), self._count(WOREDA_USER)), (7, 12))
+		self.assertEqual(self._count(ZONE_USER), 0)  # the full roll-up waits for the last Woreda
+		self.assertEqual(enqueue.call_args.kwargs["woreda"], "ET03-W02")
+		self.assertEqual(self._pending(run_id), 1)
+
+	def test_last_woreda_job_runs_the_full_roll_up_even_when_it_fails(self):
+		_node(ZONE_USER, {"region": "ET04", "zone": "ET04-Z01"})
+		frappe.db.set_value("DA Kebele", "ET04-W01-K01", "farmer_count", 4, update_modified=False)
+		run_id = self._run(["ET03-W02"])
+		frappe.cache.lpop(hierarchy_farmer_count._run_name(run_id, "todo"))
+
+		class Broken(FakeCounter):
+			def count(self, filter_by):
+				raise hierarchy_farmer_count.FarmerCountSyncError("no login")
+
+		with (
+			patch.object(hierarchy_farmer_count, "RegistryCounter", return_value=Broken({})),
+			patch.object(frappe, "log_error") as log_error,
+		):
+			hierarchy_farmer_count.run_woreda_farmer_count("ET03-W02", run_id)
+
+		log_error.assert_called_once()
+		self.assertIsNone(self._pending(run_id))  # the run is over and its keys are gone
+		self.assertGreaterEqual(self._count(ZONE_USER), 4)  # rolled up from the stored counts
+
+	def test_a_woreda_still_queued_from_an_earlier_run_counts_as_done(self):
+		run_id = self._run(["ET04-W01", "ET03-W02"])
+		with patch.object(hierarchy_farmer_count.frappe, "enqueue", side_effect=[None, object()]) as enqueue:
+			hierarchy_farmer_count._enqueue_next_woreda(run_id)
+		self.assertEqual(enqueue.call_count, 2)
+		self.assertEqual(enqueue.call_args.kwargs["woreda"], "ET03-W02")
+		self.assertEqual(self._pending(run_id), 1)
+
 	def test_kebele_counts_are_committed_as_the_run_goes(self):
 		"""A run that stops keeps the counts it read."""
 		with patch.object(hierarchy_farmer_count, "COMMIT_EVERY", 2):
@@ -161,3 +261,8 @@ class TestHierarchyFarmerCount(IntegrationTestCase):
 		self.assertEqual(count, 12)
 		self.assertEqual(login.call_count, 2)
 		self.assertEqual((clients[-1].token, clients[-1].csrf), ("tok", "csrf"))
+
+		# Another job's counter reuses the shared tokens: no new login.
+		with patch.object(hierarchy_farmer_count.utils, "sync_account_login") as login:
+			RegistryCounter(client_factory=Client).count(WOREDA_FILTER)
+		login.assert_not_called()
