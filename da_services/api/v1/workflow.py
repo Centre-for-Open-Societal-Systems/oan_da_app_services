@@ -28,7 +28,9 @@ from da_services.services.utils import caller_credentials
 def list_workflow_actions(**kwargs):
 	"""The Workflow Actions of any doctype with a Workflow that the caller may act on, newest first.
 
-	Query: status (Open | Completed | all, default Open; a non-Administrator only ever sees Open),
+	Query: status (Open | Completed | all, default Open). Open: the Open actions whose permitted
+	roles the caller holds (Administrator: all). Completed: for a non-Administrator, only the ones
+	they completed themselves (completed_by); Administrator: all. all: both together.
 	reference_doctype and workflow_state (multi-select: list, JSON array or comma-separated),
 	limit (default 50, at most 500), start (default 0).
 

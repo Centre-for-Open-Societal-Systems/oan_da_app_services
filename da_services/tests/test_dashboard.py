@@ -273,7 +273,7 @@ class TestWoredaHealth(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		create_administrative_areas()
 		# Fixture skips existing rows; pin display names so assertions are stable on reused sites.
-		frappe.db.set_value("DA Administrative Area", "ET04-W01", "name_en", "Bako Tibe")
+		frappe.db.set_value("DA Woreda", "ET04-W01", "woreda_name", "Bako Tibe")
 		for dt in ("DA Visit", "DA Farmer Reference", "DA RBAC Assignment"):
 			frappe.db.delete(dt)
 		_user(DA1, [C.ROLE_DA])

@@ -46,14 +46,14 @@ Appendix A), Part 1 HLD (sections 5, 7, 9, 10.3), DA Services Part 2 brief (sect
 | Doctype names | Prefix `DA ` (e.g. `DA Visit`) so names cannot collide with other OAN apps on a shared bench |
 | Naming series | `format:DA-<3-letter code>-{YYYY}-{#######}` for operational records; natural keys for lookups |
 | External references | Plain `Data` fields, indexed: `da_id`, `farmer_id`, `external_case_id`, `submission_id`. Masters are external, so no `Link` |
-| Users | `Link` to `User`; the DA user ↔ DA-ID binding comes from `DA RBAC Assignment` |
-| Administrative codes | `region`, `zone`, `woreda`, `kebele` as codes (`Data`) today; `Link` to `DA Administrative Area` once the master is synced (migration path noted) |
+| Users | `Link` to `User`. The DA user ↔ DA-ID binding lives on the User: `User.username` is the DA-ID shown to people (doctypes fetch it as `da_id` with `fetch_from: user.username`, as DA Hierarchy, DA RBAC Assignment, DA Visit and DA Task do), and `User.da_registry_id` is the DA Registry's own record id (a UUID; IAM's `da_id` claim) |
+| Administrative codes | `region`, `zone`, `woreda`, `kebele` as `Link` fields to the geo masters (`DA Region` / `DA Zone` / `DA Woreda` / `DA Kebele`), so User Permissions scope them; older projections may still hold plain codes (`Data`) |
 | Device fields | `client_op_id` (unique per device operation, idempotency), `device_id`, `captured_at`, `sync_state` using the HLD 9.1 vocabulary |
 | Timestamps | Frappe `creation`/`modified` plus domain times (`scheduled_at`, `completed_at`, `applied_at`) where they differ (HLD 10.3 "captured, submitted, processed, applied") |
 | Attachments | Child table with `file` (Data pointer: `s3://bucket/key` via Garage), `kind`, `content_hash`, `captured_at`; dedupe by hash (HLD 9.2); open via API `view_url` |
 | Soft history | Nothing user-facing is hard-deleted: revoke, end, cancel, supersede. Registry-mirrored fields are read-only |
 | Localisation | Labels in English and Amharic where shown to farmers/DAs: `*_en`, `*_am` on lookup and content doctypes |
-| Permissions | DocPerms per role + `permission_query_conditions`/`has_permission` hooks for scope (pattern already in `permissions.py`). Every new doctype registers both before exposure |
+| Permissions | DocPerms per role + Frappe User Permissions for scope: Link fields to the geo masters (geography) and to `User` (people, from DA Hierarchy). No custom `permission_query_conditions` / `has_permission` hooks for scope (`docs/rbac.md`) |
 | Audit | `track_changes: 1` on operational doctypes; `DA Audit Event` for denials, approvals, assignments, lifecycle decisions, integration outcomes |
 
 ---
@@ -66,7 +66,8 @@ Phases follow the Part 2 brief order adapted to the DA role first.
 |---|---|---|---|---|
 | 1 | DA RBAC Assignment | Access | ✅ built | Services |
 | 2 | DA Audit Event | Access | ✅ built | Services |
-| 3 | DA Administrative Area | Reference | 2 | Master data / GIS (read-only here) |
+| 2b | DA Hierarchy | Access | ✅ built | Services (reporting lines; drives User Permissions on `User`) |
+| 3 | Geo masters (DA Region / Zone / Woreda / Kebele) | Reference | 2 | Master data (read-only here) |
 | 4 | DA Reference Value | Reference | 2 | Services (config) |
 | 5 | DA Agent Reference | Registry bridge | 2 | **DA Registry** (read-only projection) |
 | 6 | DA Profile Change Request | Registry bridge | 2 | Services (request) → Registry (result) |
@@ -104,21 +105,15 @@ Link, Table, Small Text, Text, JSON, Attach.
 
 ## 4. Reference and registry bridge
 
-### 4.1 DA Administrative Area (read-only lookup)
+### 4.1 Geography: the geo masters (read-only lookup)
 
-Tree of Region → Zone → Woreda → Kebele, refreshed from the master source. Never edited
-in Desk. Source system is an open question (Catalog API, OpenG2P, or the seed the
-Grievance app uses).
-
-| Field | Type | Notes |
-|---|---|---|
-| `code` | Data, unique | e.g. `ET04`, `ET04-Z01`, `ET04-W01`, `ET04-W01-K03`; also the `name` |
-| `level` | Select: Region / Zone / Woreda / Kebele | |
-| `parent_area` | Link DA Administrative Area | `is_group` tree with `lft`/`rgt` for subtree queries |
-| `name_en`, `name_am` | Data | |
-| `active` | Check | |
-| `boundary_ref` | Data | GIS boundary id/version for geofence checks |
-| `source`, `source_version`, `last_synced_at` | Data / Data / Datetime | provenance |
+`DA Country` / `DA Region` / `DA Zone` / `DA Woreda` / `DA Kebele` (module **DA Master**),
+filled from Master Data by `geo_master_sync`. Each level has a code (also the `name`), a
+display name (`region_name`, `zone_name`, `woreda_name`, `kebele_name`), `is_active` and a
+Link to its parent (`region`, `zone`, `woreda`). Read through `services/geo.py`
+(`list_masters`, `display_name(s)`, `ancestors_of_kebele` / `ancestors_of_woreda`).
+They replace the former `DA Administrative Area` tree, which was removed. They hold no
+Kebele boundary, so the assignment geofence records "Not checked".
 
 ### 4.2 DA Reference Value (dropdowns)
 
@@ -513,7 +508,7 @@ sync keep `Pending`.
 | `state` | Select: Proposed / Validated / Flagged / Effective / Superseded | portal vocabulary; one live row per DA |
 | `mode` | Select: Automatic / Manual | FSD 3.5 farmer association |
 | `effective_date`, `reason`, `assigned_by` | | |
-| `geofence_result`, `geofence_reason`, `da_lat`, `da_lng` | | Not checked / In-boundary / Out-of-bounds; point-in-polygon against the Kebele `boundary_geojson` |
+| `geofence_result`, `geofence_reason`, `da_lat`, `da_lng` | | Not checked / In-boundary / Out-of-bounds; always Not checked today: the geo masters hold no Kebele boundary |
 | `supersedes`, `superseded_by` | Link self | history chain |
 | `registry_sync_state`, `registry_reference`, `registry_error` | | Pending / Accepted / Failed / Not sent; only Effective rows are pushed (`push_profile_update`, reference = row name) |
 | `client_op_id` | | idempotency |
@@ -521,8 +516,8 @@ sync keep `Pending`.
 `after_insert` supersedes the rows this decision replaces, syncs User Permissions and sends the DA a
 `DA Notification` (`assignment_created` for Effective, `assignment_flagged` for Flagged).
 
-`DA Administrative Area` (4.1) gained `boundary_geojson` (JSON) so the geofence check can run
-before a GIS service exists; `boundary_ref` stays for the master's id/version.
+The geofence check (`utils/geofence.py`) is kept, but the geo masters (4.1) hold no Kebele
+boundary, so every assignment records `geofence_result` = Not checked.
 
 ## 6. Supervision and lifecycle (Part 2)
 
@@ -736,6 +731,32 @@ Until PR #6 adopts this, new integrations must not build on the v1 shape.
 
 Already built; see `docs/rbac.md`.
 
+### 8.3 DA Hierarchy (reporting lines and people scope)
+
+Who reports to whom, as a tree of users (NestedSet, like ERPNext's Department). One root,
+`All DA Hierarchy`, has no user; every other node is named after its `user`, and a node
+saved without a parent is placed under the root. A node can only sit under a group
+(`is_group`).
+
+| Field | Type | Notes |
+|---|---|---|
+| `user` | Link User | the node's person; also the node's `name` |
+| `parent_da_hierarchy` | Link DA Hierarchy | the manager's node; `lft` / `rgt` / `old_parent` kept by NestedSet |
+| `is_group` | Check | may have nodes under it |
+| `full_name`, `da_id` | Data | fetched from `user.full_name` / `user.username` |
+| `designation` | Link DA Position | |
+| `country`, `region`, `zone`, `woreda`, `kebele` | Link geo masters | the node's area; an Effective DA Kebele Assignment moves it (5.13) |
+| `fayda_id`, `mobile_number`, `specialisation` | Data | |
+| `farmer_count` | Int | DA Kebele farmer counts summed for the node's location (`services/hierarchy_farmer_count.py`) |
+
+**People scope.** The tree is what restricts which users someone may see, through Frappe
+User Permissions on `User`: `services/hierarchy_user_permissions.py` gives each user with a
+node one User Permission (`apply_to_all_doctypes`) for themselves and for every user whose
+node is below theirs (`lft` / `rgt`). Frappe then limits every DocType with a Link field to
+`User` to those users. A manager sees their team, a DA only themselves; a user with no node
+is not restricted by person. The sync runs on node save / delete (the node's user and
+everyone above its old and new parent) and daily. See `docs/rbac.md`.
+
 ---
 
 ## 9. ERD
@@ -838,8 +859,11 @@ as relations to the projection doctypes for readability.
 | Integration Event | – | – | – | read/retry | – |
 | Audit Event | – | – | – | read/export | – |
 
-Scope is enforced through `permission_query_conditions` + `has_permission` per doctype
-and the service-layer `require_da_access` rule (`docs/rbac.md`).
+Scope is enforced by Frappe only: DocPerms (Role Permission Manager) for the actions, and
+User Permissions for the rows. Geography comes from User Permissions on `DA Region` /
+`DA Zone` / `DA Woreda` / `DA Kebele` (from DA RBAC Assignment and DA Kebele Assignment),
+people from User Permissions on `User` (from DA Hierarchy, 8.3). There are no custom
+`permission_query_conditions` / `has_permission` hooks for scope (`docs/rbac.md`).
 
 ---
 
@@ -847,7 +871,7 @@ and the service-layer `require_da_access` rule (`docs/rbac.md`).
 
 | Phase | Doctypes | Depends on |
 |---|---|---|
-| 2a | DA Administrative Area, DA Reference Value, DA Integration Event, DA Notification | – |
+| 2a | DA Reference Value, DA Integration Event, DA Notification | – |
 | 2b | DA Agent Reference, DA Profile Change Request | Registry integration decision (B1) |
 | 2c | DA Farmer Link, DA Farmer Reference, DA Visit (+attachment, advisory QA), DA Task, DA Advisory Note | Farmer Registry contract (mock first) |
 | 2d | DA Device Sync Operation, DA Sync Conflict | 2c |

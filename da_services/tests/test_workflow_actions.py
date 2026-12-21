@@ -15,7 +15,9 @@ SUP = "zztest-wf-sup@da.local"
 KEBELE = "ET04-W01-K01"  # Bako 01
 
 
-def _action(reference_doctype, reference_name, role, state="Pending Supervisor", status="Open"):
+def _action(
+	reference_doctype, reference_name, role, state="Pending Supervisor", status="Open", completed_by=None
+):
 	return (
 		frappe.get_doc(
 			{
@@ -24,6 +26,7 @@ def _action(reference_doctype, reference_name, role, state="Pending Supervisor",
 				"reference_name": reference_name,
 				"workflow_state": state,
 				"status": status,
+				"completed_by": completed_by,
 				"permitted_roles": [{"role": role}],
 			}
 		)
@@ -111,9 +114,33 @@ class TestWorkflowActions(IntegrationTestCase):
 		self.assertNotIn(self.sup_action, items)
 		self.assertEqual(api.list_workflow_actions(status="Nope")["code"], "VALIDATION_ERROR")
 
+	def test_a_non_administrator_sees_the_completed_actions_they_completed(self):
+		mine = _action(
+			"DA Kebele Assignment", self.assignment, C.ROLE_SUPERVISOR, "Applied", "Completed", SUP
+		)
+		with as_user(SUP):
+			items, meta = self._items(status="Completed")
+		self.assertIn(mine, items)
+		self.assertNotIn(self.done_action, items)  # completed by someone else
+		self.assertNotIn(self.sup_action, items)  # open
+		self.assertEqual(meta["total"], len(items))
+
+		with as_user(SUP):
+			items, meta = self._items(status="all")
+		self.assertTrue({self.sup_action, mine} <= set(items))  # my roles' Open + my Completed
+		self.assertFalse({self.admin_action, self.done_action} & set(items))
+		self.assertEqual(meta["total"], len(items))
+
+		with as_user(SUP):  # the other filters still apply
+			out = api.list_workflow_actions(status="Completed", reference_doctype="Note")
+		self.assertNotIn(mine, {i["name"] for i in out["data"]})
+
 	def test_a_user_without_desk_access_is_refused(self):
 		with as_user(self.da_user):
 			out = api.list_workflow_actions()
+		self.assertEqual(out.get("code"), "PERMISSION_DENIED", out)
+		with as_user(self.da_user):  # the Completed path keeps the same DocPerm gate
+			out = api.list_workflow_actions(status="Completed")
 		self.assertEqual(out.get("code"), "PERMISSION_DENIED", out)
 
 

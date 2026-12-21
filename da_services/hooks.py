@@ -198,8 +198,8 @@ scheduler_events = {
 		# DA Country / Region / Zone / Woreda / Kebele masters, logged in with the
 		# Master Data Sync account of DA Services Settings.
 		"da_services.services.geo_master_sync.sync_geo_masters_scheduled",
-		# DA Hierarchy farmer_count from the Farmer Registry (as GET /farmers counts), per
-		# node location, logged in with the same Master Data Sync account.
+		# DA Kebele / DA Hierarchy farmer_count from the Farmer Registry (as GET /farmers counts):
+		# one long-queue job per Woreda, then the full roll-up; same Master Data Sync account.
 		"da_services.services.hierarchy_farmer_count.sync_farmer_counts_scheduled",
 		# DA Kebele grievance_count from the Grievance Service (calendar-month totals),
 		# logged in with the same Master Data Sync account.

@@ -12,9 +12,8 @@ What is ours and what is not:
   posting in force; a Flagged row is a pending decision shown next to it.
 - Farmer counts come from the registry projection (`farmer_count`) until the Farmer
   Registry link exists; households are unknown today and returned as null.
-- Geofence: the DA position (sent by the client, or unknown) against the Kebele's
-  boundary from DA Administrative Area. No boundary → "Not checked", recorded, not
-  blocking.
+- Geofence: the geo masters (DA Region / Zone / Woreda / Kebele) hold no boundaries, so
+  the result is always "Not checked", recorded, not blocking.
 
 Consistency: the decision (new row + supersessions) is committed before the registry push and the notification, which are best-effort and
 recorded on the row; a failure there never loses the decision.
@@ -25,13 +24,10 @@ a DA reads their own row only.
 
 from __future__ import annotations
 
-import json
-
 import frappe
 from frappe import _
 from frappe.utils import getdate
 
-from da_services.da_services.doctype.da_administrative_area.da_administrative_area import ancestors_of
 from da_services.da_services.doctype.da_kebele_assignment.da_kebele_assignment import LIVE_STATES
 from da_services.integrations.da_registry.client import (
 	DARegistryContractPending,
@@ -40,6 +36,7 @@ from da_services.integrations.da_registry.client import (
 )
 from da_services.integrations.da_registry.schemas import DAReference
 from da_services.services import constants as C
+from da_services.services import geo
 from da_services.utils import geofence
 from da_services.utils.permissions import require_permission
 
@@ -71,33 +68,13 @@ ASSIGNMENT_FIELDS = [
 
 
 def areas(*, level: str | None = None, parent: str | None = None, q: str | None = None) -> list[dict]:
-	filters: dict = {"active": 1}
-	if level:
-		filters["level"] = level
-	if parent:
-		filters["parent_area"] = parent
-	if q:
-		# Parameterised by Frappe; only the LIKE wildcards need escaping so "Bako_01"
-		# matches literally.
-		needle = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")[:80]
-		filters["name_en"] = ("like", f"%{needle}%")
-	return frappe.get_all(
-		"DA Administrative Area",
-		filters=filters,
-		fields=["name as code", "level", "parent_area", "name_en", "name_am", "boundary_ref"],
-		order_by="name_en asc",
-		limit_page_length=0,
-	)
+	"""Active geo master rows of one level (Region, Zone, Woreda or Kebele)."""
+	return geo.list_masters(level=level, parent=parent, q=q)
 
 
 def _area_names(codes: set[str]) -> dict[str, str]:
-	codes = {c for c in codes if c}
-	if not codes:
-		return {}
-	rows = frappe.get_all(
-		"DA Administrative Area", filters={"name": ("in", list(codes))}, fields=["name", "name_en"]
-	)
-	return {r.name: r.name_en for r in rows}
+	"""Kebele code -> Kebele name, from DA Kebele."""
+	return geo.display_names("DA Kebele", codes)
 
 
 # -- rows ---------------------------------------------------------------------------
@@ -184,9 +161,8 @@ def _resolve_officer_scope(woreda: str | None) -> tuple[str | None, str | None]:
 	"""(woreda, region) to list: the Woreda asked for. Required."""
 	if not woreda:
 		frappe.throw(_("woreda is required."), frappe.ValidationError)
-	tree = ancestors_of(woreda)
-	if tree["woreda"] != woreda:
-		frappe.throw(_("{0} is not a Woreda in the administrative area master.").format(woreda))
+	if not frappe.db.exists("DA Woreda", woreda):
+		frappe.throw(_("{0} is not a Woreda in the geography masters.").format(woreda))
 	return woreda, None
 
 
@@ -353,23 +329,15 @@ def assign(
 			frappe.ValidationError,
 		)
 
-	area = frappe.db.get_value(
-		"DA Administrative Area", kebele, ["level", "active", "name_en", "boundary_geojson"], as_dict=True
-	)
-	if not area or area.level != "Kebele":
-		frappe.throw(_("{0} is not a Kebele in the administrative area master.").format(kebele))
+	area = frappe.db.get_value("DA Kebele", kebele, ["is_active", "kebele_name"], as_dict=True)
+	if not area or not area.is_active:
+		frappe.throw(_("{0} is not an active Kebele in the geography masters.").format(kebele))
 	# Scope: the officer's User Permissions (DA Woreda, through DA Kebele.woreda) must
 	# reach the Kebele. The row itself is inserted with ignore_permissions below.
-	if frappe.db.exists("DA Kebele", kebele):
-		require_permission("DA Kebele", "read", doc=kebele)
+	require_permission("DA Kebele", "read", doc=kebele)
 
-	boundary = area.boundary_geojson
-	if isinstance(boundary, str):
-		try:
-			boundary = json.loads(boundary) if boundary else None
-		except ValueError:
-			boundary = None
-	result, why = geofence.check(loc.get("lat"), loc.get("lng"), boundary, area.name_en)
+	# The geo masters hold no Kebele boundary: the check records "Not checked".
+	result, why = geofence.check(loc.get("lat"), loc.get("lng"), None, area.kebele_name)
 	state = "Flagged" if result == geofence.OUT_OF_BOUNDS else "Effective"
 
 	doc = frappe.get_doc(

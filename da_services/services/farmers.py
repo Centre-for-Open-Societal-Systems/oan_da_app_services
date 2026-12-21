@@ -10,7 +10,6 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Count, Max
 
-from da_services.da_services.doctype.da_administrative_area.da_administrative_area import ancestors_of
 from da_services.da_services.doctype.da_visit.da_visit import OPEN_STATES
 from da_services.integrations.farmer_registry import get_farmer_registry_client, intake
 from da_services.integrations.farmer_registry.client import FarmerRegistryClientError, FarmerRegistryError
@@ -25,6 +24,7 @@ from da_services.integrations.farmer_registry.mapper import (
 	registration_to_dict,
 )
 from da_services.services import constants as C
+from da_services.services import geo
 from da_services.services.da_lookup import get_da_reference
 from da_services.services.pending_actions import derive_pending_actions_batch
 from da_services.utils.permissions import require_permission
@@ -259,11 +259,8 @@ def _empty_search_page(page: int, page_size: int) -> dict:
 
 
 def _area_names(codes: list) -> list[str]:
-	"""English names of DA Administrative Areas, for matching the registry's *_name values."""
-	if not codes:
-		return []
-	rows = frappe.get_all("DA Administrative Area", filters={"name": ("in", list(codes))}, fields=["name_en"])
-	return [r.name_en for r in rows if r.name_en]
+	"""DA Kebele names, for matching the registry's *_name values."""
+	return list(geo.display_names("DA Kebele", codes).values())
 
 
 def _kebele_filter_values(kebele: str):
@@ -271,17 +268,12 @@ def _kebele_filter_values(kebele: str):
 	raw = (kebele or "").strip()
 	if not raw:
 		return raw
-	row = frappe.db.get_value(
-		"DA Administrative Area",
-		raw.upper(),
-		["name", "name_en"],
-		as_dict=True,
-	)
+	row = frappe.db.get_value("DA Kebele", raw, ["name", "kebele_name"], as_dict=True)
 	if not row:
 		return raw
 	values = [row.name]
-	if row.name_en and row.name_en not in values:
-		values.append(row.name_en)
+	if row.kebele_name and row.kebele_name not in values:
+		values.append(row.kebele_name)
 	return ("in", values) if len(values) > 1 else row.name
 
 

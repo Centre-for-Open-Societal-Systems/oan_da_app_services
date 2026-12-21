@@ -19,7 +19,7 @@ import frappe
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
-from da_services.da_services.doctype.da_portal_menu_item.da_portal_menu_item import cached_menu
+from da_services.da_settings.doctype.da_portal_menu_item.da_portal_menu_item import cached_menu
 from da_services.services import constants as C
 from da_services.services import geo
 
