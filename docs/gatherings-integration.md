@@ -42,7 +42,7 @@ Required from the frontend:
 | `title` | Gathering title |
 | `scheduled_at` **or** `date` (+ optional `time`, default `09:00`) | Site-local datetime |
 | `location.name` | **Venue** (editable). Required. |
-| `farmers` | List of 1–20 objects: `farmer_id`, `farmer_name`, `phone` — **all required** from FE |
+| `farmers` | List of 1–20 objects: `farmer_id`, `farmer_name` (**required** from FE), `phone` (optional — farmers without a registered mobile get no SMS) |
 | `notify_farmers_sms` | **Required** boolean (`true` / `false`). Omit → 400. |
 
 Optional client location: `location.landmark`, `location.lat` / `location.lng` (map only).
@@ -68,10 +68,12 @@ Product rules (service / DocType):
 When `notify_farmers_sms` is true, the service builds a short invite message
 (DA display name, date, time; **Venue** from `location_name` or composed `address` when
 venue is empty; **Coordinates** only when both lat and lng are present), writes one SMS
-log row per attendee, and calls `queue_sms` in the create request (`purpose=transactional`,
-`source_reference` = log name). Messaging owns outbox dispatch (no DA delivery job).
-Valid numbers stay `Queued` with `provider_ref` set; invalid numbers or a failed queue mark
-the row `Skipped`. Create never fails on SMS.
+log row per attendee with a valid mobile (`clean_mobile`), and calls `queue_sms` in the
+create request (`purpose=transactional`, `source_reference` = log name). Messaging owns
+outbox dispatch (no DA delivery job). Queued numbers stay `Queued` with `provider_ref` set;
+a failed queue marks the row `Skipped` ("SMS not queued"). Attendees with a missing or
+invalid `phone` are marked `Skipped` with **no** SMS log row and no SMS attempt. Create
+never fails on SMS.
 
 Template:
 

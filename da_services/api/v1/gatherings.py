@@ -6,8 +6,8 @@ GET  /api/v1/da-services/gatherings/<gathering_id>  one gathering
 POST /api/v1/da-services/gatherings/<gathering_id>/complete
 POST /api/v1/da-services/gatherings/<gathering_id>/cancel  {reason}
 
-Plan requires FE ``user`` (User Link) and ``farmers[]`` with ``farmer_id``,
-``farmer_name``, and ``phone`` (no DA Farmer Reference lookup). ``da_id`` is
+Plan requires FE ``user`` (User Link) and ``farmers[]`` with ``farmer_id`` and
+``farmer_name``; ``phone`` is optional (no DA Farmer Reference lookup). ``da_id`` is
 legacy/envelope only; the row uses ``User.username``. Location client
 inputs are venue (``location.name``), ``landmark``, lat/lng only — address +
 region/zone/woreda/kebele are stamped read-only from the DA's Effective Kebele

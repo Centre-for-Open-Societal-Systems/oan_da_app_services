@@ -315,16 +315,17 @@ submitted list are a mock bug (the data file says 2026).
 
 ### 2.Gatherings Plan a gathering (`/gatherings` — portal route TBD)
 
-A DA plans a gathering for **1–20 farmers** (FE picker is kebele-scoped; server requires name + phone snapshots). Client location inputs are
+A DA plans a gathering for **1–20 farmers** (FE picker is kebele-scoped; server requires name snapshots; phone optional). Client location inputs are
 **Venue** (`location.name`), optional `landmark` + lat/lng. Composed `address` + region/zone/woreda/kebele
 are stamped read-only from the DA's Effective Kebele Assignment. Access mirrors Visits: Role DocPerm + User
 Permissions; plan requires FE `user` (no session fallback). `notify_farmers_sms` is required
 (true/false). When true, create writes SMS log rows and calls `queue_sms` in-request
-(messaging owns dispatch; failures → Skipped, never block create).
+(messaging owns dispatch; failures → Skipped, never block create). Farmers with a missing or
+invalid phone are `Skipped` with no SMS log row and no SMS attempt.
 
 | Element | API | Source |
 |---|---|---|
-| Plan | `POST /gatherings` body: `user` (required), `title`, `scheduled_at` (or `date`+`time`), `location {name, landmark?, lat?, lng?}`, `farmers[{farmer_id, farmer_name, phone}]` (1–20, all required), `notify_farmers_sms` (required bool), `client_op_id` → `{name, status: Planned, attendees[], sms_logs[], location}` (address + geo stamped) | ours: DA Gathering (+ Attendee, SMS Log children) |
+| Plan | `POST /gatherings` body: `user` (required), `title`, `scheduled_at` (or `date`+`time`), `location {name, landmark?, lat?, lng?}`, `farmers[{farmer_id, farmer_name, phone?}]` (1–20; `farmer_id` + `farmer_name` required, `phone` optional), `notify_farmers_sms` (required bool), `client_op_id` → `{name, status: Planned, attendees[], sms_logs[], location}` (address + geo stamped) | ours: DA Gathering (+ Attendee, SMS Log children) |
 | List | `GET /gatherings?date\|from&to&status&da_id&region&zone&woreda&kebele&limit&start`. Rows carry the Visit Planner keys `visit_type: Gathering`, `physical_status`, `ui_status`, `planner_status` (`scheduled` / `completed` / `overdue`) | ours |
 | Detail | `GET /gatherings/{id}` | ours |
 | Complete | `POST /gatherings/{id}/complete` → `status: Completed`, `completed_at` | ours |
