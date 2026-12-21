@@ -19,8 +19,8 @@ import frappe
 from frappe import _
 from frappe.utils import get_datetime, getdate, today
 
-from da_services.da_services.doctype.da_administrative_area.da_administrative_area import ancestors_of
 from da_services.services import constants as C
+from da_services.services import geo
 
 TEMPLATE_DOCTYPE = "DA Survey Template"
 RESPONSE_DOCTYPE = "DA Survey Response"
@@ -348,7 +348,7 @@ def create_template(
 ) -> str:
 	"""Insert one template (create = publish). Returns its id."""
 	woreda = (woreda or "").strip() or None
-	area = ancestors_of(woreda) if woreda else {}
+	area = geo.ancestors_of_woreda(woreda) if woreda else {}
 	params = _parameter_rows(questions)
 	doc = frappe.get_doc(
 		{

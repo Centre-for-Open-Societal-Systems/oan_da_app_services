@@ -62,7 +62,7 @@ Do not send consent / Farmer ID / Kebele questions: the template holds only the 
 
 Client validation in `templateErrors` matches the API. On success, drop Zustand; append or refetch `GET /surveys`.
 
-Supervisor publish resolves the target Woreda from `DA Administrative Area` and checks it against the Supervisor's **active** assignment. The Woreda may be omitted only when the Supervisor has exactly one active Woreda; otherwise send `woreda`. Region-only and Zone-only grants cover Woredas beneath them. Admin must include `woreda`; `region` / `zone` are optional consistency checks and are rejected if they do not match the hierarchy. Do not invent or cache geographic scope in the browser: the server response is authoritative.
+Supervisor publish resolves the target Woreda from `DA Woreda` (geo masters) and checks it against the Supervisor's **active** assignment. The Woreda may be omitted only when the Supervisor has exactly one active Woreda; otherwise send `woreda`. Region-only and Zone-only grants cover Woredas beneath them. Admin must include `woreda`; `region` / `zone` are optional consistency checks and are rejected if they do not match the hierarchy. Do not invent or cache geographic scope in the browser: the server response is authoritative.
 
 ## Field map — SurveyTask ← API
 

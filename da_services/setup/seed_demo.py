@@ -18,8 +18,6 @@ site's registry holds.
 
 from __future__ import annotations
 
-import json
-
 import frappe
 from frappe.utils import add_days, today
 
@@ -180,11 +178,8 @@ def _tasks() -> None:
 			tasks.complete_task(out["name"])
 
 
-# Region > Zone > Woreda > Kebele codes are FIXTURE_GEO (ET04-W01-K03 ...).
-# Names are placeholders until the administrative master is synced.
-# The demo geography is FIXTURE_GEO (one list, two readers: this seed and the tests' DA Registry).
-AREAS = [(code, level.capitalize(), parent, name) for code, level, parent, name in FIXTURE_GEO]
-# The same geography in the geo masters, which RBAC scopes and Kebele postings link to:
+# The demo geography (FIXTURE_GEO: one list, two readers, this seed and the tests' DA Registry)
+# in the geo masters, which RBAC scopes and Kebele postings link to:
 # level -> (doctype, parent link field). The Regions sit under DEMO_COUNTRY.
 DEMO_COUNTRY = ("ET", "Ethiopia")
 GEO_DOCTYPES = {
@@ -193,29 +188,6 @@ GEO_DOCTYPES = {
 	"woreda": ("DA Woreda", "zone"),
 	"kebele": ("DA Kebele", "woreda"),
 }
-# One demo boundary so the geofence check can be exercised: a box around Dambi Gobu.
-DEMO_BOUNDARY = {
-	"ET04-W01-K03": {
-		"type": "Polygon",
-		"coordinates": [[[37.50, 9.08], [37.62, 9.08], [37.62, 9.17], [37.50, 9.17], [37.50, 9.08]]],
-	}
-}
-
-
-def _areas() -> None:
-	for code, level, parent, name_en in AREAS:
-		if frappe.db.exists("DA Administrative Area", code):
-			continue
-		doc = frappe.new_doc("DA Administrative Area")
-		doc.code = code
-		doc.level = level
-		doc.parent_area = parent
-		doc.name_en = name_en
-		doc.source = "seed_demo"
-		if code in DEMO_BOUNDARY:
-			doc.boundary_geojson = json.dumps(DEMO_BOUNDARY[code])
-			doc.boundary_ref = "demo-box-v1"
-		doc.insert(ignore_permissions=True)
 
 
 def _assignments() -> None:
@@ -225,7 +197,7 @@ def _assignments() -> None:
 		effective_date=add_days(today(), -400),
 		reason="Seeded demo posting",
 		mode="Automatic",
-		da_location={"lat": 9.1236, "lng": 37.5671},  # inside the demo boundary
+		da_location={"lat": 9.1236, "lng": 37.5671},
 		client_op_id="seed-kas-1",
 		push_to_registry=False,  # demo data, seeded from the console without staff tokens
 	)
@@ -249,7 +221,6 @@ def run(force: str | int | bool = False) -> dict:
 	_geo_masters()  # before the grants: their scopes link to the geo masters
 	for email, first_name, role, grant in USERS:
 		_user(email, first_name, role, grant)
-	_areas()
 	_assignments()
 	_visits()
 	_tasks()
@@ -259,7 +230,6 @@ def run(force: str | int | bool = False) -> dict:
 		"visits": frappe.db.count("DA Visit", {"da_id": DA_ID}),
 		"tasks": frappe.db.count("DA Task", {"da_id": DA_ID}),
 		"notifications": frappe.db.count("DA Notification", {"user": "da.demo@da.local"}),
-		"areas": frappe.db.count("DA Administrative Area"),
 		"assignments": frappe.db.count("DA Kebele Assignment", {"da_id": DA_ID}),
 	}
 	print(f"seed_demo: {counts}")

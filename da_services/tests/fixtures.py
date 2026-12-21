@@ -32,8 +32,8 @@ def ensure_doctype_schema(*doctypes: str) -> None:
 		frappe.reload_doc("DA Services", "doctype", file_name, force=True)
 
 
-# Administrative area hierarchy for tests
-ADMINISTRATIVE_AREAS = [
+# Test geography (Region > Zone > Woreda > Kebele), created in the geo masters
+GEO_AREAS = [
 	("ET04", "Region", None, "Oromia"),
 	("ET04-Z01", "Zone", "ET04", "West Shewa"),
 	("ET04-W01", "Woreda", "ET04-Z01", "Bako Tibe"),
@@ -51,21 +51,7 @@ ADMINISTRATIVE_AREAS = [
 ]
 
 
-def ensure_administrative_area(code: str, level: str, parent: str | None, name_en: str):
-	"""Create one administrative area when it is not already in the master."""
-	if frappe.db.exists("DA Administrative Area", code):
-		return
-	doc = frappe.new_doc("DA Administrative Area")
-	doc.code = code
-	doc.level = level
-	doc.parent_area = parent
-	doc.name_en = name_en
-	doc.active = True
-	doc.insert(ignore_permissions=True, ignore_links=True)
-
-
-# Geo masters (DA Country / Region / Zone / Woreda / Kebele) with the same codes as the
-# administrative areas above, plus the extra Zones / Woredas that RBAC scopes in tests use.
+# Geo masters (DA Country / Region / Zone / Woreda / Kebele): GEO_AREAS above, plus the extra Zones / Woredas that RBAC scopes in tests use.
 # DA Kebele Assignment.kebele and DA RBAC Assignment scopes link to these masters.
 GEO_COUNTRY = ("ET", "Ethiopia")
 GEO_EXTRA = [
@@ -92,9 +78,7 @@ def ensure_geo_masters() -> None:
 	Idempotent; test_geo_master_sync empties these tables, so call it from setUp.
 	"""
 	rows = [(GEO_COUNTRY[0], "Country", None, GEO_COUNTRY[1])]
-	rows += [
-		(code, level, parent or GEO_COUNTRY[0], name) for code, level, parent, name in ADMINISTRATIVE_AREAS
-	]
+	rows += [(code, level, parent or GEO_COUNTRY[0], name) for code, level, parent, name in GEO_AREAS]
 	rows += GEO_EXTRA
 	order = list(GEO_LEVELS)
 	for code, level, parent, name_en in sorted(rows, key=lambda r: order.index(r[1])):
@@ -281,19 +265,10 @@ def ensure_kebele_assignment(da_id: str, kebele: str, *, mode: str = "Automatic"
 
 
 def create_administrative_areas():
-	"""Create DA Administrative Area records needed for tests.
+	"""Create the test geography (GEO_AREAS and GEO_EXTRA) in the geo masters.
 
-	This creates a minimal hierarchy of administrative areas:
-	- Regions: ET04 (Oromia), ET03 (Amhara)
-	- Zones: ET04-Z01, ET03-Z02
-	- Woredas: ET04-W01, ET03-W02
-	- Kebeles: Multiple kebeles under each woreda
-
-	All test files should call this in setUp() to ensure
-	administrative areas exist before creating assignments.
+	Test files call this in setUp so that assignments and scopes have valid Links.
 	"""
-	for code, level, parent, name_en in ADMINISTRATIVE_AREAS:
-		ensure_administrative_area(code, level, parent, name_en)
 	ensure_geo_masters()
 
 

@@ -37,7 +37,7 @@ from da_services.integrations.grievance.client import (
 	GrievanceServiceUnavailable,
 	get_client,
 )
-from da_services.services import assignments, da_service, gatherings, tasks, visits
+from da_services.services import assignments, da_service, gatherings, geo, tasks, visits
 from da_services.services import constants as C
 from da_services.services.da_lookup import get_da_reference
 
@@ -226,8 +226,7 @@ def resolve_supervisor_woreda(woreda: str | None = None) -> str:
 
 
 def _area_name(code: str) -> str:
-	name = frappe.db.get_value("DA Administrative Area", code, "name_en")
-	return name or code
+	return geo.display_name("DA Woreda", code) or code
 
 
 def _parse_range(from_date, to_date) -> tuple:
