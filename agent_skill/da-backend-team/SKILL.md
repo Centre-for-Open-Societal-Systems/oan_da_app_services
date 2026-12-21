@@ -4,7 +4,8 @@ description: >-
   Team-wide engineering standard for the DA Services Frappe/Python backend.
   Apply when implementing, modifying, debugging, testing, or reviewing APIs,
   services, DocTypes, permissions, background jobs, and external integrations.
-  Gates: upsert Postman on API contract changes, scoped test cleanup only,
+  Gates: upsert Postman on API contract changes, regenerate APISIX config on
+  route changes, scoped test cleanup only,
   scenario-driven minimal tests, Ruff + affected bench modules before done/push.
 ---
 
@@ -53,7 +54,7 @@ Farmer / Livestock / Grievance Settings cleanup, FE CSRF, Visits hard rejects),
 4. **Implement a focused change.** Preserve unrelated behavior; avoid broad
    refactors, speculative features, and unnecessary files.
 5. **Verify.** Add/update focused tests, upsert Postman when the HTTP contract
-   changed, run Ruff on touched Python and **affected** test modules, inspect
+   changed, regenerate the APISIX config when a route changed, run Ruff on touched Python and **affected** test modules, inspect
    the diff for regressions.
 6. **Report accurately.** State the change, tests actually run (or not run),
    assumptions, and migration/deployment or compatibility risks.
@@ -272,6 +273,29 @@ shape, auth, filters, or status codes), the **same change set** must:
 A new or changed API without an updated Postman collection is **incomplete**.
 Do not defer Postman to “later.”
 
+### Route add / remove / change → regenerate APISIX config (hard rule)
+
+The gateway routes in `apisix/adc.yaml` and `apisix/k8s/templates/` are
+**generated** from the routes declared with `router.prefixed` (read back with
+`declared_routes("da_services")`). The generator picks each route's tier from its
+method and whether the route is public. CI (Jenkins "develop → gateway (apisix)") deploys the **committed**
+files as they are and does not regenerate them. So when you add, remove or rename a route, change its
+HTTP method, or make it public or authenticated, the **same change set** must:
+
+1. From the bench `sites/` directory (Frappe writes its log to `../logs`), run:
+
+   ```bash
+   PYTHONPATH=<this repo> ../env/bin/python <this repo>/apisix/generate_apisix_config.py
+   ```
+
+2. Commit the regenerated `apisix/adc.yaml` and `apisix/k8s/templates/`. Never
+   hand-edit them. If they are unchanged, nothing needs committing.
+3. A query parameter on an existing route (for example `?export=xlsx`) needs no
+   regeneration.
+
+A new route without regenerated gateway files is **unreachable through APISIX**.
+See `apisix/README.md`.
+
 ### Excel export on a list API (XLSX only)
 
 Reference: Attendance Punches export (DA-502); surveys `export_responses` for
@@ -467,12 +491,12 @@ Keep the final explanation concise and useful to another engineer:
 1. **Changed:** important files/modules and resulting behavior.
 2. **Design:** what Frappe owns vs. what the service implements; assumptions.
 3. **Verified:** exact tests, Ruff checks, and manual checks performed; clearly
-   mark anything not run. Confirm Postman and docs when the API/screen contract
-   changed.
+   mark anything not run. Confirm Postman, docs and the regenerated APISIX
+   config when the API/screen contract or routes changed.
 4. **Risks:** backward compatibility, migration, deployment, permissions,
    pending review, or follow-up tasks.
 
 **Definition of done:** a focused, permission-safe, portable implementation;
 matching tests (scoped cleanup only); Postman and docs updated when the HTTP
-or screen contract changed; Ruff clean on touched Python; affected tests run
+or screen contract changed; APISIX config regenerated when routes changed; Ruff clean on touched Python; affected tests run
 or honestly marked not run; no unrelated changes.
