@@ -56,7 +56,7 @@
   },
   {
    "depends_on": "eval:doc.role == 'Development Agent'",
-   "description": "DA-ID issued by the DA Registry. Required for the Development Agent role; it is the record relationship that limits a DA to their own data.",
+   "description": "DA-ID issued by the DA Registry, fetched from the User's username. Required for the Development Agent role. It identifies the DA; it does not restrict data, which User Permissions do (on User from DA Hierarchy, on DA Kebele from DA Kebele Assignment).",
    "fetch_from": "user.username",
    "fieldname": "da_id",
    "fieldtype": "Read Only",
@@ -134,7 +134,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA RBAC Assignment",

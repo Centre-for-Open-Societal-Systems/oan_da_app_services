@@ -120,6 +120,91 @@ skill.
 - Ensure exceptions and API responses do not leak sensitive fields, internal
   queries, tokens, or private implementation details.
 
+### Geography scope = Frappe User Permissions (all domains)
+
+Who may see which Region / Zone / Woreda / Kebele is decided **only** by Frappe
+User Permissions on the geo masters `DA Region`, `DA Zone`, `DA Woreda` and
+`DA Kebele`. Frappe applies them to every document through its Link fields to
+those masters, in `get_list`, `get_doc`, reports and `/api/resource`. There is no
+custom geography scope layer.
+
+The User Permissions are generated from the authorization records. Never create
+or edit them by hand or from an API:
+
+| Source | Sync service | Grants User Permissions on |
+| --- | --- | --- |
+| `DA RBAC Assignment` (live: `active`, in its date window) | `services/rbac_user_permissions.py` | `DA Region` / `DA Zone` / `DA Woreda` (from `region_scope` / `zone_scope` / `woreda_scope`), plus the `Not Assigned` DA Kebele when enabled |
+| `DA Kebele Assignment` (`state` Effective, `effective_date` reached) | `services/kebele_user_permissions.py` | `DA Kebele` |
+| `DA Hierarchy` (the user's node and every node below it) | `services/hierarchy_user_permissions.py` | `User` (a manager sees their team) |
+
+Each service recomputes a user's set and adds or removes rows to match
+(`utils/user_permission_sync.reconcile`). It runs from the source DocType's
+controller on save or delete, and daily from the scheduler, which starts and
+ends grants on their dates.
+
+Rules:
+
+- A geo-scoped DocType gets **Link** fields to `DA Region` / `DA Zone` /
+  `DA Woreda` / `DA Kebele`, stamped from authoritative data. Do not use Data
+  fields for geography, and do not add `permission_query_conditions` /
+  `has_permission` hooks, `ScopeContext`, `require_roles` or
+  `require_da_access`-style scope helpers. They were removed.
+- Do not set `ignore_user_permissions` on geo Link fields of user-visible
+  DocTypes. Do not read user-visible rows with `get_all` / `db.get_value` /
+  `db.count`, because those ignore User Permissions.
+- Gate one record or action with `utils.permissions.require_permission(doctype,
+  ptype, doc=...)`, a wrapper over `frappe.has_permission` that writes denials
+  to the audit log.
+- External registries (Farmer Registry and others) cannot apply Frappe
+  permissions. Narrow their `filter_by` with
+  `services.utils.apply_geo_user_permissions`, which fills or checks the geo
+  codes from the user's User Permissions and sends them as display names.
+- `utils.permissions.granted_areas()` reads the user's granted areas as data,
+  for `/me` and default filters. It restricts nothing.
+- A new sync source, or a new geography level, is an architecture change.
+  Extend the sync services and `docs/rbac.md` instead of adding a check
+  somewhere else.
+
+### People scope = DA Hierarchy → User Permissions on `User`
+
+Which **people** a user may see (themselves and their team) is decided by
+Frappe User Permissions on the `User` doctype, generated from the
+`DA Hierarchy` tree. It works alongside geography scope and does not replace it.
+
+- `DA Hierarchy` is a NestedSet tree of users (`parent_da_hierarchy`,
+  `lft` / `rgt`) under the root `All DA Hierarchy`. Each node is named after its
+  `user`.
+- `services/hierarchy_user_permissions.py` gives each user with a node one
+  User Permission (`allow = "User"`, `apply_to_all_doctypes = 1`) for
+  themselves and for the user of every node below theirs (`lft` / `rgt`
+  range), through `utils/user_permission_sync.reconcile`. A manager therefore
+  gets their whole team, and a DA with no reports gets only themselves. The
+  module owns every User Permission on `User`: one that is not wanted is
+  removed.
+- It runs when a node is saved or deleted, for the node's user and every user
+  above its old and new parent (their team changed), and daily
+  (`sync_all_user_permissions`).
+- Frappe then restricts every DocType that has a **Link field to `User`** (for
+  example `DA Hierarchy.user`, `DA Kebele Assignment.user`, `DA Profile Change
+  Request.user`) to rows whose user is in that set, in `get_list`, `get_doc`,
+  reports and `/api/resource`.
+- A user with no node gets no User Permission on `User`, so is not restricted
+  by person (only by DocPerm and geography). Administrator is never
+  restricted.
+
+Rules:
+
+- To restrict a DocType by person, give it a `Link` to `User`, read it with
+  `get_list` / `has_permission`, and leave the DA Hierarchy to grant it. Do
+  not write custom "is this my team" checks, recursive reporting-line queries
+  or permission hooks.
+- Change who reports to whom only through `DA Hierarchy` (Desk tree or its
+  API), never by editing User Permissions on `User`.
+- `owner` is not a Link field, so Frappe does not filter it by User
+  Permission. A domain that scopes by `owner` (for example Knowledge Base
+  drafts) checks it against the user's User Permissions on `User` explicitly,
+  and documents that in its integration doc.
+
 ### Domain-specific detail access
 
 Authorization for a single document follows **that domain’s contract**:
