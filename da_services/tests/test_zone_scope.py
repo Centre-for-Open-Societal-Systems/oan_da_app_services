@@ -9,14 +9,17 @@ from frappe.utils import add_days, now_datetime, today
 from da_services.services import constants as C
 from da_services.services import farmers, tasks, visits
 from da_services.tests.fixtures import (
+	ET04_W01_GEO,
 	as_user,
 	cleanup_test_rows,
 	ensure_administrative_area,
 	ensure_da_user,
 	ensure_doctype_schema,
 	ensure_geo_masters,
+	schedule_fields,
 	set_da_registry_id,
 	set_username,
+	visit_plan_fields,
 )
 
 DA1 = "zone-da1@da.local"  # DA-000001: ET04 / ET04-Z01 / ET04-W01
@@ -108,18 +111,11 @@ class TestZoneScope(IntegrationTestCase):
 		self.v1 = visits.plan_visit(
 			farmer_id="FR-88466",
 			farmer_name="Test Farmer",
-			scheduled_at=f"{today()} 08:30:00",
+			**visit_plan_fields(f"{today()} 08:30:00", geo=ET04_W01_GEO),
 			purpose="Crop inspection",
 			user=DA1,
 		)
 		frappe.set_user("Administrator")
-		# Plan no longer fills geo from registry; stamp posting codes for scope assertions.
-		frappe.db.set_value(
-			"DA Visit",
-			self.v1["name"],
-			{"region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01", "kebele": "ET04-W01-K03"},
-			update_modified=False,
-		)
 		self.v9 = frappe.get_doc(
 			{
 				"doctype": "DA Visit",
@@ -127,7 +123,7 @@ class TestZoneScope(IntegrationTestCase):
 				"da_id": OTHER_DA,
 				"farmer_id": "FR-77009",
 				"farmer_name": "Test Farmer",
-				"scheduled_at": f"{add_days(today(), 1)} 09:00:00",
+				**schedule_fields(f"{add_days(today(), 1)} 09:00:00"),
 				"physical_status": "Planned",
 				**OTHER,
 			}
@@ -168,7 +164,12 @@ class TestZoneScope(IntegrationTestCase):
 			self.v1["name"],
 			observed="Rust",
 			advice_given="Spray",
-			next_action={"type": "Follow-up visit", "note": "Check", "date": add_days(today(), 7)},
+			next_action={
+				"type": "Follow-up visit",
+				"note": "Check",
+				"date": add_days(today(), 7),
+				"time": "10:00",
+			},
 		)
 		self.assertEqual(frappe.db.get_value("DA Task", out["follow_up_task"], "zone"), "ET04-Z01")
 		self.assertEqual(frappe.db.get_value("DA Visit", out["follow_up_visit"], "zone"), "ET04-Z01")

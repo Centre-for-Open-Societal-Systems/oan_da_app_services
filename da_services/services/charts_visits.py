@@ -56,8 +56,8 @@ def _default_month_bounds(today: date | None = None) -> tuple[date, date]:
 	return date(d.year, d.month, 1), date(d.year, d.month, last)
 
 
-def _resolve_range(from_date: Any, to_date: Any) -> tuple[str, str]:
-	"""Inclusive calendar-day bounds on ``scheduled_at``. Default = current month."""
+def _resolve_range(from_date: Any, to_date: Any) -> tuple[date, date]:
+	"""Inclusive calendar-day bounds on ``scheduled_date``. Default = current month."""
 	if from_date is None and to_date is None:
 		start, end = _default_month_bounds()
 	else:
@@ -65,7 +65,7 @@ def _resolve_range(from_date: Any, to_date: Any) -> tuple[str, str]:
 		end = getdate(to_date) if to_date else getdate(from_date)
 		if start > end:
 			start, end = end, start
-	return f"{start} 00:00:00", f"{end} 23:59:59"
+	return start, end
 
 
 def _build_filters(
@@ -81,7 +81,7 @@ def _build_filters(
 	status: Any = None,
 ) -> dict[str, Any]:
 	filters: dict[str, Any] = {
-		"scheduled_at": ("between", list(_resolve_range(from_date, to_date))),
+		"scheduled_date": ("between", list(_resolve_range(from_date, to_date))),
 	}
 	geo = {"region": region, "zone": zone, "woreda": woreda, "kebele": kebele}
 	for field, raw in geo.items():
@@ -125,7 +125,7 @@ def _finalize(out: dict[str, Any]) -> dict[str, int]:
 
 def _group_key(row: dict[str, Any], group_by: str) -> str:
 	if group_by == "month":
-		sched = row.get("scheduled_at")
+		sched = row.get("scheduled_date")
 		if not sched:
 			return ""
 		d = getdate(sched)
@@ -172,7 +172,7 @@ def aggregate_visits(
 		"is_reschedule",
 		"is_missed",
 		"farmer_id",
-		"scheduled_at",
+		"scheduled_date",
 		"visit_type",
 		"woreda",
 		"da_id",

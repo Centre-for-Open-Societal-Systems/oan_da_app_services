@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 
 import frappe
+from frappe.utils import get_datetime
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 
@@ -49,6 +50,8 @@ ADMINISTRATIVE_AREAS = [
 	("ET03-W02", "Woreda", "ET03-Z02", "Ankober"),
 	("ET03-W02-K01", "Kebele", "ET03-W02", "Ankober 01"),
 ]
+# Posting chain of DA-000001 (ET04 / ET04-W01) in the tests that grant it by code.
+ET04_W01_GEO = {"region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01", "kebele": "ET04-W01-K03"}
 
 
 def ensure_administrative_area(code: str, level: str, parent: str | None, name_en: str):
@@ -220,6 +223,33 @@ def live_geo() -> dict:
 		"foreign_woreda": foreign["woreda"],
 		"foreign_region": foreign["region"],
 	}
+
+
+def schedule_fields(scheduled) -> dict:
+	"""``scheduled_date`` / ``scheduled_time`` for a datetime or ``YYYY-MM-DD HH:MM[:SS]`` string."""
+	when = get_datetime(scheduled)
+	return {"scheduled_date": str(when.date()), "scheduled_time": when.strftime("%H:%M:%S")}
+
+
+def visit_plan_fields(scheduled, *, geo: dict | None = None, **overrides) -> dict:
+	"""The required ``plan_visit`` inputs for a test visit at ``scheduled`` (datetime or string).
+
+	Splits ``scheduled`` into ``scheduled_date`` / ``scheduled_time`` and sends the geo codes of
+	``geo`` (``live_geo()`` when omitted). ``overrides`` replace or add any plan field.
+	"""
+	geo = geo or live_geo()
+	fields = {
+		**schedule_fields(scheduled),
+		"visit_type": "Crop Survey",
+		"duration_min": 45,
+		"plot_ref": "PLOT-TEST-1",
+		"region_code": geo["region"],
+		"zone_code": geo["zone"],
+		"woreda_code": geo["woreda"],
+		"kebele_code": geo["kebele"],
+	}
+	fields.update(overrides)
+	return fields
 
 
 def stamp_visit_geo(name: str, geo: dict) -> None:

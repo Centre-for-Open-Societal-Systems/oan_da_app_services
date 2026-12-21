@@ -25,6 +25,7 @@ from da_services.tests.fixtures import (
 	cleanup_test_rows,
 	ensure_da_user,
 	live_geo,
+	schedule_fields,
 	set_da_registry_id,
 	set_username,
 	stamp_visit_geo,
@@ -106,7 +107,7 @@ class TestChartsVisits(IntegrationTestCase):
 	def _insert(
 		self,
 		*,
-		scheduled_at: str,
+		scheduled: str,
 		status: str = PLANNED,
 		farmer_id: str = FARMER_A,
 		da_id: str = DA_ID,
@@ -125,7 +126,7 @@ class TestChartsVisits(IntegrationTestCase):
 				"farmer_name": "Charts Farmer",
 				"visit_type": visit_type,
 				"physical_status": PLANNED,
-				"scheduled_at": scheduled_at,
+				**schedule_fields(scheduled),
 				"source": "Planned",
 				"is_reschedule": 0,
 				"region": geo["region"],
@@ -149,18 +150,18 @@ class TestChartsVisits(IntegrationTestCase):
 		# Mid-month anchors so default "current month" and explicit ranges both hit.
 		d = getdate(today())
 		mid = f"{d.year:04d}-{d.month:02d}-15 10:00:00"
-		self._insert(scheduled_at=mid, status=COMPLETE, farmer_id=FARMER_A, visit_type="Advisory")
-		self._insert(scheduled_at=mid, status=PLANNED, farmer_id=FARMER_A, visit_type="Crop Survey")
-		self._insert(scheduled_at=mid, status=MISSED, farmer_id=FARMER_B, visit_type="Advisory")
-		self._insert(scheduled_at=mid, status=IN_PROGRESS, farmer_id=FARMER_B, visit_type="Livestock Survey")
+		self._insert(scheduled=mid, status=COMPLETE, farmer_id=FARMER_A, visit_type="Advisory")
+		self._insert(scheduled=mid, status=PLANNED, farmer_id=FARMER_A, visit_type="Crop Survey")
+		self._insert(scheduled=mid, status=MISSED, farmer_id=FARMER_B, visit_type="Advisory")
+		self._insert(scheduled=mid, status=IN_PROGRESS, farmer_id=FARMER_B, visit_type="Livestock Survey")
 		self._insert(
-			scheduled_at=mid,
+			scheduled=mid,
 			status=PLANNED,
 			farmer_id=FARMER_A,
 			visit_type="Follow-up",
 			is_reschedule=1,
 		)
-		self._insert(scheduled_at=mid, status=CANCELLED, farmer_id=FARMER_B, visit_type="Services")
+		self._insert(scheduled=mid, status=CANCELLED, farmer_id=FARMER_B, visit_type="Services")
 		foreign = {
 			"region": self.geo["foreign_region"],
 			"zone": frappe.db.get_value("DA Woreda", self.geo["foreign_woreda"], "zone"),
@@ -168,7 +169,7 @@ class TestChartsVisits(IntegrationTestCase):
 			"kebele": self.geo["foreign_kebele"],
 		}
 		self._insert(
-			scheduled_at=mid,
+			scheduled=mid,
 			status=COMPLETE,
 			farmer_id=FARMER_A,
 			da_id=DA_ID_2,

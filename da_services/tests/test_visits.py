@@ -8,6 +8,7 @@ from frappe.utils import add_days, add_to_date, get_datetime, now_datetime, toda
 
 from da_services.services import constants as C
 from da_services.services import visits
+from da_services.services.utils import is_schedule_past
 from da_services.tests.fixtures import (
 	cleanup_test_rows,
 	ensure_da_user,
@@ -16,6 +17,7 @@ from da_services.tests.fixtures import (
 	set_da_registry_id,
 	set_username,
 	stamp_visit_geo,
+	visit_plan_fields,
 )
 
 DA1 = "visit-da1@da.local"  # DA-000001, ET04 / ET04-W01
@@ -38,6 +40,17 @@ def _user(email, roles):
 		if r not in frappe.get_roles(email):
 			u.add_roles(r)
 	return email
+
+
+def _set_schedule(name, when, **values):
+	"""Move a stored visit's schedule without running validate (hourly-job path)."""
+	when = get_datetime(when)
+	frappe.db.set_value(
+		"DA Visit",
+		name,
+		{"scheduled_date": when.date(), "scheduled_time": when.time(), **values},
+		update_modified=False,
+	)
 
 
 def _grant(user, role, **kw):
@@ -96,27 +109,23 @@ class TestDAVisit(IntegrationTestCase):
 		self.v1 = visits.plan_visit(
 			farmer_id="FR-88466",
 			farmer_name="Test Farmer",
-			scheduled_at=self.today_slot,
+			**visit_plan_fields(self.today_slot),
 			purpose="Crop inspection",
 			user=DA1,
 		)
 		frappe.set_user(ADMIN)
+		self.foreign_geo = {
+			"region": self.geo["foreign_region"],
+			"zone": frappe.db.get_value("DA Woreda", self.geo["foreign_woreda"], "zone"),
+			"woreda": self.geo["foreign_woreda"],
+			"kebele": self.geo["foreign_kebele"],
+		}
 		self.v3 = visits.plan_visit(
 			farmer_id="FR-77001",
 			farmer_name="Test Farmer",
-			scheduled_at=self.tomorrow,
+			**visit_plan_fields(self.tomorrow, geo=self.foreign_geo),
 			user=DA3,
 			da_id="DA-000003",
-		)
-		stamp_visit_geo(self.v1["name"], self.geo)
-		stamp_visit_geo(
-			self.v3["name"],
-			{
-				"region": self.geo["foreign_region"],
-				"zone": frappe.db.get_value("DA Woreda", self.geo["foreign_woreda"], "zone"),
-				"woreda": self.geo["foreign_woreda"],
-				"kebele": self.geo["foreign_kebele"],
-			},
 		)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
@@ -146,7 +155,7 @@ class TestDAVisit(IntegrationTestCase):
 			visits.plan_visit(
 				farmer_id="FR-1",
 				farmer_name="",
-				scheduled_at=self.tomorrow,
+				**visit_plan_fields(self.tomorrow),
 				user=DA1,
 			)
 
@@ -154,7 +163,7 @@ class TestDAVisit(IntegrationTestCase):
 		out = visits.plan_visit(
 			farmer_id="FR-1",
 			farmer_name="Test Farmer",
-			scheduled_at=self.tomorrow,
+			**visit_plan_fields(self.tomorrow),
 			user=DA1,
 			da_id="DA-000003",
 		)
@@ -166,7 +175,7 @@ class TestDAVisit(IntegrationTestCase):
 		out = visits.plan_visit(
 			farmer_id="FR-2",
 			farmer_name="Test Farmer",
-			scheduled_at=self.tomorrow,
+			**visit_plan_fields(self.tomorrow),
 			user=da2_user,
 			da_id="DA-000002",
 		)
@@ -176,7 +185,7 @@ class TestDAVisit(IntegrationTestCase):
 		out = visits.plan_visit(
 			farmer_id="FR-3",
 			farmer_name="Test Farmer",
-			scheduled_at=self.tomorrow,
+			**visit_plan_fields(self.tomorrow),
 			user=DA3,
 			da_id="DA-000003",
 		)
@@ -185,18 +194,30 @@ class TestDAVisit(IntegrationTestCase):
 
 	def test_plan_requires_schedule_and_is_idempotent(self):
 		with self.assertRaises(frappe.ValidationError):
-			visits.plan_visit(farmer_id="FR-1", farmer_name="Test Farmer", scheduled_at=None, user=DA1)
+			visits.plan_visit(
+				farmer_id="FR-1",
+				farmer_name="Test Farmer",
+				**visit_plan_fields(self.tomorrow, scheduled_date=None),
+				user=DA1,
+			)
+		with self.assertRaises(frappe.ValidationError):
+			visits.plan_visit(
+				farmer_id="FR-1",
+				farmer_name="Test Farmer",
+				**visit_plan_fields(self.tomorrow, scheduled_time=""),
+				user=DA1,
+			)
 		a = visits.plan_visit(
 			farmer_id="FR-1",
 			farmer_name="Test Farmer",
-			scheduled_at=self.tomorrow,
+			**visit_plan_fields(self.tomorrow),
 			user=DA1,
 			client_op_id="op-v1",
 		)
 		b = visits.plan_visit(
 			farmer_id="FR-1",
 			farmer_name="Test Farmer",
-			scheduled_at=self.tomorrow,
+			**visit_plan_fields(self.tomorrow),
 			user=DA1,
 			client_op_id="op-v1",
 		)
@@ -206,8 +227,7 @@ class TestDAVisit(IntegrationTestCase):
 		out = visits.plan_visit(
 			farmer_id="FR-1",
 			farmer_name="Test Farmer",
-			scheduled_at=self.tomorrow,
-			visit_type="Advisory",
+			**visit_plan_fields(self.tomorrow, visit_type="Advisory"),
 			advisory_qa=[{"question": "Rust on teff?", "answer": "Spray within 3 days"}],
 			user=DA1,
 		)
@@ -235,6 +255,7 @@ class TestDAVisit(IntegrationTestCase):
 				"type": "Follow-up visit",
 				"note": "Check spray result",
 				"date": add_days(today(), 14),
+				"time": "09:30",
 			},
 		)
 		self.assertEqual(out["physical_status"], "Physical Visit Complete")
@@ -259,7 +280,12 @@ class TestDAVisit(IntegrationTestCase):
 		out = visits.submit_outcome(
 			self.v1["name"],
 			observed="ok",
-			next_action={"type": "Task", "note": "Bring seed sample", "date": add_days(today(), 3)},
+			next_action={
+				"type": "Task",
+				"note": "Bring seed sample",
+				"date": add_days(today(), 3),
+				"time": "11:00",
+			},
 		)
 		self.assertTrue(out["follow_up_task"])
 		self.assertFalse(out["follow_up_visit"])
@@ -276,8 +302,13 @@ class TestDAVisit(IntegrationTestCase):
 
 	def test_reschedule_supersedes_and_links(self):
 		new = visits.reschedule_visit(
-			self.v1["name"], scheduled_at=self.tomorrow, reason="Farmer unavailable"
+			self.v1["name"],
+			scheduled_date=add_days(today(), 1),
+			scheduled_time="09:00",
+			reason="Farmer unavailable",
 		)
+		self.assertEqual((new["scheduled_date"], new["scheduled_time"]), (add_days(today(), 1), "09:00:00"))
+		self.assertNotIn("scheduled_at", new)
 		old = frappe.get_doc("DA Visit", self.v1["name"])
 		self.assertEqual((old.physical_status, old.reschedule_reason), ("Superseded", "Farmer unavailable"))
 		self.assertEqual(new["physical_status"], "Planned")
@@ -289,7 +320,9 @@ class TestDAVisit(IntegrationTestCase):
 	def test_reschedule_from_missed(self):
 		doc = frappe.get_doc("DA Visit", self.v1["name"])
 		doc.mark_missed()
-		new = visits.reschedule_visit(self.v1["name"], scheduled_at=self.tomorrow, reason="Other")
+		new = visits.reschedule_visit(
+			self.v1["name"], scheduled_date=add_days(today(), 1), scheduled_time="09:00", reason="Other"
+		)
 		old = frappe.get_doc("DA Visit", self.v1["name"])
 		self.assertEqual(old.physical_status, "Superseded")
 		self.assertEqual(old.is_missed, 1)
@@ -302,7 +335,7 @@ class TestDAVisit(IntegrationTestCase):
 		planned = visits.plan_visit(
 			farmer_id="FR-9",
 			farmer_name="Test Farmer",
-			scheduled_at=add_to_date(now_datetime(), hours=3),
+			**visit_plan_fields(add_to_date(now_datetime(), hours=3)),
 			user=DA1,
 		)
 		stamp_visit_geo(planned["name"], self.geo)
@@ -316,17 +349,11 @@ class TestDAVisit(IntegrationTestCase):
 		doc = visits.plan_visit(
 			farmer_id="FR-PAST-1",
 			farmer_name="Past Due Farmer",
-			scheduled_at=add_to_date(now_datetime(), hours=2),
+			**visit_plan_fields(add_to_date(now_datetime(), hours=2)),
 			user=DA1,
 		)
 		stamp_visit_geo(doc["name"], self.geo)
-		frappe.db.set_value(
-			"DA Visit",
-			doc["name"],
-			"scheduled_at",
-			add_to_date(now_datetime(), hours=-2),
-			update_modified=False,
-		)
+		_set_schedule(doc["name"], add_to_date(now_datetime(), hours=-2))
 		saved = frappe.get_doc("DA Visit", doc["name"])
 		saved.confirmation_note = "ping"
 		saved.save()
@@ -336,17 +363,11 @@ class TestDAVisit(IntegrationTestCase):
 		doc = visits.plan_visit(
 			farmer_id="FR-PAST-START",
 			farmer_name="Late Start Farmer",
-			scheduled_at=add_to_date(now_datetime(), hours=2),
+			**visit_plan_fields(add_to_date(now_datetime(), hours=2)),
 			user=DA1,
 		)
 		stamp_visit_geo(doc["name"], self.geo)
-		frappe.db.set_value(
-			"DA Visit",
-			doc["name"],
-			"scheduled_at",
-			add_to_date(now_datetime(), hours=-1),
-			update_modified=False,
-		)
+		_set_schedule(doc["name"], add_to_date(now_datetime(), hours=-1))
 		out = visits.start_visit(doc["name"])
 		self.assertEqual(out["physical_status"], "In progress")
 
@@ -355,37 +376,23 @@ class TestDAVisit(IntegrationTestCase):
 		past = visits.plan_visit(
 			farmer_id="FR-MISS-1",
 			farmer_name="Missed Farmer",
-			scheduled_at=add_to_date(now_datetime(), hours=2),
+			**visit_plan_fields(add_to_date(now_datetime(), hours=2)),
 			user=DA1,
 		)
 		stamp_visit_geo(past["name"], self.geo)
-		frappe.db.set_value(
-			"DA Visit",
-			past["name"],
-			"scheduled_at",
-			add_to_date(now_datetime(), hours=-2),
-			update_modified=False,
-		)
+		_set_schedule(past["name"], add_to_date(now_datetime(), hours=-2))
 		confirmed = visits.plan_visit(
 			farmer_id="FR-MISS-2",
 			farmer_name="Confirmed Farmer",
-			scheduled_at=add_to_date(now_datetime(), hours=2),
+			**visit_plan_fields(add_to_date(now_datetime(), hours=2)),
 			user=DA1,
 		)
 		stamp_visit_geo(confirmed["name"], self.geo)
-		frappe.db.set_value(
-			"DA Visit",
-			confirmed["name"],
-			{
-				"scheduled_at": add_to_date(now_datetime(), hours=-2),
-				"physical_status": "Confirmed",
-			},
-			update_modified=False,
-		)
+		_set_schedule(confirmed["name"], add_to_date(now_datetime(), hours=-2), physical_status="Confirmed")
 		future = visits.plan_visit(
 			farmer_id="FR-MISS-3",
 			farmer_name="Future Farmer",
-			scheduled_at=add_to_date(now_datetime(), hours=2),
+			**visit_plan_fields(add_to_date(now_datetime(), hours=2)),
 			user=DA1,
 		)
 		stamp_visit_geo(future["name"], self.geo)
@@ -402,7 +409,7 @@ class TestDAVisit(IntegrationTestCase):
 		missed = visits.plan_visit(
 			farmer_id="FR-SUM-1",
 			farmer_name="Summary Farmer",
-			scheduled_at=f"{today()} 18:00:00",
+			**visit_plan_fields(f"{today()} 18:00:00"),
 			user=DA1,
 		)
 		stamp_visit_geo(missed["name"], self.geo)
@@ -411,7 +418,9 @@ class TestDAVisit(IntegrationTestCase):
 			missed_doc.mark_missed()
 		else:
 			self.assertEqual(missed_doc.physical_status, "Missed")
-		replacement = visits.reschedule_visit(missed["name"], scheduled_at=self.tomorrow, reason="Other")
+		replacement = visits.reschedule_visit(
+			missed["name"], scheduled_date=add_days(today(), 1), scheduled_time="09:00", reason="Other"
+		)
 		stamp_visit_geo(replacement["name"], self.geo)
 		counts = visits.summarize_visits(date=today())
 		self.assertEqual(counts["completed"], 1)
@@ -461,7 +470,7 @@ class TestDAVisit(IntegrationTestCase):
 			planned = visits.plan_visit(
 				farmer_id=f"FR-{i}",
 				farmer_name="Test Farmer",
-				scheduled_at=f"{add_days(today(), -i - 1)} 10:00:00",
+				**visit_plan_fields(f"{add_days(today(), -i - 1)} 10:00:00"),
 				user=DA1,
 			)
 			frappe.get_doc("DA Visit", planned["name"]).save()
@@ -494,7 +503,7 @@ class TestDAVisit(IntegrationTestCase):
 		planned = visits.plan_visit(
 			farmer_id="FR-list-owner",
 			farmer_name="Test Farmer",
-			scheduled_at=self.tomorrow,
+			**visit_plan_fields(self.tomorrow),
 			user=DA1,
 			da_id="DA-000001",
 		)
@@ -512,8 +521,7 @@ class TestDAVisit(IntegrationTestCase):
 		older = visits.plan_visit(
 			farmer_id="FR-ADV-1",
 			farmer_name="Advisory Farmer",
-			scheduled_at=self.tomorrow,
-			visit_type="Advisory",
+			**visit_plan_fields(self.tomorrow, visit_type="Advisory"),
 			advisory_qa=[
 				{"question": "Rust on teff?", "answer": "Spray within 3 days"},
 				{"question": "When to top-dress?", "answer": ""},
@@ -525,8 +533,7 @@ class TestDAVisit(IntegrationTestCase):
 		newer = visits.plan_visit(
 			farmer_id="FR-ADV-1",
 			farmer_name="Advisory Farmer",
-			scheduled_at=add_days(self.tomorrow, 2),
-			visit_type="Advisory",
+			**visit_plan_fields(add_days(self.tomorrow, 2), visit_type="Advisory"),
 			advisory_qa=[{"question": "Which seed rate?", "answer": "25 kg/ha"}],
 			user=DA1,
 		)
@@ -535,15 +542,13 @@ class TestDAVisit(IntegrationTestCase):
 		empty = visits.plan_visit(
 			farmer_id="FR-ADV-1",
 			farmer_name="Advisory Farmer",
-			scheduled_at=add_days(self.tomorrow, 4),
-			visit_type="Advisory",
+			**visit_plan_fields(add_days(self.tomorrow, 4), visit_type="Advisory"),
 			user=DA1,
 		)
 		other = visits.plan_visit(
 			farmer_id="FR-ADV-2",
 			farmer_name="Other Farmer",
-			scheduled_at=self.tomorrow,
-			visit_type="Advisory",
+			**visit_plan_fields(self.tomorrow, visit_type="Advisory"),
 			advisory_qa=[{"question": "Not this farmer", "answer": ""}],
 			user=DA1,
 		)
@@ -597,7 +602,7 @@ class TestDAVisit(IntegrationTestCase):
 			visits.plan_visit(
 				farmer_id="FR-SMS-1",
 				farmer_name="SMS Farmer",
-				scheduled_at=self.tomorrow,
+				**visit_plan_fields(self.tomorrow),
 				user=DA1,
 				notify_farmer_sms=True,
 			)
@@ -612,7 +617,7 @@ class TestDAVisit(IntegrationTestCase):
 			out = visits.plan_visit(
 				farmer_id="FR-SMS-2",
 				farmer_name="SMS Farmer",
-				scheduled_at=self.tomorrow,
+				**visit_plan_fields(self.tomorrow),
 				user=DA1,
 				notify_farmer_sms=True,
 				farmer_mobile="0911234567",
@@ -636,9 +641,265 @@ class TestDAVisit(IntegrationTestCase):
 			visits.plan_visit(
 				farmer_id="FR-SMS-3",
 				farmer_name="SMS Farmer",
-				scheduled_at=self.tomorrow,
+				**visit_plan_fields(self.tomorrow),
 				user=DA1,
 				notify_farmer_sms=False,
 				client_op_id="visit-sms-off",
 			)
 		queue_sms.assert_not_called()
+
+	# -- plan contract (plot_name, required fields, schedule, geo, coordinates) ------------
+
+	def test_plot_name_is_stored_and_returned(self):
+		frappe.set_user(DA1)
+		named = visits.plan_visit(
+			farmer_id="FR-PLOT-1",
+			farmer_name="Plot Farmer",
+			**visit_plan_fields(self.tomorrow, plot_ref="BT-0472", plot_name="North field"),
+			user=DA1,
+		)
+		self.assertEqual((named["plot_ref"], named["plot_name"]), ("BT-0472", "North field"))
+		rows, _ = visits.list_visits(farmer_id="FR-PLOT-1")
+		self.assertEqual(rows[0]["plot_name"], "North field")
+		unnamed = visits.plan_visit(
+			farmer_id="FR-PLOT-2",
+			farmer_name="Plot Farmer",
+			**visit_plan_fields(self.tomorrow),
+			user=DA1,
+		)
+		self.assertIsNone(unnamed["plot_name"])
+		batch = visits.plan_visits_batch(
+			visits=[
+				{
+					"farmer_id": "FR-PLOT-3",
+					"farmer_name": "Plot Farmer",
+					**visit_plan_fields(self.tomorrow, plot_name="Batch field"),
+					"notify_farmer_sms": False,
+				}
+			],
+			user=DA1,
+		)
+		self.assertEqual(batch["created"][0]["plot_name"], "Batch field")
+
+	def test_plan_requires_visit_type_plot_and_positive_duration(self):
+		frappe.set_user(DA1)
+		for overrides in (
+			{"visit_type": None},
+			{"visit_type": "  "},
+			{"plot_ref": None},
+			{"duration_min": None},
+			{"duration_min": 0},
+			{"duration_min": -5},
+			{"duration_min": "abc"},
+		):
+			with self.subTest(**{k: repr(v) for k, v in overrides.items()}):
+				with self.assertRaises(frappe.ValidationError):
+					visits.plan_visit(
+						farmer_id="FR-REQ-1",
+						farmer_name="Required Farmer",
+						**visit_plan_fields(self.tomorrow, **overrides),
+						user=DA1,
+					)
+		out = visits.plan_visits_batch(
+			visits=[
+				{
+					"farmer_id": "FR-REQ-2",
+					"farmer_name": "Required Farmer",
+					**visit_plan_fields(self.tomorrow, visit_type=None),
+					"notify_farmer_sms": False,
+				}
+			],
+			user=DA1,
+		)
+		self.assertEqual(out["failed"][0]["code"], "validation")
+		self.assertIn("visit_type", out["failed"][0]["error"])
+
+	def test_plan_keeps_priority_empty_when_not_sent(self):
+		frappe.set_user(DA1)
+		out = visits.plan_visit(
+			farmer_id="FR-PRIO-1",
+			farmer_name="Priority Farmer",
+			**visit_plan_fields(self.tomorrow),
+			user=DA1,
+		)
+		self.assertIsNone(out["priority"])
+		self.assertEqual(out["duration_min"], 45)
+
+	def test_schedule_is_split_in_every_response(self):
+		frappe.set_user(DA1)
+		out = visits.plan_visit(
+			farmer_id="FR-SPLIT-1",
+			farmer_name="Split Farmer",
+			**visit_plan_fields(f"{add_days(today(), 2)} 14:05:00"),
+			user=DA1,
+		)
+		detail = visits.get_visit(out["name"])
+		rows, _ = visits.list_visits(farmer_id="FR-SPLIT-1")
+		for payload in (out, detail, rows[0]):
+			self.assertEqual(str(payload["scheduled_date"]), add_days(today(), 2))
+			self.assertEqual(payload["scheduled_time"], "14:05:00")
+			self.assertNotIn("scheduled_at", payload)
+
+	def test_is_schedule_past_compares_date_then_time(self):
+		noon = get_datetime("2026-06-10 12:00:00")
+		with (
+			patch("da_services.services.utils.nowdate", return_value="2026-06-10"),
+			patch("da_services.services.utils.now_datetime", return_value=noon),
+		):
+			self.assertTrue(is_schedule_past("2026-06-09", "23:59:00"))
+			self.assertTrue(is_schedule_past("2026-06-10", "11:59:00"))
+			self.assertFalse(is_schedule_past("2026-06-10", "12:00:00"))
+			self.assertFalse(is_schedule_past("2026-06-11", "00:00:00"))
+			self.assertFalse(is_schedule_past("2026-06-10", None))
+
+	def test_plan_rejects_an_invalid_time(self):
+		frappe.set_user(DA1)
+		with self.assertRaises(frappe.ValidationError):
+			visits.plan_visit(
+				farmer_id="FR-BADTIME",
+				farmer_name="Bad Time Farmer",
+				**visit_plan_fields(self.tomorrow, scheduled_time="25:99"),
+				user=DA1,
+			)
+
+	def test_plan_stores_and_returns_geo_codes(self):
+		frappe.set_user(DA1)
+		out = visits.plan_visit(
+			farmer_id="FR-GEO-1",
+			farmer_name="Geo Farmer",
+			**visit_plan_fields(self.tomorrow),
+			user=DA1,
+		)
+		self.assertEqual(
+			(out["region"], out["zone"], out["woreda"], out["kebele"]),
+			(self.geo["region"], self.geo["zone"], self.geo["woreda"], self.geo["kebele"]),
+		)
+		rows, _ = visits.list_visits(farmer_id="FR-GEO-1")
+		self.assertEqual([r["name"] for r in rows], [out["name"]])
+
+	def test_plan_rejects_missing_unknown_or_mismatched_geo_codes(self):
+		frappe.set_user(DA1)
+		for key in ("region_code", "zone_code", "woreda_code", "kebele_code"):
+			for bad in (None, ""):
+				with self.subTest(key=key, value=bad):
+					with self.assertRaises(frappe.ValidationError) as ctx:
+						visits.plan_visit(
+							farmer_id="FR-GEO-BAD",
+							farmer_name="Geo Farmer",
+							**visit_plan_fields(self.tomorrow, **{key: bad}),
+							user=DA1,
+						)
+					self.assertIn(f"{key} is required", str(ctx.exception))
+		# Administrator has no geo User Permissions, so the code checks themselves answer.
+		frappe.set_user(ADMIN)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			visits.plan_visit(
+				farmer_id="FR-GEO-BAD",
+				farmer_name="Geo Farmer",
+				**visit_plan_fields(self.tomorrow, kebele_code="GEO-DOES-NOT-EXIST"),
+				user=DA1,
+			)
+		self.assertIn("Unknown DA Kebele", str(ctx.exception))
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			visits.plan_visit(
+				farmer_id="FR-GEO-BAD",
+				farmer_name="Geo Farmer",
+				**visit_plan_fields(self.tomorrow, kebele_code=self.geo["foreign_kebele"]),
+				user=DA1,
+			)
+		self.assertIn("kebele_code", str(ctx.exception))
+
+	def test_plan_outside_user_permissions_is_forbidden(self):
+		frappe.set_user(DA1)
+		with self.assertRaises(frappe.PermissionError):
+			visits.plan_visit(
+				farmer_id="FR-GEO-FOREIGN",
+				farmer_name="Geo Farmer",
+				**visit_plan_fields(self.tomorrow, geo=self.foreign_geo),
+				user=DA1,
+			)
+		self.assertFalse(frappe.db.exists("DA Visit", {"farmer_id": "FR-GEO-FOREIGN"}))
+
+	def test_coordinates_are_returned_as_latitude_longitude(self):
+		frappe.set_user(DA1)
+		located = visits.plan_visit(
+			farmer_id="FR-COORD-1",
+			farmer_name="Coord Farmer",
+			**visit_plan_fields(self.tomorrow),
+			location={"lat": 9.032, "lng": 38.7469},
+			user=DA1,
+		)
+		self.assertEqual((located["latitude"], located["longitude"]), (9.032, 38.7469))
+		detail = visits.get_visit(located["name"])
+		self.assertEqual((detail["latitude"], detail["longitude"]), (9.032, 38.7469))
+		rows, _ = visits.list_visits(farmer_id="FR-COORD-1")
+		self.assertEqual((rows[0]["latitude"], rows[0]["longitude"]), (9.032, 38.7469))
+
+		unlocated = visits.plan_visit(
+			farmer_id="FR-COORD-2",
+			farmer_name="Coord Farmer",
+			**visit_plan_fields(self.tomorrow),
+			user=DA1,
+		)
+		self.assertEqual((unlocated["latitude"], unlocated["longitude"]), (None, None))
+
+		equator = visits.plan_visit(
+			farmer_id="FR-COORD-3",
+			farmer_name="Coord Farmer",
+			**visit_plan_fields(self.tomorrow),
+			location={"lat": 0, "lng": 38.7469},
+			user=DA1,
+		)
+		self.assertEqual((equator["latitude"], equator["longitude"]), (0, 38.7469))
+
+	def test_follow_up_visit_copies_plan_fields(self):
+		frappe.set_user(DA1)
+		parent = visits.plan_visit(
+			farmer_id="FR-FU-COPY",
+			farmer_name="Follow-up Farmer",
+			**visit_plan_fields(self.today_slot, plot_ref="BT-9", plot_name="River plot", duration_min=30),
+			location={"lat": 9.1, "lng": 37.2},
+			user=DA1,
+		)
+		follow_date = add_days(today(), 7)
+		out = visits.submit_outcome(
+			parent["name"],
+			observed="ok",
+			next_action={"type": "Follow-up visit", "note": "Recheck", "date": follow_date, "time": "14:15"},
+		)
+		fu = visits.get_visit(out["follow_up_visit"])
+		self.assertEqual(
+			(fu["plot_ref"], fu["plot_name"], fu["duration_min"], fu["latitude"], fu["longitude"]),
+			("BT-9", "River plot", 30, 9.1, 37.2),
+		)
+		self.assertEqual(
+			(fu["region"], fu["zone"], fu["woreda"], fu["kebele"]),
+			(self.geo["region"], self.geo["zone"], self.geo["woreda"], self.geo["kebele"]),
+		)
+		self.assertEqual((fu["scheduled_date"], fu["scheduled_time"]), (follow_date, "14:15:00"))
+		self.assertEqual(out["next_action_time"], "14:15:00")
+		self.assertTrue(fu["specializations"])
+		task_due = frappe.db.get_value("DA Task", out["follow_up_task"], "due_at")
+		self.assertEqual(str(task_due), f"{follow_date} 14:15:00")
+
+	def test_follow_up_needs_date_and_time_from_the_client(self):
+		frappe.set_user(DA1)
+		for kind in ("Task", "Follow-up visit"):
+			for next_action in (
+				{"type": kind, "note": "x", "date": add_days(today(), 3)},
+				{"type": kind, "note": "x", "time": "10:00"},
+				{"type": kind, "note": "x", "date": add_days(today(), 3), "time": "25:99"},
+			):
+				with self.subTest(next_action=next_action):
+					with self.assertRaises(frappe.ValidationError):
+						visits.submit_outcome(self.v1["name"], observed="ok", next_action=next_action)
+		self.assertFalse(frappe.db.get_value("DA Visit", self.v1["name"], "follow_up_task"))
+
+	def test_reschedule_copies_geo_codes(self):
+		new = visits.reschedule_visit(
+			self.v1["name"], scheduled_date=add_days(today(), 3), scheduled_time="10:00", reason="Other"
+		)
+		self.assertEqual(
+			(new["region"], new["zone"], new["woreda"], new["kebele"]),
+			(self.geo["region"], self.geo["zone"], self.geo["woreda"], self.geo["kebele"]),
+		)

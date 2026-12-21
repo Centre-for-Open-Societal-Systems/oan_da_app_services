@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, get_time
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 from pydantic import ValidationError as PydanticValidationError
 from werkzeug.wrappers import Response
@@ -301,7 +301,8 @@ def get_farmer_visits(farmer_id: str, limit=None, start=None):
 	            "visits": [
 	                {
 	                    "name": "DA-VIS-...",
-	                    "scheduled_at": "...",
+	                    "scheduled_date": "YYYY-MM-DD",
+	                    "scheduled_time": "HH:MM:SS",
 	                    "physical_status": "Physical Visit Complete",
 	                    "visit_type": "Crop Survey",
 	                    "outcome": "...",
@@ -339,17 +340,21 @@ def get_farmer_visits(farmer_id: str, limit=None, start=None):
 		fields=[
 			"name",
 			"farmer_id",
-			"scheduled_at",
+			"scheduled_date",
+			"scheduled_time",
 			"physical_status",
 			"visit_type",
 			"outcome",
 			"da_id",
 			"completed_at",
 		],
-		order_by="scheduled_at desc",
+		order_by="scheduled_date desc, scheduled_time desc",
 		limit=limit,
 		start=start,
 	)
+	for visit in visits:
+		if visit.scheduled_time:
+			visit.scheduled_time = get_time(visit.scheduled_time).strftime("%H:%M:%S")
 
 	total = frappe.db.count("DA Visit", {"farmer_id": farmer_id})
 

@@ -7,7 +7,7 @@ from frappe.tests import IntegrationTestCase
 
 from da_services.services import visit_specializations as svc
 from da_services.tests.da_registry_mock import MockDARegistryClient
-from da_services.tests.fixtures import ensure_da_user
+from da_services.tests.fixtures import ensure_da_user, schedule_fields
 
 
 class TestVisitSpecializations(IntegrationTestCase):
@@ -89,7 +89,7 @@ class TestVisitSpecializations(IntegrationTestCase):
 				"farmer_id": "FARMER-001",
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
-				"scheduled_at": "2026-10-20 10:00:00",
+				**schedule_fields("2026-10-20 10:00:00"),
 			}
 		)
 
@@ -109,7 +109,7 @@ class TestVisitSpecializations(IntegrationTestCase):
 				"farmer_id": "FARMER-001",
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
-				"scheduled_at": "2026-10-20 10:00:00",
+				**schedule_fields("2026-10-20 10:00:00"),
 			}
 		)
 
@@ -130,7 +130,7 @@ class TestVisitSpecializations(IntegrationTestCase):
 				"farmer_id": "FARMER-001",
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
-				"scheduled_at": "2026-10-20 10:00:00",
+				**schedule_fields("2026-10-20 10:00:00"),
 			}
 		)
 
@@ -168,7 +168,7 @@ class TestVisitSpecializations(IntegrationTestCase):
 				"farmer_id": "FARMER-001",
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
-				"scheduled_at": "2026-10-20 10:00:00",
+				**schedule_fields("2026-10-20 10:00:00"),
 			}
 		)
 		svc.set_visit_specializations(visit, ["Crop Production"])

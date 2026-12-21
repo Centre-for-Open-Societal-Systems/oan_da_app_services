@@ -21,7 +21,14 @@ client role flag or invent Woreda/DA mapping in the FE beyond optional equality 
   sends the target DA's User). Do not omit and expect the backend to use the session user.
 - `farmer_id`
 - `farmer_name` — display name from the selected farmer (required FE snapshot; no registry lookup)
-- `scheduled_at` **or** `date` + `time`
+- `scheduled_date` + `scheduled_time`
+- `visit_type`, `duration_min`, `plot_ref` (no server defaults); optional `plot_name`
+- `region_code`, `zone_code`, `woreda_code`, `kebele_code` (one chain inside the user's geo User Permissions)
+- Submit: `next_action.date` + `next_action.time` for Task / Follow-up visit (no server default time)
+
+A same farmer + same plot + overlapping specialization open visit returns **409**
+(`code: DUPLICATE_ENTRY`). Responses carry `latitude` / `longitude` (`null` when no
+location was captured).
 
 Map UI fields → API as in §2.6 of the screen contract. Store `name` from the response as
 `visit_id` for start / submit / reschedule.

@@ -15,7 +15,12 @@ from frappe.utils import today
 from da_services.services import constants as C
 from da_services.services import visit_specializations as spec_svc
 from da_services.services import visits as svc
-from da_services.tests.fixtures import cleanup_test_rows, ensure_da_user, insert_kebele_assignment
+from da_services.tests.fixtures import (
+	cleanup_test_rows,
+	ensure_da_user,
+	insert_kebele_assignment,
+	schedule_fields,
+)
 
 
 def _grant(user: str, role: str, **kw):
@@ -169,7 +174,7 @@ class TestCrossDAVisitVisibility(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": visit_type,
 				"physical_status": status,
-				"scheduled_at": datetime.now() + timedelta(days=days),
+				**schedule_fields(datetime.now() + timedelta(days=days)),
 				"kebele": kebele,
 				"woreda": woreda,
 				"region": self.region,

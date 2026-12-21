@@ -14,6 +14,7 @@ from da_services.tests.fixtures import (
 	create_administrative_areas,
 	ensure_da_user,
 	ensure_kebele_assignment,
+	schedule_fields,
 )
 
 # Test users
@@ -181,7 +182,7 @@ class TestFarmersAPI(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
 				"physical_status": initial_status,
-				"scheduled_at": now_datetime(),
+				**schedule_fields(now_datetime()),
 				"region": "ET04",
 				"woreda": "ET04-W01",
 				"kebele": "ET04-W01-K01",

@@ -14,7 +14,7 @@ from io import BytesIO
 
 import frappe
 from frappe import _
-from frappe.utils import cint, format_datetime, get_datetime, getdate, now_datetime
+from frappe.utils import cint, format_time, get_datetime, get_time, getdate, now_datetime, nowdate
 from oan_messaging_service.api import queue_sms
 from oan_messaging_service.sms import clean_mobile
 from PIL import Image
@@ -31,20 +31,23 @@ from da_services.da_services.doctype.da_visit.da_visit import (
 	SUPERSEDED,
 )
 from da_services.services import constants as C
-from da_services.services import storage
+from da_services.services import geo, storage
 from da_services.services import visit_specializations as spec_svc
 from da_services.services.notifications import notify_da
-from da_services.services.utils import STORAGE_SETTINGS_DOCTYPE, user_full_names
-from da_services.utils.parsers import require_bool
+from da_services.services.utils import (
+	GEO_FILTER_DOCTYPES,
+	STORAGE_SETTINGS_DOCTYPE,
+	apply_geo_user_permissions,
+	is_schedule_past,
+	user_full_names,
+)
+from da_services.utils.parsers import require_bool, require_text
 
 # Hourly Planned → Missed sweep: bound work per scheduler tick.
 _MISSED_JOB_BATCH = 100
 
 # Keep in sync with da_services.api.router.PREFIX (avoid importing the API layer here).
 _API_PREFIX = "/api/v1/da-services"
-
-# Open visits block another visit that covers the same specialization.
-BLOCKING_STATUSES = list(OPEN_STATES)
 
 # Max farmers in one POST /visits list payload (batch plan).
 MAX_BATCH_VISITS = 5
@@ -57,7 +60,8 @@ FIELDS = [
 	"visit_type",
 	"physical_status",
 	"purpose",
-	"scheduled_at",
+	"scheduled_date",
+	"scheduled_time",
 	"duration_min",
 	"priority",
 	"priority_reason",
@@ -67,6 +71,7 @@ FIELDS = [
 	"farmer_confirmation",
 	"confirmation_note",
 	"plot_ref",
+	"plot_name",
 	"location_lat",
 	"location_lng",
 	"is_reschedule",
@@ -78,15 +83,22 @@ FIELDS = [
 	"outcome",
 	"next_action_type",
 	"next_action_date",
+	"next_action_time",
 	"follow_up_task",
 	"follow_up_visit",
 	"region",
+	"zone",
 	"woreda",
 	"kebele",
 	"client_op_id",
 	"modified",
 ]
-_DT = ("scheduled_at", "arrived_at", "started_at", "completed_at", "modified")
+_DT = ("scheduled_date", "arrived_at", "started_at", "completed_at", "modified")
+
+
+def _time_text(value) -> str | None:
+	"""A Time field as ``HH:MM:SS`` (the DB returns timedelta on MariaDB, time on Postgres)."""
+	return get_time(value).strftime("%H:%M:%S") if value else None
 
 
 def is_missed_row(status, is_missed=0) -> bool:
@@ -108,16 +120,26 @@ def _derived(row: dict) -> dict:
 	return {"ui_status": ui, "planner_status": planner}
 
 
+def _coordinates(lat, lng) -> dict:
+	"""Frappe stores a missing Float as 0, so (0, 0) means no coordinates."""
+	if not lat and not lng:
+		return {"latitude": None, "longitude": None}
+	return {"latitude": lat, "longitude": lng}
+
+
 def serialize(doc) -> dict:
 	out = {f: doc.get(f) for f in FIELDS}
 	for f in _DT:
 		if out.get(f) is not None and hasattr(out[f], "isoformat"):
 			out[f] = out[f].isoformat()
+	out["scheduled_time"] = _time_text(out.get("scheduled_time"))
+	out["next_action_time"] = _time_text(out.get("next_action_time"))
+	out["priority"] = out.get("priority") or None
+	out.update(_coordinates(out.get("location_lat"), out.get("location_lng")))
 	out.update(
 		_derived(
 			{
 				"physical_status": doc.get("physical_status"),
-				"scheduled_at": doc.get("scheduled_at"),
 				"farmer_confirmation": doc.get("farmer_confirmation"),
 			}
 		)
@@ -147,78 +169,51 @@ def assigned_by_from_owner(owner: str | None, *, full_names: dict[str, str] | No
 	return frappe.db.get_value("User", owner, "full_name") or owner
 
 
-def _check_specialization_conflict(farmer_id: str, new_specializations: list[str]) -> dict | None:
-	"""Block scheduling when the farmer has an open visit covering the same specialization."""
-	if not farmer_id or not new_specializations:
-		return None
-
-	Visit = frappe.qb.DocType("DA Visit")
-	Spec = frappe.qb.DocType("DA Visit Specialization")
-	open_for_farmer = (Visit.farmer_id == farmer_id) & (Visit.physical_status.isin(BLOCKING_STATUSES))
-
-	# Lock parent rows alone: Postgres rejects FOR UPDATE on the nullable side of a LEFT JOIN.
-	frappe.qb.from_(Visit).select(Visit.name).where(open_for_farmer).for_update().run()
-
-	rows = (
-		frappe.qb.from_(Visit)
-		.left_join(Spec)
-		.on((Spec.parent == Visit.name) & (Spec.parenttype == "DA Visit"))
-		.select(Visit.name, Visit.visit_type, Visit.physical_status, Spec.specialization)
-		.where(open_for_farmer)
-		.run(as_dict=True)
+def _visit_sms_text(*, da_name: str, scheduled_date, scheduled_time) -> str:
+	return (
+		f"Dear Farmer, your DA {da_name} will visit you on {getdate(scheduled_date)} "
+		f"at {format_time(scheduled_time, 'HH:mm')}."
 	)
-	if not rows:
-		return None
-
-	by_visit: dict[str, dict] = {}
-	for row in rows:
-		bucket = by_visit.setdefault(
-			row.name,
-			{
-				"name": row.name,
-				"visit_type": row.visit_type,
-				"physical_status": row.physical_status,
-				"specs": set(),
-			},
-		)
-		if row.specialization:
-			bucket["specs"].add(row.specialization)
-
-	wanted = set(new_specializations)
-	for visit in by_visit.values():
-		overlap = wanted & visit["specs"]
-		if overlap:
-			return {
-				"blocked": True,
-				"reason": (
-					f"Farmer already has an active {visit['visit_type']} visit covering: "
-					f"{', '.join(sorted(overlap))}"
-				),
-				"blocked_specializations": sorted(overlap),
-				"conflicting_visit_id": visit["name"],
-				"conflicting_visit_status": visit["physical_status"],
-			}
-	return None
 
 
-def _visit_sms_text(*, da_name: str, scheduled_at) -> str:
-	scheduled = get_datetime(scheduled_at) if scheduled_at else None
-	schedule_date = format_datetime(scheduled, "yyyy-MM-dd") if scheduled else ""
-	schedule_time = format_datetime(scheduled, "HH:mm") if scheduled else ""
-	return f"Dear Farmer, your DA {da_name} will visit you on {schedule_date} at {schedule_time}."
+def _require_visit_geo(codes: dict) -> dict:
+	"""region / zone / woreda / kebele Link values from the plan codes.
+
+	Codes outside the caller's User Permissions raise PermissionError and unknown codes raise
+	ValidationError (``apply_geo_user_permissions``); the kebele must sit in the given woreda,
+	zone and region.
+	"""
+	asked = {key: require_text(codes.get(key), key) for key in GEO_FILTER_DOCTYPES}
+	apply_geo_user_permissions(asked)
+	links = {key.removesuffix("_code"): code for key, code in asked.items()}
+	chain = geo.ancestors_of_kebele(links["kebele"])
+	for key in GEO_FILTER_DOCTYPES:
+		field = key.removesuffix("_code")
+		if chain[field] != links[field]:
+			frappe.throw(
+				_("kebele_code {0} is not in {1} {2}.").format(links["kebele"], key, links[field]),
+				frappe.ValidationError,
+			)
+	return links
 
 
 def plan_visit(
 	*,
 	farmer_id: str,
 	farmer_name: str,
-	scheduled_at,
-	visit_type: str = "Crop Survey",
+	scheduled_date,
+	scheduled_time,
+	visit_type: str | None = None,
 	purpose: str | None = None,
-	duration_min: int = 45,
-	priority: str = "Medium",
+	duration_min: int | None = None,
+	priority: str | None = None,
 	priority_reason: str | None = None,
 	plot_ref: str | None = None,
+	plot_name: str | None = None,
+	region_code: str | None = None,
+	zone_code: str | None = None,
+	woreda_code: str | None = None,
+	kebele_code: str | None = None,
 	location: dict | None = None,
 	notify_farmer_sms: bool = False,
 	farmer_mobile: str | None = None,
@@ -233,14 +228,30 @@ def plan_visit(
 	``da_id`` is optional (DocType ``fetch_from: user.username`` when present). Body ``da_id`` is
 	legacy/envelope only. ``farmer_name`` is an FE snapshot (required DocType field); no registry lookup.
 	``notify_farmer_sms`` must be an explicit bool from the API; ``farmer_mobile`` is required when true.
+	An open visit on the same farmer plot covering the same specialization raises
+	``VisitSchedulingConflict`` (HTTP 409).
 	"""
 	if not farmer_id:
 		frappe.throw(_("farmer_id is required."), frappe.ValidationError)
 	farmer_name = (farmer_name or "").strip()
 	if not farmer_name:
 		frappe.throw(_("farmer_name is required."), frappe.ValidationError)
-	if not scheduled_at:
-		frappe.throw(_("scheduled_at is required."), frappe.ValidationError)
+	plot_ref = require_text(plot_ref, "plot_ref")
+	visit_type = require_text(visit_type, "visit_type")
+	scheduled_date = require_text(scheduled_date, "scheduled_date")
+	scheduled_time = require_text(scheduled_time, "scheduled_time")
+	if cint(duration_min) < 1:
+		frappe.throw(
+			_("duration_min is required and must be a positive whole number."), frappe.ValidationError
+		)
+	geo_links = _require_visit_geo(
+		{
+			"region_code": region_code,
+			"zone_code": zone_code,
+			"woreda_code": woreda_code,
+			"kebele_code": kebele_code,
+		}
+	)
 	user = (user or "").strip()
 	if not user:
 		frappe.throw(_("user is required."), frappe.ValidationError)
@@ -265,12 +276,16 @@ def plan_visit(
 	# registry_da = frappe.db.get_value("User", user, "username")
 	# if not registry_da:
 	# 	frappe.throw(_("user has no DA Registry ID."), frappe.ValidationError)
-	new_specializations = spec_svc.derive_visit_specializations(visit_type or "Crop Survey", "")
-	conflict = _check_specialization_conflict(farmer_id, new_specializations)
+	new_specializations = spec_svc.derive_visit_specializations(visit_type, "")
+	conflict = spec_svc.find_open_plot_conflict(farmer_id, plot_ref, new_specializations)
 	if conflict:
 		frappe.throw(
-			_(conflict["reason"]),
-			frappe.ValidationError,
+			_("A {0} visit is already planned for plot {1} ({2}).").format(
+				conflict["conflicting_visit_type"],
+				plot_ref,
+				", ".join(conflict["blocked_specializations"]),
+			),
+			spec_svc.VisitSchedulingConflict,
 			title=_("Visit Scheduling Conflict"),
 		)
 
@@ -283,13 +298,16 @@ def plan_visit(
 			# "da_id": registry_da,
 			"farmer_id": farmer_id,
 			"farmer_name": farmer_name,
-			"visit_type": visit_type or "Crop Survey",
+			"visit_type": visit_type,
 			"purpose": purpose,
-			"scheduled_at": get_datetime(scheduled_at),
-			"duration_min": int(duration_min or 45),
-			"priority": priority or "Medium",
+			"scheduled_date": scheduled_date,
+			"scheduled_time": scheduled_time,
+			"duration_min": cint(duration_min),
+			"priority": priority,
 			"priority_reason": priority_reason,
 			"plot_ref": plot_ref,
+			"plot_name": plot_name.strip() if plot_name else None,
+			**geo_links,
 			"location_lat": location.get("lat"),
 			"location_lng": location.get("lng"),
 			"notify_farmer_sms": 1 if notify_farmer_sms else 0,
@@ -314,7 +332,9 @@ def plan_visit(
 		da_name = user_full_names({doc.user}).get(doc.user) or doc.user or "DA"
 		queue_sms(
 			recipient=farmer_mobile,
-			text=_visit_sms_text(da_name=da_name, scheduled_at=doc.scheduled_at),
+			text=_visit_sms_text(
+				da_name=da_name, scheduled_date=doc.scheduled_date, scheduled_time=doc.scheduled_time
+			),
 			purpose="transactional",
 			source_reference=doc.name,
 			reference_doctype="DA Visit",
@@ -361,25 +381,23 @@ def plan_visits_batch(
 	for item in visits:
 		request_echo = dict(item)
 		try:
-			scheduled_at = item.get("scheduled_at")
-			if scheduled_at:
-				scheduled_at = get_datetime(scheduled_at)
-			elif item.get("date"):
-				scheduled_at = get_datetime(f"{item['date']} {item.get('time') or '09:00'}")
-			else:
-				scheduled_at = None
-
 			created.append(
 				plan_visit(
 					farmer_id=(item.get("farmer_id") or "").strip(),
 					farmer_name=(item.get("farmer_name") or "").strip(),
-					scheduled_at=scheduled_at,
-					visit_type=item.get("visit_type") or "Crop Survey",
+					scheduled_date=item.get("scheduled_date"),
+					scheduled_time=item.get("scheduled_time"),
+					visit_type=item.get("visit_type"),
 					purpose=item.get("purpose"),
-					duration_min=int(item.get("duration_min") or 45),
-					priority=item.get("priority") or "Medium",
+					duration_min=item.get("duration_min"),
+					priority=item.get("priority"),
 					priority_reason=item.get("priority_reason"),
 					plot_ref=item.get("plot_ref"),
+					plot_name=item.get("plot_name"),
+					region_code=item.get("region_code"),
+					zone_code=item.get("zone_code"),
+					woreda_code=item.get("woreda_code"),
+					kebele_code=item.get("kebele_code"),
 					location=item.get("location") or None,
 					notify_farmer_sms=require_bool(item.get("notify_farmer_sms"), "notify_farmer_sms"),
 					farmer_mobile=(item.get("farmer_mobile") or "").strip() or None,
@@ -392,7 +410,7 @@ def plan_visits_batch(
 		except (frappe.ValidationError, frappe.PermissionError) as exc:
 			frappe.clear_messages()
 			message = str(exc)
-			code = "conflict" if "already has an active" in message else "validation"
+			code = "conflict" if isinstance(exc, spec_svc.VisitSchedulingConflict) else "validation"
 			failed.append({"status": "failed", "error": message, "code": code, "request": request_echo})
 		except Exception:
 			frappe.clear_messages()
@@ -739,7 +757,7 @@ def activity_report(*, week: str | None = None, da_id: str | None = None) -> dic
 		filters={"da_id": da_id},
 		or_filters=[
 			["completed_at", "between", [start_dt, end_dt]],
-			["scheduled_at", "between", [start_dt, end_dt]],
+			["scheduled_date", "between", [start, end]],
 		],
 		fields=[
 			"name",
@@ -752,7 +770,7 @@ def activity_report(*, week: str | None = None, da_id: str | None = None) -> dic
 			"advice_given",
 			"follow_up_task",
 			"completed_at",
-			"scheduled_at",
+			"scheduled_date",
 			"physical_status",
 		],
 		order_by="completed_at desc",
@@ -769,8 +787,8 @@ def activity_report(*, week: str | None = None, da_id: str | None = None) -> dic
 		1
 		for r in rows
 		if r.physical_status in PLANNED_STATES
-		and r.scheduled_at
-		and start_dt <= get_datetime(r.scheduled_at) <= end_dt
+		and r.scheduled_date
+		and start <= getdate(r.scheduled_date) <= end
 	)
 	return {
 		"da_id": da_id,
@@ -800,9 +818,9 @@ def activity_report(*, week: str | None = None, da_id: str | None = None) -> dic
 	}
 
 
-def reschedule_visit(name: str, *, scheduled_at, reason: str | None = None) -> dict:
+def reschedule_visit(name: str, *, scheduled_date, scheduled_time, reason: str | None = None) -> dict:
 	doc = frappe.get_doc("DA Visit", name)
-	return serialize(doc.reschedule(scheduled_at, reason))
+	return serialize(doc.reschedule(scheduled_date, scheduled_time, reason))
 
 
 def cancel_visit(name: str, *, reason: str | None = None) -> dict:
@@ -827,13 +845,9 @@ def _visit_list_filters(
 	"""Shared filters for list and summary. Query args only narrow the permission-visible set."""
 	filters: dict = {}
 	if date:
-		d = getdate(date)
-		filters["scheduled_at"] = ("between", [f"{d} 00:00:00", f"{d} 23:59:59"])
+		filters["scheduled_date"] = getdate(date)
 	elif from_date and to_date:
-		filters["scheduled_at"] = (
-			"between",
-			[f"{getdate(from_date)} 00:00:00", f"{getdate(to_date)} 23:59:59"],
-		)
+		filters["scheduled_date"] = ("between", [getdate(from_date), getdate(to_date)])
 	if farmer_id:
 		filters["farmer_id"] = farmer_id
 	if da_id:
@@ -890,7 +904,7 @@ def list_visits(
 		"DA Visit",
 		filters=filters,
 		fields=[*FIELDS, "owner"],
-		order_by="scheduled_at asc",
+		order_by="scheduled_date asc, scheduled_time asc",
 		limit_page_length=limit,
 		limit_start=start,
 	)
@@ -905,6 +919,10 @@ def list_visits(
 	}
 	for row in rows:
 		row["assigned_by"] = assigned_by_from_owner(row.pop("owner", None), full_names=full_names)
+		row["scheduled_time"] = _time_text(row.get("scheduled_time"))
+		row["next_action_time"] = _time_text(row.get("next_action_time"))
+		row["priority"] = row.get("priority") or None
+		row.update(_coordinates(row.get("location_lat"), row.get("location_lng")))
 	return rows, len(rows)
 
 
@@ -973,15 +991,15 @@ def summarize_visits(
 
 
 def mark_past_planned_visits_missed() -> None:
-	"""Hourly: Planned visits whose ``scheduled_at`` has passed become Missed + notify DA."""
-	now = now_datetime()
-	names = frappe.get_all(
+	"""Hourly: Planned visits whose scheduled date and time have passed become Missed + notify DA."""
+	rows = frappe.get_all(
 		"DA Visit",
-		filters={"physical_status": PLANNED, "scheduled_at": ("<", now)},
-		pluck="name",
-		order_by="scheduled_at asc",
+		filters={"physical_status": PLANNED, "scheduled_date": ("<=", nowdate())},
+		fields=["name", "scheduled_date", "scheduled_time"],
+		order_by="scheduled_date asc, scheduled_time asc",
 		limit_page_length=_MISSED_JOB_BATCH,
 	)
+	names = [row.name for row in rows if is_schedule_past(row.scheduled_date, row.scheduled_time)]
 	for name in names:
 		doc = frappe.get_doc("DA Visit", name)  # Handle race condition
 		if doc.physical_status != PLANNED:
@@ -992,7 +1010,11 @@ def mark_past_planned_visits_missed() -> None:
 				doc.da_id,
 				kind="Visit",
 				title=_("Visit missed: {0}").format(doc.farmer_name or doc.farmer_id or doc.name)[:140],
-				body=_("Scheduled for {0}.").format(doc.scheduled_at) if doc.scheduled_at else None,
+				body=_("Scheduled for {0} {1}.").format(
+					getdate(doc.scheduled_date), format_time(doc.scheduled_time, "HH:mm")
+				)
+				if doc.scheduled_date
+				else None,
 				href=f"/visits/{doc.name}",
 				event="visit.missed",
 				reference_doctype="DA Visit",
@@ -1000,7 +1022,7 @@ def mark_past_planned_visits_missed() -> None:
 			)
 		except Exception:
 			frappe.log_error(title=f"Visit missed notify failed: {doc.name}")
-	if len(names) >= _MISSED_JOB_BATCH:
+	if len(rows) >= _MISSED_JOB_BATCH and len(names) == len(rows):
 		frappe.enqueue(
 			"da_services.services.visits.mark_past_planned_visits_missed",
 			queue="short",
@@ -1036,10 +1058,10 @@ def list_farmer_advisory(farmer_id: str, *, limit: int = 50, start: int = 0) -> 
 
 def dashboard_counts(da_id: str, from_date, to_date) -> dict:
 	"""Farm visits tile: planned vs completed (one read, counted in Python)."""
-	rng = ("between", [f"{getdate(from_date)} 00:00:00", f"{getdate(to_date)} 23:59:59"])
+	rng = ("between", [getdate(from_date), getdate(to_date)])
 	rows = frappe.get_all(
 		"DA Visit",
-		filters={"da_id": da_id, "scheduled_at": rng},
+		filters={"da_id": da_id, "scheduled_date": rng},
 		fields=["physical_status", "is_reschedule", "is_missed"],
 		limit_page_length=0,
 	)
@@ -1068,7 +1090,7 @@ def today_items(date=None) -> list[dict]:
 	rows = frappe.get_list(
 		"DA Visit",
 		filters={
-			"scheduled_at": ("between", [f"{d} 00:00:00", f"{d} 23:59:59"]),
+			"scheduled_date": d,
 			"physical_status": ("in", [*OPEN_STATES, COMPLETE, MISSED]),
 		},
 		fields=[
@@ -1078,11 +1100,11 @@ def today_items(date=None) -> list[dict]:
 			"kebele",
 			"visit_type",
 			"purpose",
-			"scheduled_at",
+			"scheduled_time",
 			"physical_status",
 			"farmer_confirmation",
 		],
-		order_by="scheduled_at asc",
+		order_by="scheduled_date asc, scheduled_time asc",
 		limit=500,
 	)
 	items = []
@@ -1093,7 +1115,7 @@ def today_items(date=None) -> list[dict]:
 			{
 				"kind": "visit",
 				"id": r.name,
-				"time": get_datetime(r.scheduled_at).strftime("%H:%M") if r.scheduled_at else None,
+				"time": get_time(r.scheduled_time).strftime("%H:%M") if r.scheduled_time else None,
 				"title": f"Farm visit: {label}" + (f", {r.kebele}" if r.kebele else ""),
 				"subtitle": r.purpose or r.visit_type,
 				"status": "Done" if d_["ui_status"] == "Completed" else "Upcoming",

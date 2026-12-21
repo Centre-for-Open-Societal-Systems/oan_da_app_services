@@ -7,7 +7,10 @@ from frappe.model.document import Document
 from frappe.utils import get_datetime, getdate, now_datetime
 
 from da_services.services import storage
+from da_services.services import visit_specializations as spec_svc
 from da_services.services.notifications import notify_da
+from da_services.services.utils import is_schedule_past
+from da_services.utils.parsers import parse_time
 
 PLANNED = "Planned"
 CONFIRMED = "Confirmed"
@@ -35,6 +38,7 @@ PLANNED_STATES = (PLANNED, CONFIRMED, IN_PROGRESS, COMPLETE, MISSED)
 RESCHEDULE_FROM_STATES = (PLANNED, CONFIRMED, MISSED)
 
 FOLLOW_UP_RULE = "visit.follow_up"
+FOLLOW_UP_TYPES = ("Follow-up visit", "Task")
 
 
 class DAVisit(Document):
@@ -51,8 +55,8 @@ class DAVisit(Document):
 
 	def validate(self):
 		self._validate_transition()
-		self._mark_past_due_planned_missed()
 		self._validate_plan()
+		self._mark_past_due_planned_missed()
 		self._validate_reschedule_link()
 		self._validate_client_op_id()
 
@@ -72,9 +76,9 @@ class DAVisit(Document):
 		New inserts keep Planned so start/submit of a just-planned past slot still
 		works; the hourly job marks unsaved past Planned rows Missed.
 		"""
-		if self.is_new() or self.physical_status != PLANNED or not self.scheduled_at:
+		if self.is_new() or self.physical_status != PLANNED or not self.scheduled_date:
 			return
-		if get_datetime(self.scheduled_at) < now_datetime():
+		if is_schedule_past(self.scheduled_date, self.scheduled_time):
 			self.physical_status = MISSED
 
 	def _validate_transition(self):
@@ -96,10 +100,16 @@ class DAVisit(Document):
 			)
 
 	def _validate_plan(self):
-		if self.physical_status in (PLANNED, CONFIRMED) and not self.scheduled_at:
-			frappe.throw(_("A planned visit needs a scheduled date and time."))
-		if self.next_action_type == "Follow-up visit" and not self.next_action_date:
-			frappe.throw(_("A follow-up visit needs a date."))
+		if self.physical_status in (PLANNED, CONFIRMED) and not (self.scheduled_date and self.scheduled_time):
+			frappe.throw(_("A planned visit needs scheduled_date and scheduled_time."))
+		if self.scheduled_date:
+			self.scheduled_date = getdate(self.scheduled_date)
+		if self.scheduled_time:
+			self.scheduled_time = parse_time(self.scheduled_time, "scheduled_time")
+		if self.next_action_type in FOLLOW_UP_TYPES and not (self.next_action_date and self.next_action_time):
+			frappe.throw(_("A follow-up needs next_action date and time."))
+		if self.next_action_time:
+			self.next_action_time = parse_time(self.next_action_time, "next_action time")
 		if self.visit_type != "Advisory" and self.advisory_qa:
 			frappe.throw(_("Advisory Q&A belongs to Advisory visits only."))
 
@@ -198,6 +208,7 @@ class DAVisit(Document):
 		self.next_action_type = next_action.get("type") or "None"
 		self.next_action_note = next_action.get("note")
 		self.next_action_date = next_action.get("date")
+		self.next_action_time = next_action.get("time")
 		if advisory_qa is not None:
 			self.set("advisory_qa", [])
 			for row in advisory_qa:
@@ -214,12 +225,12 @@ class DAVisit(Document):
 		self._create_follow_up()
 
 	def _create_follow_up(self):
-		if self.next_action_type not in ("Follow-up visit", "Task"):
+		if self.next_action_type not in FOLLOW_UP_TYPES:
 			return
 		title = self.next_action_note or (
 			_("Follow-up visit") if self.next_action_type == "Follow-up visit" else _("Follow-up")
 		)
-		due = f"{getdate(self.next_action_date)} 09:00:00" if self.next_action_date else None
+		due = f"{getdate(self.next_action_date)} {self.next_action_time}"
 		task = frappe.get_doc(
 			{
 				"doctype": "DA Task",
@@ -252,38 +263,64 @@ class DAVisit(Document):
 			reference_name=task.name,
 		)
 		if self.next_action_type == "Follow-up visit":
-			visit = frappe.get_doc(
-				{
-					"doctype": "DA Visit",
-					"user": self.user,
-					"da_id": self.da_id,
-					"farmer_id": self.farmer_id,
-					"farmer_name": self.farmer_name,
-					"visit_type": "Follow-up",
-					"purpose": self.next_action_note or _("Follow-up to {0}").format(self.name),
-					"scheduled_at": due,
-					"priority": self.priority,
-					"source": "Planned",
-					"plot_ref": self.plot_ref,
-					"location_lat": self.location_lat,
-					"location_lng": self.location_lng,
-					"region": self.region,
-					"zone": self.zone,
-					"woreda": self.woreda,
-					"kebele": self.kebele,
-				}
-			)
-			visit.insert(ignore_permissions=True)
-			self.db_set("follow_up_visit", visit.name, update_modified=False)
+			self._create_follow_up_visit()
 
-	def reschedule(self, scheduled_at, reason: str | None = None):
+	def _create_follow_up_visit(self):
+		"""Planned Follow-up on the same plot; skipped (Task kept) when an open visit covers it."""
+		specializations = spec_svc.derive_visit_specializations("Follow-up", "")
+		conflict = spec_svc.find_open_plot_conflict(
+			self.farmer_id, self.plot_ref, specializations, exclude=self.name
+		)
+		if conflict:
+			frappe.log_error(
+				title="Follow-up visit skipped: plot conflict",
+				message=_("Visit {0}: open visit {1} already covers plot {2} ({3}).").format(
+					self.name,
+					conflict["conflicting_visit_id"],
+					self.plot_ref,
+					", ".join(conflict["blocked_specializations"]),
+				),
+				reference_doctype="DA Visit",
+				reference_name=self.name,
+			)
+			return
+		visit = frappe.get_doc(
+			{
+				"doctype": "DA Visit",
+				"user": self.user,
+				"da_id": self.da_id,
+				"farmer_id": self.farmer_id,
+				"farmer_name": self.farmer_name,
+				"visit_type": "Follow-up",
+				"purpose": self.next_action_note or _("Follow-up to {0}").format(self.name),
+				"scheduled_date": getdate(self.next_action_date),
+				"scheduled_time": self.next_action_time,
+				"duration_min": self.duration_min,
+				"priority": self.priority,
+				"source": "Planned",
+				"plot_ref": self.plot_ref,
+				"plot_name": self.plot_name,
+				"location_lat": self.location_lat,
+				"location_lng": self.location_lng,
+				"region": self.region,
+				"zone": self.zone,
+				"woreda": self.woreda,
+				"kebele": self.kebele,
+			}
+		)
+		spec_svc.set_visit_specializations(visit, specializations)
+		visit.insert(ignore_permissions=True)
+		self.db_set("follow_up_visit", visit.name, update_modified=False)
+
+	def reschedule(self, scheduled_date, scheduled_time, reason: str | None = None):
 		"""Supersede this visit with a new Planned one linked as a reschedule."""
 		if self.physical_status not in RESCHEDULE_FROM_STATES:
 			frappe.throw(_("Only a Planned, Confirmed or Missed visit can be rescheduled."))
 		was_missed = self.physical_status == MISSED
 		new = frappe.copy_doc(self)
 		new.physical_status = PLANNED
-		new.scheduled_at = get_datetime(scheduled_at)
+		new.scheduled_date = scheduled_date
+		new.scheduled_time = scheduled_time
 		new.is_reschedule = 1
 		new.rescheduled_from = self.name
 		new.reschedule_reason = None

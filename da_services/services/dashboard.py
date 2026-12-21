@@ -307,12 +307,12 @@ def _visit_metrics_by_kebele(
 	if not kebele_codes:
 		return metrics, last_sync
 
-	rng = ("between", [f"{from_d} 00:00:00", f"{to_d} 23:59:59"])
+	rng = ("between", [getdate(from_d), getdate(to_d)])
 	in_range = frappe.get_all(
 		"DA Visit",
 		filters={
 			"kebele": ("in", kebele_codes),
-			"scheduled_at": rng,
+			"scheduled_date": rng,
 			"physical_status": ("in", list(PLANNED_STATES)),
 		},
 		fields=["kebele", "physical_status"],

@@ -49,7 +49,7 @@ Appendix A), Part 1 HLD (sections 5, 7, 9, 10.3), DA Services Part 2 brief (sect
 | Users | `Link` to `User`; the DA user ↔ DA-ID binding comes from `DA RBAC Assignment` |
 | Administrative codes | `region`, `zone`, `woreda`, `kebele` as codes (`Data`) today; `Link` to `DA Administrative Area` once the master is synced (migration path noted) |
 | Device fields | `client_op_id` (unique per device operation, idempotency), `device_id`, `captured_at`, `sync_state` using the HLD 9.1 vocabulary |
-| Timestamps | Frappe `creation`/`modified` plus domain times (`scheduled_at`, `completed_at`, `applied_at`) where they differ (HLD 10.3 "captured, submitted, processed, applied") |
+| Timestamps | Frappe `creation`/`modified` plus domain times (`scheduled_date` + `scheduled_time`, `completed_at`, `applied_at`) where they differ (HLD 10.3 "captured, submitted, processed, applied") |
 | Attachments | Child table with `file` (Data pointer: `s3://bucket/key` via Garage), `kind`, `content_hash`, `captured_at`; dedupe by hash (HLD 9.2); open via API `view_url` |
 | Soft history | Nothing user-facing is hard-deleted: revoke, end, cancel, supersede. Registry-mirrored fields are read-only |
 | Localisation | Labels in English and Amharic where shown to farmers/DAs: `*_en`, `*_am` on lookup and content doctypes |
@@ -269,11 +269,13 @@ tasks/visits/ODK/credit status at read time, not stored (FSD 3.4).
 | `kebele` | Data | |
 | `visit_type` | Select: Crop Survey / Livestock Survey / Services / Advisory / Follow-up | FSD 3.6 |
 | `purpose` | Data | |
-| `scheduled_at` | Datetime | |
-| `duration_min` | Int | expected |
-| `priority` | Select: Low / Medium / High | *(UI)* was Normal / High / Urgent |
+| `scheduled_date` | Date | indexed; list sort |
+| `scheduled_time` | Time | |
+| `duration_min` | Int | expected; required by the plan API (no default) |
+| `priority` | Select: (blank) / Low / Medium / High | optional, no default *(UI)* was Normal / High / Urgent |
+| `plot_name` | Data | display name of `plot_ref` (FE snapshot) |
 | `priority_reason` | Data | *(UI)* "overdue by 4 days", "due this week", preset from the priority list |
-| `plot_ref` | Data | *(UI)* farmer parcel reference, e.g. BT-0472 |
+| `plot_ref` | Data | *(UI)* farmer parcel reference, e.g. BT-0472; required to plan; plot conflict key |
 | `owner` | (Frappe system) | Creator of the visit; list API maps to `assigned_by` as `"you"` or `User.full_name` |
 | `location_lat`, `location_lng` | Float | from farmer parcel |
 | `source` | Select: Planned / Unplanned / ODK-reported | HLD 6.5 |
@@ -292,6 +294,7 @@ tasks/visits/ODK/credit status at read time, not stored (FSD 3.4).
 | `inputs_actions` | Small Text | *(UI)* inputs / actions logged |
 | `next_action_type` | Select: None / Follow-up visit / Task | *(UI)* free text in the mock; split so the follow-up can be created |
 | `next_action_note`, `next_action_date` | Data / Date | *(UI)* |
+| `next_action_time` | Time | sent by the client with `next_action_date`; sets the follow-up Task due and follow-up visit time |
 | `outcome_submitted_at` | Datetime | *(UI)* "Submit visit report" |
 | `gps_lat`, `gps_lng`, `gps_accuracy_m`, `gps_captured_at` | Float / Float / Float / Datetime | FR-05b-iv fix before survey |
 | `notify_farmer_sms` | Check | plan dialog option (API requires explicit true/false) |
@@ -786,7 +789,8 @@ erDiagram
     string da_id FK
     string farmer_id FK
     string visit_type
-    datetime scheduled_at
+    date scheduled_date
+    time scheduled_time
     string physical_status
     string source
     string client_op_id

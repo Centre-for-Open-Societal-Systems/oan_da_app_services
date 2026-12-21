@@ -15,7 +15,8 @@
   "physical_status",
   "col_head",
   "purpose",
-  "scheduled_at",
+  "scheduled_date",
+  "scheduled_time",
   "duration_min",
   "priority",
   "priority_reason",
@@ -29,6 +30,7 @@
   "confirmation_note",
   "col_plan",
   "plot_ref",
+  "plot_name",
   "location_lat",
   "location_lng",
   "is_reschedule",
@@ -54,6 +56,7 @@
   "next_action_type",
   "next_action_note",
   "next_action_date",
+  "next_action_time",
   "follow_up_task",
   "follow_up_visit",
   "completed_at",
@@ -102,7 +105,6 @@
    "reqd": 1
   },
   {
-   "default": "Crop Survey",
    "fieldname": "visit_type",
    "fieldtype": "Select",
    "in_list_view": 1,
@@ -133,25 +135,29 @@
    "label": "Purpose / Objective"
   },
   {
-   "fieldname": "scheduled_at",
-   "fieldtype": "Datetime",
+   "fieldname": "scheduled_date",
+   "fieldtype": "Date",
    "in_list_view": 1,
-   "label": "Scheduled At",
+   "in_standard_filter": 1,
+   "label": "Scheduled Date",
    "search_index": 1
   },
   {
-   "default": "45",
+   "fieldname": "scheduled_time",
+   "fieldtype": "Time",
+   "label": "Scheduled Time"
+  },
+  {
    "fieldname": "duration_min",
    "fieldtype": "Int",
    "label": "Expected Duration (min)"
   },
   {
-   "default": "Medium",
    "fieldname": "priority",
    "fieldtype": "Select",
    "in_standard_filter": 1,
    "label": "Priority",
-   "options": "Low\nMedium\nHigh"
+   "options": "\nLow\nMedium\nHigh"
   },
   {
    "description": "Why this priority, e.g. 'overdue by 4 days' from the priority list.",
@@ -217,6 +223,12 @@
    "fieldname": "plot_ref",
    "fieldtype": "Data",
    "label": "Plot Reference"
+  },
+  {
+   "description": "Plot label snapshot from the FE.",
+   "fieldname": "plot_name",
+   "fieldtype": "Data",
+   "label": "Plot Name"
   },
   {
    "description": "From the farmer's registered parcel.",
@@ -371,6 +383,12 @@
    "label": "Next Action Date"
   },
   {
+   "description": "Site-local time sent by the client for the follow-up Task due and follow-up visit.",
+   "fieldname": "next_action_time",
+   "fieldtype": "Time",
+   "label": "Next Action Time"
+  },
+  {
    "description": "DA Task created from the next action on submit.",
    "fieldname": "follow_up_task",
    "fieldtype": "Link",
@@ -500,7 +518,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-09 20:45:00.000000",
+ "modified": "2026-12-21 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Visit",
@@ -551,7 +569,7 @@
   }
  ],
  "row_format": "Dynamic",
- "sort_field": "scheduled_at",
+ "sort_field": "scheduled_date",
  "sort_order": "ASC",
  "states": [],
  "track_changes": 1
