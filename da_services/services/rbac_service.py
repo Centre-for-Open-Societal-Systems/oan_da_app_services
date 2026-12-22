@@ -1,6 +1,6 @@
 """Administer DA RBAC Assignments.
 
-Who may list, grant, change or revoke a scope is DA RBAC Assignment's read / create /
+Who may grant, change or revoke a scope is DA RBAC Assignment's create /
 write permission (Role Permission Manager). Validation of the grant itself (Supervisor needs a Woreda,
 DA needs a DA-ID, date window) lives on the doctype so it holds for Desk and API alike.
 """
@@ -13,14 +13,6 @@ from frappe.utils import getdate, today
 
 from da_services.services import constants as C
 from da_services.utils.permissions import require_permission
-
-MAX_PAGE_LENGTH = 500
-
-
-def clamp_page(limit, start) -> tuple[int, int]:
-	"""Page arguments as the database will see them: 1..MAX_PAGE_LENGTH rows, start >= 0."""
-	return max(1, min(int(limit), MAX_PAGE_LENGTH)), max(0, int(start))
-
 
 FIELDS = [
 	"name",
@@ -56,38 +48,6 @@ def serialize(doc) -> dict:
 	out["modified"] = str(out["modified"]) if out["modified"] else None
 	out["active"] = bool(out["active"])
 	return out
-
-
-def list_assignments(
-	user=None, role=None, region=None, woreda=None, active=None, limit=50, start=0
-) -> list[dict]:
-	require_permission("DA RBAC Assignment", "read")
-	filters: dict = {}
-	if user:
-		filters["user"] = user
-	if role:
-		filters["role"] = role
-	if region:
-		filters["region_scope"] = region
-	if woreda:
-		filters["woreda_scope"] = woreda
-	if active is not None and active != "":
-		filters["active"] = 1 if str(active).lower() in ("1", "true", "yes") else 0
-	limit, start = clamp_page(limit, start)
-	rows = frappe.get_all(
-		"DA RBAC Assignment",
-		filters=filters,
-		fields=FIELDS,
-		order_by="modified desc",
-		limit_page_length=limit,
-		limit_start=start,
-	)
-	return [serialize(frappe._dict(r)) for r in rows]
-
-
-def get_assignment(name: str) -> dict:
-	require_permission("DA RBAC Assignment", "read")
-	return serialize(frappe.get_doc("DA RBAC Assignment", name))
 
 
 def create_assignment(

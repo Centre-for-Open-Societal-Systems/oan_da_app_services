@@ -1,4 +1,4 @@
-"""Agent ↔ Kebele assignment: list, coverage, assign / reassign (FSD FR-05; DA-37, DA-38).
+"""Agent ↔ Kebele assignment: assign / reassign (FSD FR-05; DA-37, DA-38).
 
 What is ours and what is not:
 
@@ -28,14 +28,10 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
-from da_services.da_services.doctype.da_kebele_assignment.da_kebele_assignment import LIVE_STATES
 from da_services.integrations.da_registry.client import (
 	DARegistryContractPending,
 	DARegistryUnavailable,
-	get_client,
 )
-from da_services.integrations.da_registry.schemas import DAReference
-from da_services.services import constants as C
 from da_services.services import geo
 from da_services.utils import geofence
 from da_services.utils.permissions import require_permission
@@ -72,11 +68,6 @@ def areas(*, level: str | None = None, parent: str | None = None, q: str | None 
 	return geo.list_masters(level=level, parent=parent, q=q)
 
 
-def _area_names(codes: set[str]) -> dict[str, str]:
-	"""Kebele code -> Kebele name, from DA Kebele."""
-	return geo.display_names("DA Kebele", codes)
-
-
 # -- rows ---------------------------------------------------------------------------
 
 
@@ -86,189 +77,6 @@ def serialize(doc) -> dict:
 		if out.get(f) is not None and hasattr(out[f], "isoformat"):
 			out[f] = out[f].isoformat()
 	return out
-
-
-def _agent_status(ref: DAReference, kebele: str | None) -> str:
-	if ref.active_status == C.ACTIVE_STATUS_SEPARATED:
-		return "Separated"
-	if not kebele:
-		return "Unassigned"
-	return "On-leave" if ref.active_status == C.ACTIVE_STATUS_ON_LEAVE else "Active"
-
-
-def _live_assignments(da_ids: list[str]) -> dict[str, dict]:
-	"""{da_id: {"current": Effective row or None, "flagged": pending Flagged row or None}}."""
-	if not da_ids:
-		return {}
-	rows = frappe.get_all(
-		"DA Kebele Assignment",
-		filters={"da_id": ("in", da_ids), "state": ("in", list(LIVE_STATES))},
-		fields=ASSIGNMENT_FIELDS,
-		order_by="effective_date desc, creation desc",
-	)
-	out: dict[str, dict] = {}
-	for r in rows:
-		slot = out.setdefault(r.da_id, {"current": None, "flagged": None})
-		key = "current" if r.state == "Effective" else "flagged"
-		if slot[key] is None:
-			slot[key] = serialize(r)
-	return out
-
-
-def _row(ref: DAReference, live: dict | None, names: dict[str, str]) -> dict:
-	"""One list row: the posting in force (ours, else the registry's) plus any pending flag."""
-	current = (live or {}).get("current")
-	flagged = (live or {}).get("flagged")
-	kebele = current["kebele"] if current else ref.kebele
-	if current:
-		assignment_status = "Flagged" if flagged else current["state"]
-	else:
-		assignment_status = "Flagged" if flagged else ("Effective" if ref.kebele else "Proposed")
-	decision = flagged or current  # the latest decision carries the geofence result shown
-	return {
-		"da_id": ref.da_id,
-		"agent": ref.full_name,
-		"region": ref.region,
-		"woreda": ref.woreda,
-		"kebele": kebele,
-		"kebele_name": names.get(kebele) if kebele else None,
-		"farmers": ref.farmer_count,
-		"status": _agent_status(ref, kebele),
-		"assignment_status": assignment_status,
-		"assignment_source": "da_services" if current else "registry",
-		"assignment_id": current["name"] if current else None,
-		"effective_date": current["effective_date"] if current else None,
-		"geofence": decision["geofence_result"] if decision else "Not checked",
-		"geofence_reason": decision["geofence_reason"] if decision else None,
-		"mode": current["mode"] if current else None,
-		"assigned_by": (decision or {}).get("assigned_by"),
-		"registry_sync_state": current["registry_sync_state"] if current else None,
-		"flagged": (
-			{
-				"assignment_id": flagged["name"],
-				"kebele": flagged["kebele"],
-				"kebele_name": names.get(flagged["kebele"]),
-				"effective_date": flagged["effective_date"],
-				"reason": flagged["geofence_reason"],
-			}
-			if flagged
-			else None
-		),
-	}
-
-
-def _resolve_officer_scope(woreda: str | None) -> tuple[str | None, str | None]:
-	"""(woreda, region) to list: the Woreda asked for. Required."""
-	if not woreda:
-		frappe.throw(_("woreda is required."), frappe.ValidationError)
-	if not frappe.db.exists("DA Woreda", woreda):
-		frappe.throw(_("{0} is not a Woreda in the geography masters.").format(woreda))
-	return woreda, None
-
-
-def list_assignments(
-	*,
-	woreda: str | None = None,
-	status: str | None = None,
-	assignment_status: str | None = None,
-	q: str | None = None,
-	limit: int = 50,
-	start: int = 0,
-) -> tuple[list[dict], int, dict]:
-	"""Agent assignment list for a Woreda (DA-37). Returns (rows, total, summary).
-
-	Raises DARegistryUnavailable / DARegistryContractPending when the registry cannot
-	answer; the API layer turns those into 503.
-	"""
-	require_permission("DA Kebele Assignment", "read")
-	woreda, region = _resolve_officer_scope(woreda)
-	refs = get_client().list_das(woreda=woreda, region=region)
-	live = _live_assignments([r.da_id for r in refs])
-	codes = {r.kebele for r in refs}
-	for slot in live.values():
-		codes |= {(slot["current"] or {}).get("kebele"), (slot["flagged"] or {}).get("kebele")}
-	names = _area_names(codes)
-	rows = [_row(r, live.get(r.da_id), names) for r in refs]
-	summary = {
-		"agents": len(rows),
-		"unassigned": sum(1 for r in rows if r["status"] == "Unassigned"),
-		"on_leave": sum(1 for r in rows if r["status"] == "On-leave"),
-		"flagged": sum(1 for r in rows if r["flagged"]),
-	}
-	if status:
-		rows = [r for r in rows if r["status"] == status]
-	if assignment_status:
-		rows = [r for r in rows if r["assignment_status"] == assignment_status]
-	if q:
-		needle = q.strip().lower()[:80]
-		rows = [
-			r
-			for r in rows
-			if needle
-			in " ".join(str(v) for v in (r["agent"], r["da_id"], r["kebele_name"], r["kebele"]) if v).lower()
-		]
-	total = len(rows)
-	limit = max(1, min(int(limit), 500))
-	start = max(0, int(start))
-	return rows[start : start + limit], total, summary
-
-
-def coverage(*, woreda: str | None = None) -> dict:
-	"""Kebele coverage tiles for a Woreda (DA-37): agents per Kebele and a coverage state.
-
-	Agents are counted on the posting in force; a Kebele that is the target of a pending
-	Flagged decision is shown as Flagged so the Supervisor sees what needs a look.
-	"""
-	require_permission("DA Kebele Assignment", "read")
-	woreda, _region = _resolve_officer_scope(woreda)
-	if not woreda:
-		frappe.throw(_("woreda is required for coverage."), frappe.ValidationError)
-	rows, _total, _summary = list_assignments(woreda=woreda, limit=500)
-	kebeles = areas(level="Kebele", parent=woreda)
-	by_kebele: dict[str, list[dict]] = {}
-	flagged_targets: set[str] = set()
-	for r in rows:
-		if r["kebele"] and r["status"] != "Separated":
-			by_kebele.setdefault(r["kebele"], []).append(r)
-		if r["flagged"]:
-			flagged_targets.add(r["flagged"]["kebele"])
-	out = []
-	for k in kebeles:
-		agents = by_kebele.get(k["code"], [])
-		if k["code"] in flagged_targets:
-			state = "Flagged"
-		elif not agents:
-			state = "Uncovered"
-		elif all(a["status"] == "On-leave" for a in agents):
-			state = "Agent on leave"
-		else:
-			state = "Full"
-		out.append(
-			{
-				"kebele": k["code"],
-				"kebele_name": k["name_en"],
-				"woreda": woreda,
-				"agents": len(agents),
-				"agent_ids": [a["da_id"] for a in agents],
-				"farmers": sum(a["farmers"] or 0 for a in agents),
-				"households": None,  # Farmer Registry link pending
-				"coverage": state,
-			}
-		)
-	known = {k["code"] for k in kebeles}
-	unknown = sorted(set(by_kebele) - known)
-	return {
-		"woreda": woreda,
-		"kebeles": out,
-		"summary": {
-			"kebeles": len(out),
-			"full": sum(1 for r in out if r["coverage"] == "Full"),
-			"uncovered": sum(1 for r in out if r["coverage"] == "Uncovered"),
-			"flagged": sum(1 for r in out if r["coverage"] == "Flagged"),
-			"agent_on_leave": sum(1 for r in out if r["coverage"] == "Agent on leave"),
-		},
-		"kebeles_not_in_master": unknown,  # registry postings we cannot place on the master
-	}
 
 
 # -- assign / reassign ----------------------------------------------------------------

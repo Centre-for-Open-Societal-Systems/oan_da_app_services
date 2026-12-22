@@ -7,8 +7,7 @@
   "farmer_registry_api_key": "your-secret-api-key-here",
   "farmer_registry_timeout": 30,
 
-  "_comment_register": "How POST /farmers reaches the registry: ingest (default, ingest-data) or intake (intake form, section by section). intake also needs farmer_registry_master_data_url and farmer_registry_ingest.intake_form_id.",
-  "farmer_registry_register_mode": "intake",
+  "_comment_master_data": "Master Data host for the code lists and places of the intake form.",
   "farmer_registry_master_data_url": "https://master-data.development.oanstaging.com",
 
   "_comment_read": "Reads use the OpenG2P Staff API (POST + request_header/request_body envelope): register-data/get_subject_record, get_tab_records, search_in_a_register; updates become change-requests/create_change_request. No per-endpoint path config.",

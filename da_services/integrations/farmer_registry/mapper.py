@@ -3,15 +3,10 @@
 Handles naming and format differences between systems.
 """
 
-import uuid
 from datetime import date, datetime
 from typing import Any
 
 from .schemas import Farmer, FarmerListItem, Plot
-
-# Staff ingest accepts this partner id and skips partner-key checks for this signature.
-INGEST_SENDER_ID = "farmer-partner"
-INGEST_STAFF_SIGNATURE = "STAFF_AUTHENTICATED"
 
 # DA Farmer Reference.registration_state. The live staff register uses ACTIVE
 # for a current farmer; that value is not one of these options.
@@ -28,125 +23,6 @@ def cache_registration_state(state: str | None) -> str:
 	if upper in _CACHE_REGISTRATION_STATES:
 		return upper
 	return _REGISTRY_STATE_ALIASES.get(upper, "APPROVED")
-
-
-def registration_message_id(form: dict[str, Any]) -> str:
-	"""Our reference for one registration attempt.
-
-	A client-supplied idempotency key becomes the id, so a retried submission
-	is recognised instead of registering twice.
-	"""
-	op_id = form.get("client_op_id")
-	return f"da-svc-{op_id}" if op_id else f"da-svc-{uuid.uuid4()}"
-
-
-def da_form_to_ingest_payload(form: dict[str, Any]) -> dict[str, Any]:
-	"""Build the Farmer Registry ingest envelope from a DA registration form.
-
-	Produces the payload accepted by the Staff API ``ingest-data`` endpoint for
-	the FARMER_ODK_MODEL data model. Field names here mirror the registry's ODK
-	transform template (farmer_transform.j2): the registry reads
-	``message.payload`` and maps these keys onto the Farmer intake form.
-
-	Only fields present in ``form`` are included. ``woreda``/``kebele`` must be
-	the numeric administrative codes (not names). Location is "lat lon alt acc".
-
-	Args:
-	    form: DA-side registration form, e.g.
-	        {
-	            "first_name": "Abebe", "father_name": "Kebede",
-	            "grandfather_name": "Tesfaye", "gender": "male",
-	            "date_of_birth": "1985-04-12", "phone": "+251911234567",
-	            "woreda": "40801", "kebele": "40801101001",
-	            "national_id": "1234567890123456",
-	            "da_id": "DA-ID-001",
-	            "lands": [{"ownership": "owner", "area_hectare": 1.5}],
-	            "crops": [{"name": "teff", "planted_date": "2026-07-01"}],
-	            "livestock": [{"animal": "cattle", "count": 3}],
-	        }
-
-	Returns:
-	    Ingest envelope: {"header": {...}, "message": {"payload": {...}}}.
-	"""
-	personal: dict[str, Any] = {}
-	for src, dst in (
-		("first_name", "first_name_english"),
-		("father_name", "father_name_english"),
-		("grandfather_name", "grandfather_name_english"),
-		("gender", "gender"),
-		("date_of_birth", "date_of_birth"),
-		("phone", "primary_phone_number"),
-	):
-		if form.get(src) not in (None, ""):
-			personal[dst] = form[src]
-
-	payload: dict[str, Any] = {
-		"register_mnemonic": "Farmer",
-		"basic_info": {
-			"personal_info": personal,
-			"locale_info": {
-				k: v
-				for k, v in (
-					("region", form.get("region")),
-					("woreda", form.get("woreda")),
-					("kebele", form.get("kebele")),
-				)
-				if v not in (None, "")
-			},
-		},
-	}
-
-	if form.get("national_id"):
-		payload["national_id_section"] = {"national_fan": form["national_id"]}
-	if form.get("location"):
-		payload["farmer_location"] = {"location": form["location"]}
-	if form.get("lands"):
-		payload["land_info"] = {
-			"land_info_repeat": [
-				{
-					"land_id": land.get("land_id") or f"LND-{i + 1}",
-					"land_ownership": land.get("ownership", "owner"),
-					"total_land_area": land.get("area_hectare"),
-				}
-				for i, land in enumerate(form["lands"])
-			]
-		}
-	if form.get("crops"):
-		payload["crop_information"] = {
-			"crop_repeat": [
-				{
-					"crop_name": crop.get("name"),
-					"crop_date": crop.get("planted_date", ""),
-					"crop_season": crop.get("season", "meher"),
-				}
-				for crop in form["crops"]
-			]
-		}
-	if form.get("livestock"):
-		payload["livestock_info"] = {
-			"livestock_repeat": [
-				{
-					"animal": ls.get("animal"),
-					"num_animals": ls.get("count", 1),
-					"livestock_system": ls.get("system", "mixed"),
-				}
-				for ls in form["livestock"]
-			]
-		}
-	if form.get("da_id"):
-		payload["survey_metadata"] = {"enumerator_id": form["da_id"]}
-	if form.get("farmer_reference_id"):
-		payload["farmer_reference_id"] = form["farmer_reference_id"]
-
-	# The Staff API wraps this object as {"body": ...}, so these fields are $.body.header.*.
-	return {
-		"header": {
-			"message_id": registration_message_id(form),
-			"sender_id": INGEST_SENDER_ID,
-			"signature": INGEST_STAFF_SIGNATURE,
-		},
-		"message": {"payload": payload},
-	}
 
 
 def change_request_to_dict(row: dict[str, Any]) -> dict[str, Any]:
@@ -167,72 +43,6 @@ def change_request_to_dict(row: dict[str, Any]) -> dict[str, Any]:
 		"approved_at": row.get("approved_at"),
 		"verifications_required": row.get("no_of_verifications_required"),
 		"verifications_done": row.get("no_of_verifications_done"),
-	}
-
-
-# Registry bookkeeping on every intake record row; not useful to a DA screen.
-_RECORD_NOISE = frozenset(
-	{
-		"search_text",
-		"record_status_reason",
-		"application_reference",
-		"created_by",
-		"created_at",
-		"last_approved_at",
-		"last_approved_by",
-		"record_image_document_id",
-		"link_foundational_id",
-	}
-)
-
-
-def registration_status(submission: dict[str, Any]) -> str:
-	"""DRAFT | PENDING_APPROVAL | APPROVED | REJECTED from the registry's two status fields."""
-	approval = str(submission.get("approval_status") or "").upper()
-	if approval in ("APPROVED", "REJECTED"):
-		return approval
-	if str(submission.get("draft_status") or "").upper() == "FINAL":
-		return "PENDING_APPROVAL"
-	return "DRAFT"
-
-
-def registration_to_dict(submission: dict[str, Any]) -> dict[str, Any]:
-	"""Map get_intake_form_submission -> the DA registration view (DA-272).
-
-	Keeps the submission header, and every saved section with its rows minus
-	the registry's bookkeeping columns.
-	"""
-	sections = []
-	for section in submission.get("section_payloads") or []:
-		if not isinstance(section, dict):
-			continue
-		sections.append(
-			{
-				"section_id": section.get("section_id"),
-				"section_register_id": section.get("section_register_id"),
-				"is_list": bool(section.get("is_list")),
-				"records": [
-					{k: v for k, v in rec.items() if k not in _RECORD_NOISE}
-					for rec in (section.get("records") or [])
-					if isinstance(rec, dict)
-				],
-				"documents": list(section.get("documents") or []),
-			}
-		)
-	return {
-		"submission_id": submission.get("submission_id"),
-		"application_reference": submission.get("application_reference"),
-		"record_name": submission.get("record_name"),
-		"status": registration_status(submission),
-		"draft_status": submission.get("draft_status"),
-		"approval_status": submission.get("approval_status"),
-		"form_id": submission.get("form_id"),
-		"register_id": submission.get("register_id"),
-		"created_by": submission.get("created_by"),
-		"finalized_at": submission.get("finalized_at"),
-		"approved_by": submission.get("approved_by"),
-		"approved_at": submission.get("approved_at"),
-		"sections": sections,
 	}
 
 

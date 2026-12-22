@@ -107,7 +107,7 @@ What the portal gets with these answers, so it repeats none of the rules:
 - **`GET /profile/change-requests?mine=1`**: the requests the caller sent (`owner` = session user).
 - **Error codes** (all HTTP 400): `VALIDATION_ERROR`, with
   `details {field: message}` when one field's value is not acceptable.
-| `GET /agents`, `GET /agents/{da_id}`, `GET /experts`, `GET /assignments` | Search filtered by `woreda_code` / `region_code`, then one `get_tab_records` per DA (8 workers, records cached 5 minutes; a single DA is always read live). No Master Data call: `education_tier`, `specialisation` and `position` are codes, the `education_tier` and `specialisation` filters and facets take and give codes, and `by_specialisation` of `GET /experts` is keyed by code |
+| `GET /agents`, `GET /agents/{da_id}`, `GET /assignments` | Search filtered by `woreda_code` / `region_code`, then one `get_tab_records` per DA (8 workers, records cached 5 minutes; a single DA is always read live). No Master Data call: `education_tier`, `specialisation` and `position` are codes, the `education_tier` and `specialisation` filters and facets take and give codes, and `by_specialisation` of `GET /experts` is keyed by code |
 | `GET /agent-imports/template`, `POST /agent-imports/validate` | DA Services only |
 | `POST /agent-imports` | `upload_documents`, then `enqueue_import_file` with the intake form id and the data model id of DA Services Settings |
 | `GET /agent-imports` | DA Services only (`DA Integration Event`, type `Agent Import`) |
@@ -176,7 +176,7 @@ An OAN Administrator uploads a CSV or XLSX in the registry's DA import template 
 
 Region / Zone / Woreda / Kebele are Master Data P-codes (`ET04`, `ET0403`, `ET040301`, `ET04030101`); their names come with the record.
 
-Coded fields are returned as **codes**, on every DA read (`GET /me`, `GET /profile/my_profile`, `GET /profile/agents/{da_id}`, `GET /agents`, `GET /agents/my-team`, `POST /da-agents`, `GET /experts`, `GET /assignments`). DA Services reads no label for them.
+Coded fields are returned as **codes**, on every DA read (`GET /me`, `GET /profile/my_profile`, `GET /profile/agents/{da_id}`, `GET /agents`, `GET /agents/my-team`, `POST /da-agents`, `GET /assignments`). DA Services reads no label for them.
 
 | Field in the answer | Master Data list | Example |
 | --- | --- | --- |

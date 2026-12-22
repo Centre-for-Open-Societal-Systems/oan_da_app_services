@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-farmers",
     "name": "OAN DA Farmers",
-    "description": "DA Services farmer routes for the My Farmers list, search, profile, holdings, photo, registration and update. Data comes live from the Farmer Registry; the frontend calls only DA Services. Run SSO login first (see 0. Sign in). List farmers stores farmer_id and internal_id. List farmers, Farmer details (registry) and Farmer land details (registry) read the Farmer Registry directly with the caller's token; their saved responses are shortened live responses from the dev registry, 25 Nov 2026. The other saved responses are from 31 Oct - 1 Nov 2026. Guide: docs/farmer-frontend-integration.md.",
+    "description": "DA Services farmer routes for the My Farmers list, search, profile, holdings, photo and update. Data comes live from the Farmer Registry; the frontend calls only DA Services. Run SSO login first (see 0. Sign in). List farmers stores farmer_id and internal_id. List farmers, Farmer details (registry) and Farmer land details (registry) read the Farmer Registry directly with the caller's token; their saved responses are shortened live responses from the dev registry, 25 Nov 2026. The other saved responses are from 31 Oct - 1 Nov 2026. Guide: docs/farmer-frontend-integration.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -79,14 +79,6 @@
     {
       "key": "kebele_id",
       "value": "ET04080101"
-    },
-    {
-      "key": "document_id",
-      "value": ""
-    },
-    {
-      "key": "submission_id",
-      "value": ""
     }
   ],
   "item": [
@@ -1152,7 +1144,7 @@
       ]
     },
     {
-      "name": "2. Registration form data",
+      "name": "2. Registry metadata",
       "item": [
         {
           "name": "Registers",
@@ -1187,236 +1179,6 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Registers returns 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Intake form layout",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/api/v1/da-services/registries/farmer/intake-form",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "da-services",
-                "registries",
-                "farmer",
-                "intake-form"
-              ]
-            },
-            "description": "Sections and fields of the registration form."
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Intake form layout returns 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Field options (all dropdowns)",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/api/v1/da-services/registries/farmer/field-options",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "da-services",
-                "registries",
-                "farmer",
-                "field-options"
-              ]
-            },
-            "description": "{register: {field: [{value, label}]}} from the registry code lists, cached 1 hour. Send value, show label."
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Field options (all dropdowns) returns 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "name": "3. Register a farmer",
-      "item": [
-        {
-          "name": "Upload identity document",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/api/v1/da-services/farmers/registrations/documents",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "da-services",
-                "farmers",
-                "registrations",
-                "documents"
-              ]
-            },
-            "description": "multipart/form-data with field file (PDF, JPEG or PNG, up to 5 MB). Pick the file in the Body tab. Stores document_id; Register farmer sends it as identity_document_id.",
-            "body": {
-              "mode": "formdata",
-              "formdata": [
-                {
-                  "key": "file",
-                  "type": "file",
-                  "src": []
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Upload identity document returns 201\", function () { pm.response.to.have.status(201); });",
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "function save(key, value) {",
-                  "    if (!value) return;",
-                  "    pm.collectionVariables.set(key, value);",
-                  "    if (pm.environment.name) pm.environment.set(key, value);",
-                  "}",
-                  "save(\"document_id\", data.document_id);"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Register farmer",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/api/v1/da-services/farmers",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "da-services",
-                "farmers"
-              ]
-            },
-            "description": "Saves every section into one registry draft, then sends it for approval. Returns submission_id and status PENDING_APPROVAL. Use a new client_op_id per registration; a repeat returns DUPLICATE. The FR- id exists only after a supervisor approves. Codes come from Field options and Places.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"client_op_id\": \"reg-{{$timestamp}}\",\n  \"first_name\": \"Abebe\",\n  \"father_name\": \"Kebede\",\n  \"grandfather_name\": \"Tesfaye\",\n  \"gender\": \"male\",\n  \"date_of_birth\": \"1985-04-12\",\n  \"phone\": \"+251911234567\",\n  \"kebele\": \"{{kebele_id}}\",\n  \"national_id\": \"1234567890123456\",\n  \"location\": \"9.03 38.74 2350 5\",\n  \"marital_status\": \"married\",\n  \"education_level\": \"read_write\",\n  \"income_sources\": [\n    \"crop\",\n    \"livestock\"\n  ],\n  \"household\": {\n    \"size\": 2,\n    \"members\": [\n      {\n        \"first_name\": \"Almaz\",\n        \"grandfather_name\": \"Bekele\",\n        \"gender\": \"female\",\n        \"date_of_birth\": \"1990-01-01\",\n        \"relationship\": \"spouse\"\n      }\n    ]\n  },\n  \"identity_document_id\": \"{{document_id}}\",\n  \"lands\": [\n    {\n      \"ownership\": \"owner\",\n      \"area_hectare\": 1.5\n    }\n  ],\n  \"crops\": [\n    {\n      \"name\": \"teff\",\n      \"planted_date\": \"2026-07-01\",\n      \"season\": \"meher\"\n    }\n  ],\n  \"livestock\": [\n    {\n      \"animal\": \"cattle\",\n      \"count\": 3,\n      \"system\": \"mixed\"\n    }\n  ]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Register farmer returns 200\", function () { pm.response.to.have.status(200); });",
-                  "const data = (pm.response.json() || {}).data || {};",
-                  "function save(key, value) {",
-                  "    if (!value) return;",
-                  "    pm.collectionVariables.set(key, value);",
-                  "    if (pm.environment.name) pm.environment.set(key, value);",
-                  "}",
-                  "save(\"submission_id\", data.submission_id);"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Registration status",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/api/v1/da-services/farmers/registrations/{{submission_id}}",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "da-services",
-                "farmers",
-                "registrations",
-                "{{submission_id}}"
-              ]
-            },
-            "description": "DRAFT / PENDING_APPROVAL / APPROVED / REJECTED, and the application reference."
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Registration status returns 200\", function () { pm.response.to.have.status(200); });"
                 ]
               }
             }

@@ -171,8 +171,7 @@ class FarmerRegistryClient(ABC):
 		correlation_id to track that pipeline, not a finished farmer.
 
 		Args:
-		    payload: Ingest envelope (header + message.payload) as produced by
-		        mapper.da_form_to_ingest_payload().
+		    payload: Ingest envelope (header + message.payload).
 
 		Returns:
 		    {
@@ -210,7 +209,7 @@ class FarmerRegistryClient(ABC):
 	# -- Intake form registration ------------------------------------------
 	# Section-by-section registration, the path the staff portal uses:
 	# upload the identity document, save each form section into one draft
-	# submission, then finalize it for approval. See intake.py.
+	# submission, then finalize it for approval.
 
 	@abstractmethod
 	def render_intake_form(self) -> dict:
