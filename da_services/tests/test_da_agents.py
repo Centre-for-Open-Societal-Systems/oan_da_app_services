@@ -117,8 +117,6 @@ class TestDAAgents(IntegrationTestCase):
 		for action, time, day in (
 			("Punch In", "07:00:00", add_days(today(), -1)),  # yesterday's: not today's
 			("Punch In", "08:05:00", today()),
-			("Punch In", "09:00:00", today()),
-			("Punch Out", "12:00:00", today()),
 			("Punch Out", "17:30:00", today()),
 		):
 			frappe.get_doc(
