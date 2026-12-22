@@ -71,6 +71,15 @@ def areas(*, level: str | None = None, parent: str | None = None, q: str | None 
 # -- rows ---------------------------------------------------------------------------
 
 
+def _resolve_officer_scope(woreda: str | None) -> tuple[str | None, str | None]:
+	"""(woreda, region) to list: the Woreda asked for. Required."""
+	if not woreda:
+		frappe.throw(_("woreda is required."), frappe.ValidationError)
+	if not frappe.db.exists("DA Woreda", woreda):
+		frappe.throw(_("{0} is not a Woreda in the geography masters.").format(woreda))
+	return woreda, None
+
+
 def serialize(doc) -> dict:
 	out = {f: doc.get(f) for f in ASSIGNMENT_FIELDS}
 	for f in ("effective_date", "modified"):
