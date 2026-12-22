@@ -20,6 +20,7 @@ from da_services.tests.fixtures import (
 	ensure_da_user,
 	ensure_geo_masters,
 	insert_kebele_assignment,
+	schedule_fields,
 )
 
 
@@ -150,7 +151,7 @@ class TestCrossDAVisitVisibility(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": visit_type,
 				"physical_status": status,
-				"scheduled_at": datetime.now() + timedelta(days=days),
+				**schedule_fields(datetime.now() + timedelta(days=days)),
 				"kebele": kebele,
 				"woreda": woreda,
 				"region": self.region,

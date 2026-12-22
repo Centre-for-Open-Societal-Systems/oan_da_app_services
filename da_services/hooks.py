@@ -180,7 +180,7 @@ scheduler_events = {
 		"da_services.services.kb_send_delivery.resume_unfinished",
 		# Password OTPs (forgot and change): mark lapsed ones Expired, delete rows older than a day.
 		"da_services.da_services.doctype.da_password_reset_otp.da_password_reset_otp.cleanup_expired",
-		# Planned visits whose scheduled_at has passed → Missed + in-app notify.
+		# Planned visits whose scheduled_date + scheduled_time has passed → Missed + in-app notify.
 		"da_services.services.visits.mark_past_planned_visits_missed",
 	],
 	"daily": [

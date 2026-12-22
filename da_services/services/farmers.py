@@ -555,8 +555,8 @@ def _get_last_visit_date(farmer_id: str) -> str | None:
 	return frappe.db.get_value(
 		"DA Visit",
 		{"farmer_id": farmer_id},
-		"scheduled_at",
-		order_by="scheduled_at desc",
+		"scheduled_date",
+		order_by="scheduled_date desc, scheduled_time desc",
 	)
 
 
@@ -591,7 +591,7 @@ def _get_last_visit_dates_batch(farmer_ids: list[str]) -> dict[str, str | None]:
 	    farmer_ids: List of farmer IDs
 
 	Returns:
-	    Dict mapping farmer_id -> last visit scheduled_at
+	    Dict mapping farmer_id -> last visit scheduled_date
 	"""
 	if not farmer_ids:
 		return {}
@@ -599,13 +599,13 @@ def _get_last_visit_dates_batch(farmer_ids: list[str]) -> dict[str, str | None]:
 	Visit = frappe.qb.DocType("DA Visit")
 	visits = (
 		frappe.qb.from_(Visit)
-		.select(Visit.farmer_id, Max(Visit.scheduled_at).as_("scheduled_at"))
+		.select(Visit.farmer_id, Max(Visit.scheduled_date).as_("scheduled_date"))
 		.where(Visit.farmer_id.isin(farmer_ids))
 		.groupby(Visit.farmer_id)
 		.run(as_dict=True)
 	)
 
-	return {row["farmer_id"]: row["scheduled_at"] for row in visits}
+	return {row["farmer_id"]: row["scheduled_date"] for row in visits}
 
 
 def _farmer_permitted(farmer_id: str, ptype: str) -> bool:

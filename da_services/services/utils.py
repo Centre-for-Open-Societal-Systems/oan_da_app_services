@@ -16,6 +16,8 @@ sync (``da_registry_assignment_sync.py``):
 Also ``apply_geo_user_permissions``: fills or checks the ``region_code`` / ``zone_code`` /
 ``woreda_code`` / ``kebele_code`` keys of a registry ``filter_by`` from the user's User
 Permissions, and sends them as ``*_name`` keys holding the geo doctype's names.
+
+``is_schedule_past`` compares a split ``scheduled_date`` / ``scheduled_time`` with now.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from datetime import UTC, datetime
 import frappe
 import requests
 from frappe import _
-from frappe.utils import get_url
+from frappe.utils import get_time, get_url, getdate, now_datetime, nowdate
 
 from da_services.integrations.sso import SSOLoginResult, sso_login
 from da_services.services import constants as C
@@ -273,3 +275,15 @@ def user_full_names(users) -> dict[str, str]:
 		for u in frappe.get_all("User", filters={"name": ("in", list(users))}, fields=["name", "full_name"])
 		if u.full_name
 	}
+
+
+def is_schedule_past(scheduled_date, scheduled_time) -> bool:
+	"""True when the date is before today, or is today and the time is before now (site time).
+
+	A schedule with no time counts as past only once its day is over.
+	"""
+	today = getdate(nowdate())
+	day = getdate(scheduled_date)
+	if day != today or not scheduled_time:
+		return day < today
+	return get_time(scheduled_time) < now_datetime().time()

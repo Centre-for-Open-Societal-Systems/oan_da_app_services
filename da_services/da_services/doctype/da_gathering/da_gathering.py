@@ -4,9 +4,10 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import now_datetime
+from frappe.utils import getdate, now_datetime
 
 from da_services.services import geo
+from da_services.utils.parsers import parse_time
 
 PLANNED = "Planned"
 COMPLETED = "Completed"
@@ -115,7 +116,11 @@ class DAGathering(Document):
 			)
 
 	def _validate_plan(self):
-		# venue / address / attendee.farmer_id are DocType ``reqd`` (address stamped above).
+		# venue / address / schedule / attendee.farmer_id are DocType ``reqd`` (address stamped above).
+		if self.scheduled_date:
+			self.scheduled_date = getdate(self.scheduled_date)
+		if self.scheduled_time:
+			self.scheduled_time = parse_time(self.scheduled_time, "scheduled_time")
 		attendee_count = len(self.get("attendees") or [])
 		if attendee_count > MAX_ATTENDEES:
 			frappe.throw(

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-visits",
     "name": "OAN DA Visits",
-    "description": "Plan / list / reschedule / cancel / start / submit farm visits with a farmer.\n\nBase path: /api/v1/da-services\n\n## Run order (happy path)\n1. SSO Login — `POST /api/v1/da-services/sso/login` with `username`, `password`, `key`. Set `user` to the DA's Frappe User (email), usually the same as `usr` when a DA self-plans\n2. (Optional) GET farmer profile — confirms farmer exists in DA Farmer Reference / registry cache\n3. (Optional, Manual kebele mode only) Create farmer link — Supervisor\n4. Plan a visit (requires `user`) → stores visit_id\n4b. (Optional) Plan visits batch — body `{ user, visits: [1..5] }` same route\n5. Get visit / List visits\n6. Start visit → Submit outcome → (optional) Attachments\n7. Activity report\n\n## Auth\nSign in with SSO Login only (`POST /api/v1/da-services/sso/login`). Visits are DA Services native DocTypes — send `Authorization: Bearer {{access_token}}`. No staff CSRF pair is required for these routes (unlike Crop / Livestock / Grievance registry intake); `csrf_token` is stored from SSO for other collections that need it.\n\n## Scope\nAccess and row visibility: DA Visit DocType permissions + permission hooks + User Permissions (`get_list` / `check_permission` / create). No hardcoded `require_roles` on visit handlers. List query args only narrow the permitted set (date, status, farmer_id, da_id, region, zone, woreda, kebele).\n\n## Farmer registry before link / schedule\n- **Manual farmer link** (`POST /farmer-links`): farmer must already exist in **DA Farmer Reference** (synced from Farmer Registry), `registration_state=APPROVED`, same Kebele as the DA's Effective Manual assignment. It does **not** call the live Farmer Registry API at link time.\n- **Plan visit** (`POST /visits`): requires `farmer_id`, `user` (User Link for the assigned DA), and `scheduled_at` (or date+time). Does **not** verify the farmer against Farmer Registry or require an active DA Farmer Link. Does **not** fall back to session user when `user` is omitted. Specialization conflict on open visits for the same farmer is checked.\n\nDatetimes are site-local (Africa/Addis_Ababa in prod), ISO without offset.",
+    "description": "Plan / list / reschedule / cancel / start / submit farm visits with a farmer.\n\nBase path: /api/v1/da-services\n\n## Run order (happy path)\n1. SSO Login — `POST /api/v1/da-services/sso/login` with `username`, `password`, `key`. Set `user` to the DA's Frappe User (email), usually the same as `usr` when a DA self-plans\n2. (Optional) GET farmer profile — confirms farmer exists in DA Farmer Reference / registry cache\n3. (Optional, Manual kebele mode only) Create farmer link — Supervisor\n4. Plan a visit (requires `user`) → stores visit_id\n4b. (Optional) Plan visits batch — body `{ user, visits: [1..5] }` same route\n5. Get visit / List visits\n6. Start visit → Submit outcome → (optional) Attachments\n7. Activity report\n\n## Auth\nSign in with SSO Login only (`POST /api/v1/da-services/sso/login`). Visits are DA Services native DocTypes — send `Authorization: Bearer {{access_token}}`. No staff CSRF pair is required for these routes (unlike Crop / Livestock / Grievance registry intake); `csrf_token` is stored from SSO for other collections that need it.\n\n## Scope\nAccess and row visibility: DA Visit DocType permissions + permission hooks + User Permissions (`get_list` / `check_permission` / create). No hardcoded `require_roles` on visit handlers. List query args only narrow the permitted set (date, status, farmer_id, da_id, region, zone, woreda, kebele).\n\n## Farmer registry before link / schedule\n- **Manual farmer link** (`POST /farmer-links`): farmer must already exist in **DA Farmer Reference** (synced from Farmer Registry), `registration_state=APPROVED`, same Kebele as the DA's Effective Manual assignment. It does **not** call the live Farmer Registry API at link time.\n- **Plan visit** (`POST /visits`): requires `farmer_id`, `user` (User Link for the assigned DA), `scheduled_date`, `scheduled_time`, `visit_type`, `duration_min`, `plot_ref` and `region_code` / `zone_code` / `woreda_code` / `kebele_code` (no server defaults). Does **not** verify the farmer against Farmer Registry or require an active DA Farmer Link. Does **not** fall back to session user when `user` is omitted. An open visit for the same farmer + plot with an overlapping specialization → 409 `DUPLICATE_ENTRY`.\n\nDatetimes are site-local (Africa/Addis_Ababa in prod), ISO without offset.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -81,8 +81,28 @@
       "value": "09:00"
     },
     {
-      "key": "scheduled_at",
-      "value": "2026-11-10 09:00:00"
+      "key": "plot_ref",
+      "value": "BT-0472"
+    },
+    {
+      "key": "plot_name",
+      "value": "Riverside plot"
+    },
+    {
+      "key": "region_code",
+      "value": "ET01"
+    },
+    {
+      "key": "zone_code",
+      "value": "ET0101"
+    },
+    {
+      "key": "woreda_code",
+      "value": "ET010101"
+    },
+    {
+      "key": "kebele_code",
+      "value": "ET01010101"
     }
   ],
   "item": [
@@ -382,7 +402,7 @@
       "name": "3. Plan and manage visits",
       "item": [
         {
-          "name": "Plan a visit (scheduled_at)",
+          "name": "Plan a visit",
           "event": [
             {
               "listen": "prerequest",
@@ -436,7 +456,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\",\n  \"user\": \"{{user}}\",\n  \"scheduled_at\": \"{{scheduled_at}}\",\n  \"visit_type\": \"Crop Survey\",\n  \"purpose\": \"Field check — crop stand and input uptake\",\n  \"duration_min\": 45,\n  \"priority\": \"Medium\",\n  \"priority_reason\": \"Routine seasonal follow-up\",\n  \"plot_ref\": \"BT-0472\",\n  \"location\": {\n    \"lat\": 9.0320,\n    \"lng\": 38.7469\n  },\n  \"notify_farmer_sms\": false,\n  \"da_id\": \"{{da_id}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"{{visit_time}}\",\n  \"visit_type\": \"Crop Survey\",\n  \"purpose\": \"Field check — crop stand and input uptake\",\n  \"duration_min\": 45,\n  \"priority\": \"Medium\",\n  \"priority_reason\": \"Routine seasonal follow-up\",\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"plot_name\": \"{{plot_name}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"location\": {\n    \"lat\": 9.0320,\n    \"lng\": 38.7469\n  },\n  \"notify_farmer_sms\": false,\n  \"da_id\": \"{{da_id}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -444,7 +464,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/visits",
-            "description": "POST /visits — plan a visit (201).\n\n### Body fields\n| Field | Required | Notes |\n| --- | --- | --- |\n| farmer_id | yes | FR-… or registry id; **not** verified against Farmer Registry today |\n| farmer_name | yes | FE display-name snapshot; required DocType field; no registry lookup |\n| user | yes | Frappe User name (email) for the assigned DA; da_id is fetched from User.da_registry_id. No session-user fallback |\n| scheduled_at | yes* | Site-local datetime; *or* use date + time |\n| date, time | alt | Form style; time defaults to 09:00 |\n| visit_type | no | Crop Survey / Livestock Survey / Services / Advisory / Follow-up (default Crop Survey) |\n| purpose | no | |\n| duration_min | no | default 45 |\n| priority | no | Low / Medium / High (default Medium) |\n| priority_reason | no | |\n| plot_ref | no | |\n| location | no | { lat, lng } |\n| notify_farmer_sms | yes | required true/false; queue_sms in create request |\n| farmer_mobile | when SMS | required when notify_farmer_sms is true |\n| advisory_qa | no | Advisory visits only: [{ question, answer }] |\n| da_id | Supervisor | when Supervisor plans for a DA; DA self-plans omit or own id |\n| client_op_id | no | idempotency — same key returns existing visit |\n\nCreate allowed by DA Visit DocType permissions (DA / Supervisor / Admin).\n\nSet `user` in the environment (often same as `usr` for DA self-plan). Omitting `user` → validation error.\n\nStores visit_id from response `data.name`."
+            "description": "POST /visits — plan a visit (201).\n\n### Body fields\n| Field | Required | Notes |\n| --- | --- | --- |\n| farmer_id | yes | FR-… or registry id; **not** verified against Farmer Registry today |\n| farmer_name | yes | FE display-name snapshot; required DocType field; no registry lookup |\n| user | yes | Frappe User name (email) for the assigned DA; da_id is fetched from User.da_registry_id. No session-user fallback |\n| scheduled_date | yes | YYYY-MM-DD, site-local |\n| scheduled_time | yes | HH:MM or HH:MM:SS, site-local; invalid → 400 |\n| visit_type | yes | Crop Survey / Livestock Survey / Services / Advisory / Follow-up (no default; omit → 400) |\n| duration_min | yes | positive whole minutes (no default; omit or 0 → 400) |\n| plot_ref | yes | farmer plot id; plot conflict key |\n| plot_name | no | plot display name |\n| region_code, zone_code, woreda_code, kebele_code | yes | one DA Region / Zone / Woreda / Kebele chain; stored on region / zone / woreda / kebele; checked with apply_geo_user_permissions: outside the caller's User Permissions → 403; missing / unknown / mismatched → 400 |\n| purpose | no | |\n| priority | no | Low / Medium / High; omitted → null (no default) |\n| priority_reason | no | |\n| location | no | { lat, lng } → response latitude / longitude (null when not captured) |\n| notify_farmer_sms | yes | required true/false; queue_sms in create request |\n| farmer_mobile | when SMS | required when notify_farmer_sms is true |\n| advisory_qa | no | Advisory visits only: [{ question, answer }] |\n| da_id | Supervisor | when Supervisor plans for a DA; DA self-plans omit or own id |\n| client_op_id | no | idempotency — same key returns existing visit |\n\nCreate allowed by DA Visit DocType permissions (DA / Supervisor / Admin).\n\nSet `user` in the environment (often same as `usr` for DA self-plan). Omitting `user` → validation error.\n\nAn open visit (Planned / Confirmed / In progress) for the same farmer_id + plot_ref with an overlapping specialization → 409 DUPLICATE_ENTRY. `scheduled_at` / `date` / `time` are no longer accepted.\n\nStores visit_id from response `data.name`."
           },
           "response": [
             {
@@ -468,7 +488,7 @@
                 "url": "{{base_url}}/api/v1/da-services/visits",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\",\n  \"user\": \"{{user}}\",\n  \"scheduled_at\": \"{{scheduled_at}}\",\n  \"visit_type\": \"Crop Survey\",\n  \"purpose\": \"Field check — crop stand and input uptake\",\n  \"duration_min\": 45,\n  \"priority\": \"Medium\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+                  "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"{{visit_time}}\",\n  \"visit_type\": \"Crop Survey\",\n  \"purpose\": \"Field check — crop stand and input uptake\",\n  \"duration_min\": 45,\n  \"priority\": \"Medium\",\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"plot_name\": \"{{plot_name}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"notify_farmer_sms\": false,\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -485,12 +505,12 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Visit planned\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_at\": \"2026-11-19T09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Visit planned\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_date\": \"2026-11-19\",\n    \"scheduled_time\": \"09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"plot_name\": \"Riverside plot\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": \"ET01\",\n    \"zone\": \"ET0101\",\n    \"woreda\": \"ET010101\",\n    \"kebele\": \"ET01010101\",\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"latitude\": 9.032,\n    \"longitude\": 38.7469,\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
         {
-          "name": "Plan a visit (date + time)",
+          "name": "Plan an Advisory visit (another farmer)",
           "event": [
             {
               "listen": "prerequest",
@@ -533,7 +553,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"farmer_id\": \"{{adv_farmer_id}}\",\n  \"farmer_name\": \"Advisory Postman Farmer\",\n  \"user\": \"{{user}}\",\n  \"date\": \"{{visit_date}}\",\n  \"time\": \"10:00\",\n  \"visit_type\": \"Advisory\",\n  \"purpose\": \"Advisory Q&A on fertilizer timing\",\n  \"duration_min\": 30,\n  \"priority\": \"High\",\n  \"priority_reason\": \"Overdue advisory\",\n  \"notify_farmer_sms\": true,\n  \"farmer_mobile\": \"0911234567\",\n  \"advisory_qa\": [\n    {\n      \"question\": \"When should top-dressing be applied?\",\n      \"answer\": \"At tillering, if moisture is adequate.\"\n    }\n  ],\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "raw": "{\n  \"farmer_id\": \"{{adv_farmer_id}}\",\n  \"farmer_name\": \"Advisory Postman Farmer\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"10:00\",\n  \"visit_type\": \"Advisory\",\n  \"purpose\": \"Advisory Q&A on fertilizer timing\",\n  \"duration_min\": 30,\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"priority\": \"High\",\n  \"priority_reason\": \"Overdue advisory\",\n  \"notify_farmer_sms\": true,\n  \"farmer_mobile\": \"0911234567\",\n  \"advisory_qa\": [\n    {\n      \"question\": \"When should top-dressing be applied?\",\n      \"answer\": \"At tillering, if moisture is adequate.\"\n    }\n  ],\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -541,7 +561,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/visits",
-            "description": "Same as Plan a visit, using separate date + time instead of scheduled_at. Uses a distinct farmer_id so it does not conflict with the lifecycle visit. Does not overwrite visit_id."
+            "description": "Same contract as Plan a visit, for an Advisory visit with SMS on and advisory_qa. Uses a distinct farmer_id so it does not conflict with the lifecycle visit. Does not overwrite visit_id."
           },
           "response": []
         },
@@ -591,7 +611,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user\": \"{{user}}\",\n  \"visits\": [\n    {\n      \"farmer_id\": \"{{batch_farmer_id}}\",\n      \"farmer_name\": \"Batch Postman Farmer\",\n      \"date\": \"{{visit_date}}\",\n      \"time\": \"11:00\",\n      \"visit_type\": \"Crop Survey\",\n      \"purpose\": \"Batch plan item\",\n      \"duration_min\": 45,\n      \"priority\": \"Medium\",\n      \"notify_farmer_sms\": false,\n      \"client_op_id\": \"{{client_op_id}}-a\"\n    }\n  ]\n}",
+              "raw": "{\n  \"user\": \"{{user}}\",\n  \"visits\": [\n    {\n      \"farmer_id\": \"{{batch_farmer_id}}\",\n      \"farmer_name\": \"Batch Postman Farmer\",\n      \"scheduled_date\": \"{{visit_date}}\",\n      \"scheduled_time\": \"11:00\",\n      \"visit_type\": \"Crop Survey\",\n      \"purpose\": \"Batch plan item\",\n      \"duration_min\": 45,\n      \"priority\": \"Medium\",\n      \"plot_ref\": \"{{plot_ref}}\",\n      \"region_code\": \"{{region_code}}\",\n      \"zone_code\": \"{{zone_code}}\",\n      \"woreda_code\": \"{{woreda_code}}\",\n      \"kebele_code\": \"{{kebele_code}}\",\n      \"notify_farmer_sms\": false,\n      \"client_op_id\": \"{{client_op_id}}-a\"\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -599,7 +619,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/visits",
-            "description": "Batch plan on the same POST /visits route (`visits: [...]`, length 1-5, unique farmer_id). Envelope `user` (required User Link) applies when an item omits `user`. Add more objects in `visits` for multi-farmer runs. Response: `{ created[], failed[], summary }`. Partial success: HTTP 201 if any created; 400 if none. No session-user fallback. Supervisors may also send envelope `da_id`."
+            "description": "Batch plan on the same POST /visits route (`visits: [...]`, length 1-5, unique farmer_id). Envelope `user` (required User Link) applies when an item omits `user`. Add more objects in `visits` for multi-farmer runs. Response: `{ created[], failed[], summary }`. Partial success: HTTP 201 if any created; 400 if none. A plot conflict fails only that item with `code: conflict`. No session-user fallback. Supervisors may also send envelope `da_id`."
           },
           "response": [
             {
@@ -623,7 +643,7 @@
                 "url": "{{base_url}}/api/v1/da-services/visits",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"user\": \"{{user}}\",\n  \"visits\": [\n    {\n      \"farmer_id\": \"{{batch_farmer_id}}\",\n      \"farmer_name\": \"Batch Postman Farmer\",\n      \"date\": \"{{visit_date}}\",\n      \"time\": \"11:00\",\n      \"visit_type\": \"Crop Survey\",\n      \"purpose\": \"Batch plan item\",\n      \"client_op_id\": \"{{client_op_id}}-a\"\n    }\n  ]\n}",
+                  "raw": "{\n  \"user\": \"{{user}}\",\n  \"visits\": [\n    {\n      \"farmer_id\": \"{{batch_farmer_id}}\",\n      \"farmer_name\": \"Batch Postman Farmer\",\n      \"scheduled_date\": \"{{visit_date}}\",\n      \"scheduled_time\": \"11:00\",\n      \"visit_type\": \"Crop Survey\",\n      \"duration_min\": 45,\n      \"plot_ref\": \"{{plot_ref}}\",\n      \"region_code\": \"{{region_code}}\",\n      \"zone_code\": \"{{zone_code}}\",\n      \"woreda_code\": \"{{woreda_code}}\",\n      \"kebele_code\": \"{{kebele_code}}\",\n      \"notify_farmer_sms\": false,\n      \"purpose\": \"Batch plan item\",\n      \"client_op_id\": \"{{client_op_id}}-a\"\n    }\n  ]\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -640,9 +660,126 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Visits planned\",\n  \"data\": {\n    \"created\": [\n      {\n        \"name\": \"DA-VIS-2026-0000002\",\n        \"da_id\": \"DA-000001\",\n        \"farmer_id\": \"{{batch_farmer_id}}\",\n        \"farmer_name\": \"Batch Postman Farmer\",\n        \"visit_type\": \"Crop Survey\",\n        \"physical_status\": \"Planned\",\n        \"purpose\": \"Batch plan item\",\n        \"scheduled_at\": \"2026-11-19T11:00:00\",\n        \"ui_status\": \"Planned\",\n        \"planner_status\": \"scheduled\"\n      }\n    ],\n    \"failed\": [],\n    \"summary\": {\n      \"total\": 1,\n      \"created\": 1,\n      \"failed\": 0\n    }\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Visits planned\",\n  \"data\": {\n    \"created\": [\n      {\n        \"name\": \"DA-VIS-2026-0000002\",\n        \"da_id\": \"DA-000001\",\n        \"farmer_id\": \"{{batch_farmer_id}}\",\n        \"farmer_name\": \"Batch Postman Farmer\",\n        \"visit_type\": \"Crop Survey\",\n        \"physical_status\": \"Planned\",\n        \"purpose\": \"Batch plan item\",\n        \"scheduled_date\": \"2026-11-19\",\n        \"scheduled_time\": \"11:00:00\",\n        \"plot_ref\": \"BT-0472\",\n        \"latitude\": null,\n        \"longitude\": null,\n        \"ui_status\": \"Planned\",\n        \"planner_status\": \"scheduled\"\n      }\n    ],\n    \"failed\": [],\n    \"summary\": {\n      \"total\": 1,\n      \"created\": 1,\n      \"failed\": 0\n    }\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
+        },
+        {
+          "name": "Plan conflict — same farmer + plot + specialization (409)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"conflict_op_id\", \"visit-conflict-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Conflict returns 409 DUPLICATE_ENTRY\", function () {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json() || {};",
+                  "  pm.expect(body.code).to.eql(\"DUPLICATE_ENTRY\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"14:00\",\n  \"visit_type\": \"Crop Survey\",\n  \"duration_min\": 30,\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"notify_farmer_sms\": false,\n  \"client_op_id\": \"{{conflict_op_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits",
+            "description": "Run after Plan a visit while that visit is still open. Same farmer_id + same plot_ref + an overlapping specialization (Crop Survey → Crop Production) → 409. Change `plot_ref` to another plot (or pick a visit type whose specialization does not overlap) and the same request returns 201."
+          },
+          "response": [
+            {
+              "name": "Plot conflict",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/da-services/visits"
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"A Crop Survey visit is already planned for plot BT-0472 (Crop Production).\",\n  \"code\": \"DUPLICATE_ENTRY\",\n  \"details\": {},\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Plan without visit_type (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Missing visit_type returns 400\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmer_id\": \"FRM-POSTMAN-NOTYPE\",\n  \"farmer_name\": \"No Type Farmer\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"15:00\",\n  \"duration_min\": 30,\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"notify_farmer_sms\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits",
+            "description": "No server defaults: omitting visit_type (or duration_min, plot_ref, scheduled_date, scheduled_time, or any of the four geo codes) → 400 VALIDATION_ERROR, e.g. `visit_type is required.`"
+          },
+          "response": []
         },
         {
           "name": "List visits",
@@ -762,7 +899,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": [\n    {\n      \"name\": \"DA-VIS-2026-0000001\",\n      \"da_id\": \"DA-000001\",\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"farmer_name\": \"{{farmer_name}}\",\n      \"visit_type\": \"Crop Survey\",\n      \"physical_status\": \"Planned\",\n      \"purpose\": \"Field check — crop stand and input uptake\",\n      \"scheduled_at\": \"2026-11-19 09:00:00\",\n      \"duration_min\": 45,\n      \"priority\": \"Medium\",\n      \"farmer_confirmation\": \"Unknown\",\n      \"plot_ref\": \"BT-0472\",\n      \"location_lat\": 9.032,\n      \"location_lng\": 38.7469,\n      \"kebele\": null\n    }\n  ],\n  \"meta\": {\n    \"total\": 1,\n    \"limit\": 50,\n    \"start\": 0,\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": [\n    {\n      \"name\": \"DA-VIS-2026-0000001\",\n      \"da_id\": \"DA-000001\",\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"farmer_name\": \"{{farmer_name}}\",\n      \"visit_type\": \"Crop Survey\",\n      \"physical_status\": \"Planned\",\n      \"purpose\": \"Field check — crop stand and input uptake\",\n      \"scheduled_date\": \"2026-11-19\",\n      \"scheduled_time\": \"09:00:00\",\n      \"duration_min\": 45,\n      \"priority\": \"Medium\",\n      \"farmer_confirmation\": \"Unknown\",\n      \"plot_ref\": \"BT-0472\",\n      \"plot_name\": \"Riverside plot\",\n      \"location_lat\": 9.032,\n      \"location_lng\": 38.7469,\n      \"latitude\": 9.032,\n      \"longitude\": 38.7469,\n      \"kebele\": \"ET01010101\"\n    }\n  ],\n  \"meta\": {\n    \"total\": 1,\n    \"limit\": 50,\n    \"start\": 0,\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -942,7 +1079,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_at\": \"2026-11-19T09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": null,\n    \"woreda\": null,\n    \"kebele\": null,\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ],\n    \"timeline\": [\n      {\n        \"label\": \"Planned\",\n        \"by\": \"{{user}}\",\n        \"when\": \"2026-11-19T09:00:00\",\n        \"done\": true\n      }\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_date\": \"2026-11-19\",\n    \"scheduled_time\": \"09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"plot_name\": \"Riverside plot\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": \"ET01\",\n    \"zone\": \"ET0101\",\n    \"woreda\": \"ET010101\",\n    \"kebele\": \"ET01010101\",\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"latitude\": 9.032,\n    \"longitude\": 38.7469,\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ],\n    \"timeline\": [\n      {\n        \"label\": \"Planned\",\n        \"by\": \"{{user}}\",\n        \"when\": \"2026-11-19T09:00:00\",\n        \"done\": true\n      }\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
             }
           ]
         },
@@ -962,7 +1099,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"scheduled_at\": \"{{visit_date}} 15:30:00\",\n  \"reason\": \"Farmer unavailable\"\n}",
+              "raw": "{\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"15:30\",\n  \"reason\": \"Farmer unavailable\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -970,7 +1107,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/reschedule",
-            "description": "Body: scheduled_at **or** date+time, plus reason.\n\nReason options (doctype): Farmer unavailable / Weather or road access / Agent schedule conflict / Inputs not yet delivered / Other.\n\nFrom Planned / Confirmed / Missed: creates a new Planned visit with is_reschedule=1 and rescheduled_from (previous visit ID); old visit becomes Superseded; if old was Missed, old also gets is_missed=1.\n\nDependency: visit_id from Plan."
+            "description": "Body: scheduled_date + scheduled_time (both required), plus reason. The new visit copies plot and geo from the old one.\n\nReason options (doctype): Farmer unavailable / Weather or road access / Agent schedule conflict / Inputs not yet delivered / Other.\n\nFrom Planned / Confirmed / Missed: creates a new Planned visit with is_reschedule=1 and rescheduled_from (previous visit ID); old visit becomes Superseded; if old was Missed, old also gets is_missed=1.\n\nDependency: visit_id from Plan."
           },
           "event": [
             {
@@ -1320,7 +1457,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Submit returns 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Submit returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"follow_up_skipped is present (conflict or null)\", function () { pm.expect(pm.response.json().data).to.have.property(\"follow_up_skipped\"); });"
                 ]
               }
             }
@@ -1339,7 +1477,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"purpose\": \"Field check — crop stand and input uptake\",\n  \"farmer_response\": \"Agreed to top-dress next week if rain holds\",\n  \"observed\": \"Stand looks even; mild leaf spotting on plot edge.\",\n  \"advice_given\": \"Monitor spotting; apply recommended fungicide if it spreads.\",\n  \"inputs_actions\": \"Logged pending fertilizer voucher\",\n  \"next_action\": {\n    \"type\": \"Follow-up visit\",\n    \"note\": \"Re-check leaf spotting\",\n    \"date\": \"2026-11-24\"\n  },\n  \"client_op_id\": \"outcome-{{visit_id}}\"\n}",
+              "raw": "{\n  \"purpose\": \"Field check — crop stand and input uptake\",\n  \"farmer_response\": \"Agreed to top-dress next week if rain holds\",\n  \"observed\": \"Stand looks even; mild leaf spotting on plot edge.\",\n  \"advice_given\": \"Monitor spotting; apply recommended fungicide if it spreads.\",\n  \"inputs_actions\": \"Logged pending fertilizer voucher\",\n  \"next_action\": {\n    \"type\": \"Follow-up visit\",\n    \"note\": \"Re-check leaf spotting\",\n    \"date\": \"2026-11-24\",\n    \"time\": \"10:00\"\n  },\n  \"client_op_id\": \"outcome-{{visit_id}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1347,7 +1485,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/submit",
-            "description": "Submit outcome → physical_status = Physical Visit Complete.\n\nnext_action.type: None | Follow-up visit | Task.\nFollow-up visit creates a Planned DA Visit; Task creates a DA Task.\n\nDependency: visit must be started (In progress) per doctype rules."
+            "description": "Submit outcome → physical_status = Physical Visit Complete.\n\nnext_action.type: None | Follow-up visit | Task.\nFollow-up visit creates a Planned DA Visit; Task creates a DA Task.\nFor Task / Follow-up visit, next_action.date and next_action.time (HH:MM, site-local) are both required — no server default time; missing or invalid → 400. They set the Task due_at and the follow-up visit's scheduled_date / scheduled_time, and are returned as next_action_date / next_action_time.\n\nResponse follow_up_skipped: null, or { conflicting_visit_id, conflicting_visit_type, conflicting_visit_status, blocked_specializations, plot_ref } when the follow-up visit was skipped because an open visit already covers that plot (the Task is still created; status stays 200).\n\nDependency: visit must be started (In progress) per doctype rules."
           },
           "response": []
         }
@@ -1369,12 +1507,20 @@
                   "const base = pm.environment.get(\"base_url\") || pm.collectionVariables.get(\"base_url\");",
                   "const user = pm.environment.get(\"user\") || pm.collectionVariables.get(\"user\");",
                   "const day = pm.environment.get(\"visit_date\") || pm.collectionVariables.get(\"visit_date\");",
+                  "const v = (k) => pm.environment.get(k) || pm.collectionVariables.get(k);",
                   "const body = {",
                   "  user,",
                   "  farmer_id: \"FRM-POSTMAN-CANCEL-\" + Date.now(),",
                   "  farmer_name: \"Cancel Postman Farmer\",",
-                  "  date: day,",
-                  "  time: \"16:00\",",
+                  "  scheduled_date: day,",
+                  "  scheduled_time: \"16:00\",",
+                  "  visit_type: \"Crop Survey\",",
+                  "  duration_min: 30,",
+                  "  plot_ref: \"CANCEL-PLOT-\" + Date.now(),",
+                  "  region_code: v(\"region_code\"),",
+                  "  zone_code: v(\"zone_code\"),",
+                  "  woreda_code: v(\"woreda_code\"),",
+                  "  kebele_code: v(\"kebele_code\"),",
                   "  purpose: \"Disposable cancel sample\",",
                   "  notify_farmer_sms: false,",
                   "  client_op_id: \"cancel-src-\" + Date.now()",

@@ -40,7 +40,8 @@ Required from the frontend:
 | --- | --- |
 | `user` | Frappe User Link for the assigned DA. **No** session fallback. Row `da_id` is `fetch_from: user.username`. |
 | `title` | Gathering title |
-| `scheduled_at` **or** `date` (+ optional `time`, default `09:00`) | Site-local datetime |
+| `scheduled_date` | `YYYY-MM-DD`, site-local (DocType Date, required) |
+| `scheduled_time` | `HH:MM` or `HH:MM:SS`, site-local (DocType Time, required). Returned as `HH:MM:SS`. `scheduled_at` / `date` / `time` are no longer accepted. |
 | `location.name` | **Venue** (editable). Required. |
 | `farmers` | List of 1–20 objects: `farmer_id`, `farmer_name` (**required** from FE), `phone` (optional — farmers without a registered mobile get no SMS) |
 | `notify_farmers_sms` | **Required** boolean (`true` / `false`). Omit → 400. |
@@ -87,7 +88,8 @@ optional ` Venue: {Location}.` optional ` Coordinates: {Latitude}, {Longitude}.`
   "user": "da.user@example.com",
   "title": "Fertilizer timing training",
   "purpose": "Seasonal advisory",
-  "scheduled_at": "2026-11-20 09:00:00",
+  "scheduled_date": "2026-11-20",
+  "scheduled_time": "09:00",
   "location": {
     "name": "Kebele meeting hall",
     "landmark": "Beside the church",
@@ -123,7 +125,7 @@ calendar:
 | `visit_type` | `Gathering` |
 | `physical_status` | the gathering `status`: `Planned`, `Completed` or `Cancelled` |
 | `ui_status` | same as `status` |
-| `planner_status` | `completed` when the gathering is `Completed`; `overdue` when it is `Planned` and `scheduled_at` has passed; else `scheduled` |
+| `planner_status` | `completed` when the gathering is `Completed`; `overdue` when it is `Planned` and its `scheduled_date` + `scheduled_time` have passed; else `scheduled` |
 
 The overdue rule is the one visits use. `status` and the other keys are unchanged.
 

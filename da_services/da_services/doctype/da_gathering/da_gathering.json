@@ -13,7 +13,8 @@
   "status",
   "col_head",
   "purpose",
-  "scheduled_at",
+  "scheduled_date",
+  "scheduled_time",
   "completed_at",
   "assigned_by",
   "notify_farmers_sms",
@@ -87,12 +88,19 @@
    "label": "Purpose"
   },
   {
-   "fieldname": "scheduled_at",
-   "fieldtype": "Datetime",
+   "fieldname": "scheduled_date",
+   "fieldtype": "Date",
    "in_list_view": 1,
-   "label": "Scheduled At",
+   "in_standard_filter": 1,
+   "label": "Scheduled Date",
    "reqd": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "scheduled_time",
+   "fieldtype": "Time",
+   "label": "Scheduled Time",
+   "reqd": 1
   },
   {
    "fieldname": "completed_at",
@@ -259,7 +267,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Gathering",
@@ -310,7 +318,7 @@
   }
  ],
  "row_format": "Dynamic",
- "sort_field": "scheduled_at",
+ "sort_field": "scheduled_date",
  "sort_order": "ASC",
  "states": [],
  "track_changes": 1

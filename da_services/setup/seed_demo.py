@@ -115,21 +115,28 @@ def _user(email: str, first_name: str, role: str, grant: dict) -> None:
 def _visits() -> None:
 	t = today()
 	plan = [
-		# (client_op_id, farmer, scheduled_at, visit type, complete?)
-		("seed-v1", FARMERS[0], f"{add_days(t, -20)} 09:00:00", "Crop Survey", True),
-		("seed-v2", FARMERS[1], f"{add_days(t, -12)} 10:30:00", "Advisory", True),
-		("seed-v3", FARMERS[2], f"{add_days(t, -6)} 14:00:00", "Livestock Survey", True),
-		("seed-v4", FARMERS[3], f"{add_days(t, -2)} 09:00:00", "Services", True),
-		("seed-v5", FARMERS[0], f"{t} 10:00:00", "Follow-up", False),
-		("seed-v6", FARMERS[1], f"{t} 15:00:00", "Crop Survey", False),
+		# (client_op_id, farmer, scheduled date, scheduled time, visit type, complete?)
+		("seed-v1", FARMERS[0], add_days(t, -20), "09:00:00", "Crop Survey", True),
+		("seed-v2", FARMERS[1], add_days(t, -12), "10:30:00", "Advisory", True),
+		("seed-v3", FARMERS[2], add_days(t, -6), "14:00:00", "Livestock Survey", True),
+		("seed-v4", FARMERS[3], add_days(t, -2), "09:00:00", "Services", True),
+		("seed-v5", FARMERS[0], t, "10:00:00", "Follow-up", False),
+		("seed-v6", FARMERS[1], t, "15:00:00", "Crop Survey", False),
 	]
 	da_user = "da.demo@da.local"
-	for op, farmer, when, vtype, complete in plan:
+	for op, farmer, day, at, vtype, complete in plan:
 		out = visits.plan_visit(
 			farmer_id=farmer,
 			farmer_name=f"Demo Farmer {farmer}",
-			scheduled_at=when,
+			scheduled_date=str(day),
+			scheduled_time=at,
 			visit_type=vtype,
+			duration_min=45,
+			plot_ref=f"{farmer}-P1",
+			region_code="ET04",
+			zone_code="ET04-Z01",
+			woreda_code="ET04-W01",
+			kebele_code="ET04-W01-K01",
 			purpose=f"{vtype} at {farmer}",
 			da_id=DA_ID,
 			user=da_user,

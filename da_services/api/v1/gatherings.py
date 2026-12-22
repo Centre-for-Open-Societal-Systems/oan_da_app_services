@@ -15,6 +15,7 @@ Assignment. ``notify_farmers_sms`` is required (true/false). When true, SMS log
 rows are written and delivery is queued after commit via ``oan_messaging_service``;
 create never blocks on send.
 
+Schedule: required ``scheduled_date`` (YYYY-MM-DD) + ``scheduled_time`` (HH:MM[:SS]).
 Datetimes: site-local time (System Settings), ISO 8601 without offset.
 
 Access and row visibility come from DA Gathering DocType Role permissions + User
@@ -29,7 +30,6 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import get_datetime
 from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
@@ -39,9 +39,8 @@ from da_services.utils.parsers import require_bool
 PLAN_FIELDS = (
 	"title",
 	"purpose",
-	"scheduled_at",
-	"date",
-	"time",
+	"scheduled_date",
+	"scheduled_time",
 	"location",
 	"farmers",
 	"notify_farmers_sms",
@@ -76,15 +75,6 @@ def _request_fields(kwargs: dict, *field_names: str) -> dict:
 	return fields
 
 
-def _parse_scheduled_at(fields: dict):
-	"""`scheduled_at`, or the form's `date` + `time`."""
-	if fields.get("scheduled_at"):
-		return get_datetime(fields["scheduled_at"])
-	if fields.get("date"):
-		return get_datetime(f"{fields['date']} {fields.get('time') or '09:00'}")
-	return None
-
-
 @route("/gatherings", methods=("POST",), status=201, summary="Plan a gathering")
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
@@ -93,7 +83,8 @@ def plan(**kwargs):
 	gathering = gatherings_service.plan_gathering(
 		title=(fields.get("title") or "").strip(),
 		purpose=fields.get("purpose"),
-		scheduled_at=_parse_scheduled_at(fields),
+		scheduled_date=fields.get("scheduled_date"),
+		scheduled_time=fields.get("scheduled_time"),
 		location=fields.get("location") or None,
 		farmers=fields.get("farmers"),
 		notify_farmers_sms=require_bool(fields.get("notify_farmers_sms"), "notify_farmers_sms"),

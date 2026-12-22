@@ -14,12 +14,12 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import format_datetime, get_datetime, getdate, now_datetime
+from frappe.utils import format_time, get_time, getdate, now_datetime
 from oan_messaging_service.api import queue_sms
 from oan_messaging_service.sms import clean_mobile
 
 from da_services.da_services.doctype.da_gathering.da_gathering import CANCELLED, COMPLETED, PLANNED
-from da_services.services.utils import user_full_names
+from da_services.services.utils import is_schedule_past, user_full_names
 
 FIELDS = [
 	"name",
@@ -27,7 +27,8 @@ FIELDS = [
 	"da_id",
 	"title",
 	"purpose",
-	"scheduled_at",
+	"scheduled_date",
+	"scheduled_time",
 	"status",
 	"location_name",
 	"address",
@@ -46,20 +47,20 @@ FIELDS = [
 	"client_op_id",
 	"modified",
 ]
-DATETIME_FIELDS = ("scheduled_at", "completed_at", "cancelled_at", "modified")
+DATETIME_FIELDS = ("scheduled_date", "completed_at", "cancelled_at", "modified")
 VISIT_TYPE = "Gathering"
 
 
 def _planner_fields(row) -> dict:
 	"""Visit-shaped keys, so the Visit Planner shows a gathering next to the visits.
 
-	Same rule as a visit: a Planned row whose time has passed is overdue.
+	Same rule as a visit: a Planned row whose date and time have passed is overdue.
 	"""
 	status = row.get("status")
-	scheduled_at = row.get("scheduled_at")
+	scheduled_date = row.get("scheduled_date")
 	if status == COMPLETED:
 		planner_status = "completed"
-	elif status == PLANNED and scheduled_at and get_datetime(scheduled_at) < now_datetime():
+	elif status == PLANNED and scheduled_date and is_schedule_past(scheduled_date, row.get("scheduled_time")):
 		planner_status = "overdue"
 	else:
 		planner_status = "scheduled"
@@ -94,6 +95,8 @@ def serialize(gathering: Document) -> dict:
 		value = payload.get(field_name)
 		if value is not None and hasattr(value, "isoformat"):
 			payload[field_name] = value.isoformat()
+	if payload.get("scheduled_time"):
+		payload["scheduled_time"] = get_time(payload["scheduled_time"]).strftime("%H:%M:%S")
 	creation = gathering.get("creation")
 	payload["creation"] = (
 		creation.isoformat() if creation is not None and hasattr(creation, "isoformat") else creation
@@ -129,9 +132,8 @@ def serialize(gathering: Document) -> dict:
 
 def _gathering_sms_text(gathering: Document) -> str:
 	"""Short invite SMS; omit Venue / Coordinates when those values are missing."""
-	scheduled = get_datetime(gathering.scheduled_at) if gathering.scheduled_at else None
-	schedule_date = format_datetime(scheduled, "yyyy-MM-dd") if scheduled else ""
-	schedule_time = format_datetime(scheduled, "HH:mm") if scheduled else ""
+	schedule_date = getdate(gathering.scheduled_date) if gathering.scheduled_date else ""
+	schedule_time = format_time(gathering.scheduled_time, "HH:mm")
 	da_name = user_full_names({gathering.user}).get(gathering.user) or gathering.user or "DA"
 	parts = [
 		f"Dear Farmer, you are invited to a gathering organized by {da_name}"
@@ -207,7 +209,8 @@ def _normalize_farmers(farmers) -> list[dict]:
 def plan_gathering(
 	*,
 	title: str,
-	scheduled_at,
+	scheduled_date,
+	scheduled_time,
 	farmers,
 	user: str,
 	location: dict | None = None,
@@ -249,7 +252,8 @@ def plan_gathering(
 			"da_id": user_da_id,
 			"title": title,
 			"purpose": (purpose or "").strip() or None,
-			"scheduled_at": get_datetime(scheduled_at) if scheduled_at else None,
+			"scheduled_date": scheduled_date,
+			"scheduled_time": scheduled_time,
 			"status": PLANNED,
 			"location_name": (location.get("name") or location.get("location_name") or "").strip(),
 			"landmark": (location.get("landmark") or "").strip() or None,
@@ -327,11 +331,18 @@ def today_items(date=None) -> list[dict]:
 	d = getdate(date) if date else getdate()
 	rows = frappe.get_list(
 		"DA Gathering",
-		filters={
-			"scheduled_at": ("between", [f"{d} 00:00:00", f"{d} 23:59:59"]),
-		},
-		fields=["name", "title", "purpose", "scheduled_at", "status", "location_name", "kebele"],
-		order_by="scheduled_at asc",
+		filters={"scheduled_date": d},
+		fields=[
+			"name",
+			"title",
+			"purpose",
+			"scheduled_date",
+			"scheduled_time",
+			"status",
+			"location_name",
+			"kebele",
+		],
+		order_by="scheduled_date asc, scheduled_time asc",
 		limit=500,
 	)
 	items = []
@@ -350,7 +361,7 @@ def today_items(date=None) -> list[dict]:
 			{
 				"kind": "gathering",
 				"id": r.name,
-				"time": get_datetime(r.scheduled_at).strftime("%H:%M") if r.scheduled_at else None,
+				"time": get_time(r.scheduled_time).strftime("%H:%M") if r.scheduled_time else None,
 				"title": r.title or "Gathering",
 				"subtitle": subtitle,
 				"status": status,
@@ -377,13 +388,9 @@ def list_gatherings(
 	"""Gatherings visible via Role DocPerm + User Permissions. Optional filters narrow that set."""
 	filters: dict = {}
 	if date:
-		filter_date = getdate(date)
-		filters["scheduled_at"] = ("between", [f"{filter_date} 00:00:00", f"{filter_date} 23:59:59"])
+		filters["scheduled_date"] = getdate(date)
 	elif from_date and to_date:
-		filters["scheduled_at"] = (
-			"between",
-			[f"{getdate(from_date)} 00:00:00", f"{getdate(to_date)} 23:59:59"],
-		)
+		filters["scheduled_date"] = ("between", [getdate(from_date), getdate(to_date)])
 	if da_id:
 		filters["da_id"] = da_id
 	if region:
@@ -403,7 +410,7 @@ def list_gatherings(
 		"DA Gathering",
 		filters=filters,
 		fields=FIELDS,
-		order_by="scheduled_at asc",
+		order_by="scheduled_date asc, scheduled_time asc",
 		limit=limit,
 		limit_start=start,
 	)
@@ -413,5 +420,7 @@ def list_gatherings(
 			value = row.get(field_name)
 			if value is not None and hasattr(value, "isoformat"):
 				row[field_name] = value.isoformat()
+		if row.get("scheduled_time"):
+			row["scheduled_time"] = get_time(row["scheduled_time"]).strftime("%H:%M:%S")
 		row["location"] = _nested_location(row)
 	return rows, len(rows)

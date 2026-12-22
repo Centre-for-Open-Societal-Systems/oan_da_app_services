@@ -33,8 +33,16 @@ Required from the frontend:
 | `user` | Frappe User Link for the assigned DA. **No** `ctx.user` / session fallback. `da_id` is `fetch_from: user.username`. |
 | `farmer_id` | Farmer id |
 | `farmer_name` | Farmer display name snapshot from the FE (required DocType field; no registry lookup) |
-| `scheduled_at` **or** `date` (+ optional `time`, default `09:00`) | Site-local datetime |
+| `scheduled_date` | `YYYY-MM-DD`, site-local |
+| `scheduled_time` | `HH:MM` or `HH:MM:SS`, site-local. An invalid time → 400. |
+| `visit_type` | DA Visit Type (no default — omit → 400) |
+| `duration_min` | Positive whole number of minutes (no default — omit / `0` → 400) |
+| `plot_ref` | Farmer plot id the visit is for (used by the conflict check) |
+| `region_code`, `zone_code`, `woreda_code`, `kebele_code` | DA Region / Zone / Woreda / Kebele codes forming one chain (the kebele must sit in that woreda, zone and region). Stored on `region` / `zone` / `woreda` / `kebele`. Checked with the shared `apply_geo_user_permissions`: a code outside the caller's User Permissions on that level → 403; missing, unknown or mismatched → 400. |
 | `notify_farmer_sms` | **Required** boolean (`true` / `false`). Omit → 400. |
+
+`scheduled_at`, `date` and `time` are no longer accepted. DA Visit stores the schedule as two
+fields, `scheduled_date` (Date) and `scheduled_time` (Time).
 
 When `notify_farmer_sms` is `true`, `farmer_mobile` is **required** (FE snapshot). After a
 successful insert the service calls `queue_sms` in the create request; messaging owns
@@ -43,7 +51,8 @@ SMS text:
 
 `Dear Farmer, your DA {User.full_name} will visit you on {date} at {time}.`
 
-Optional: `visit_type`, `purpose`, `duration_min`, `priority`, `priority_reason`,
+Optional: `plot_name` (display name of the plot, stored as sent), `purpose`, `priority`
+(`Low` / `Medium` / `High`; omitted → `null`, no default), `priority_reason`,
 `location {lat,lng}`, `farmer_mobile` (required only when SMS is on), `advisory_qa[]`,
 `client_op_id`, `da_id` (legacy/envelope only — row `da_id` always comes from
 `user.username`).
@@ -51,7 +60,32 @@ Frappe sets document `owner` to the session user who creates the visit (no separ
 `assigned_by` / `created_by_user` DocType fields).
 
 Response: one serialized visit (`physical_status: Planned`), including
-`notify_farmer_sms` and `farmer_mobile`. Idempotent on `client_op_id`.
+`notify_farmer_sms`, `farmer_mobile`, `scheduled_date`, `scheduled_time` (`HH:MM:SS`),
+`plot_ref`, `plot_name`, `region` / `zone` / `woreda` / `kebele`, and `latitude` /
+`longitude` (from `location_lat` / `location_lng`; both `null` when no location was
+captured, i.e. the stored pair is `(0, 0)`). Idempotent on `client_op_id`.
+
+### Plot conflict (HTTP 409)
+
+A visit cannot be planned when another **open** visit (Planned, Confirmed or In progress)
+exists for the **same `farmer_id` + same `plot_ref`** with **at least one overlapping
+specialization** (derived from the visit type and the DA's specializations). A different
+plot, a non-overlapping specialization, or a closed visit (Complete, Cancelled, Missed,
+Superseded) does not block. Any DA counts — the check is not limited to the caller.
+
+Single plan → **409**:
+
+```json
+{ "status": "error", "code": "DUPLICATE_ENTRY",
+  "message": "A Crop Survey visit is already planned for plot PLOT-1 (Crop Production)." }
+```
+
+A follow-up visit created from a submitted outcome runs the same check; on a conflict the
+follow-up Task is still created, the follow-up visit is skipped (logged in Error Log), and
+the submit response carries the conflict in `follow_up_skipped`.
+
+Open visits planned before `plot_ref` was required have no `plot_ref` and do not block a
+new plan.
 
 ### Batch (same route)
 
@@ -65,9 +99,17 @@ Body:
     {
       "farmer_id": "FR-…",
       "farmer_name": "Abebe Kebede",
-      "date": "2026-11-10",
-      "time": "09:00",
+      "scheduled_date": "2026-11-10",
+      "scheduled_time": "09:00",
       "visit_type": "Crop Survey",
+      "duration_min": 45,
+      "plot_ref": "PLOT-1",
+      "plot_name": "Near the river",
+      "region_code": "ET04",
+      "zone_code": "ET04-Z01",
+      "woreda_code": "ET04-W01",
+      "kebele_code": "ET04-W01-K03",
+      "notify_farmer_sms": false,
       "purpose": "…",
       "client_op_id": "…"
     }
@@ -86,14 +128,18 @@ Rules:
 - HTTP **201** if any created; **400** if the envelope is invalid or zero created.
 - There is no `/visits/batch` path.
 
-Specialization conflict on open visits for the same farmer still blocks that item
-(others may succeed).
+A plot conflict (same farmer + plot + overlapping specialization, see above) fails only
+that item with `code: "conflict"` (others may succeed).
 
 ## `GET /visits`
 
 Query: `date` or `from`+`to`, `status`, `farmer_id`, `da_id`, `region`, `zone`,
 `woreda`, `kebele`, `limit`, `start`. Meta: `{ total, limit, start }` (`total` is the
 returned page length unless a cross-page total is added later).
+
+Rows are ordered by `scheduled_date`, then `scheduled_time`. `date` / `from` / `to` filter
+on `scheduled_date`. Each row carries `scheduled_date`, `scheduled_time`, `plot_ref`,
+`plot_name`, `latitude` and `longitude` (same rules as plan).
 
 Each list row includes derived `assigned_by` from document `owner`:
 `"you"` when `owner` is the logged-in user, otherwise that user's `User.full_name`.
@@ -138,10 +184,10 @@ Permission-aware `get_list` aggregates (`COUNT` + `group_by physical_status`, pl
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/visits/<id>` | Detail + `timeline[]` from visit timestamps |
-| POST | `/visits/<id>/reschedule` | `{ scheduled_at \| date+time, reason }` — from Planned / Confirmed / Missed; new visit `is_reschedule=1` + `rescheduled_from`; old → **Superseded**; if old was Missed, old also gets `is_missed=1` |
+| POST | `/visits/<id>/reschedule` | `{ scheduled_date, scheduled_time, reason }` (both required) — from Planned / Confirmed / Missed; new visit `is_reschedule=1` + `rescheduled_from`, copies plot and geo; old → **Superseded**; if old was Missed, old also gets `is_missed=1` |
 | POST | `/visits/<id>/cancel` | `{ reason }` |
 | POST | `/visits/<id>/start` | Check-in |
-| POST | `/visits/<id>/submit` | Outcome |
+| POST | `/visits/<id>/submit` | Outcome. `next_action {type, note, date, time}`: for type `Task` or `Follow-up visit`, `date` and `time` (`HH:MM[:SS]`, site-local) are both required (no server default; missing or invalid → 400). The Task `due_at` and the follow-up visit's `scheduled_date` / `scheduled_time` use them. Stored as `next_action_date` / `next_action_time` (returned as `HH:MM:SS`). The rule is checked at submit only, so older visits saved without a time stay editable. Response adds `follow_up_skipped`: `null`, or `{conflicting_visit_id, conflicting_visit_type, conflicting_visit_status, blocked_specializations, plot_ref}` when the follow-up visit was skipped for a plot conflict (the Task is still created; submit stays 200). |
 | POST | `/visits/<id>/attachments` | Multipart evidence → Garage `s3://` + `{id, name, file, view_url, …}` |
 | GET | `/visits/<id>/attachments` | List evidence (`id` for view URL, `name` = file name, `file` = `s3://…`) |
 | GET | `/visits/<id>/attachments/<attachment_id>/view` | Stream evidence from Garage (`?download=1` forces download) |

@@ -14,7 +14,7 @@ from da_services.services.pending_actions import (
 	derive_pending_action,
 	derive_pending_actions_batch,
 )
-from da_services.tests.fixtures import cleanup_test_rows, ensure_da_user
+from da_services.tests.fixtures import cleanup_test_rows, ensure_da_user, schedule_fields
 
 
 def complete_visit(visit, completed_at):
@@ -91,7 +91,7 @@ class TestPendingActions(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
 				"physical_status": "Planned",
-				"scheduled_at": past_date,
+				**schedule_fields(past_date),
 			}
 		).insert(ignore_permissions=True, ignore_links=True)
 		complete_visit(visit, past_date)
@@ -114,7 +114,7 @@ class TestPendingActions(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
 				"physical_status": "Planned",
-				"scheduled_at": recent_date,
+				**schedule_fields(recent_date),
 			}
 		).insert(ignore_permissions=True, ignore_links=True)
 		complete_visit(visit, recent_date)
@@ -139,7 +139,7 @@ class TestPendingActions(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
 				"physical_status": "Planned",
-				"scheduled_at": crop_date,
+				**schedule_fields(crop_date),
 			}
 		).insert(ignore_permissions=True, ignore_links=True)
 		complete_visit(crop_visit, crop_date)
@@ -153,7 +153,7 @@ class TestPendingActions(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Livestock Survey",
 				"physical_status": "Planned",
-				"scheduled_at": livestock_date,
+				**schedule_fields(livestock_date),
 			}
 		).insert(ignore_permissions=True, ignore_links=True)
 		complete_visit(livestock_visit, livestock_date)
@@ -178,7 +178,7 @@ class TestPendingActions(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
 				"physical_status": "Planned",
-				"scheduled_at": past_date,
+				**schedule_fields(past_date),
 			}
 		).insert(ignore_permissions=True, ignore_links=True)
 		complete_visit(visit, past_date)

@@ -11,12 +11,15 @@ from da_services.services import constants as C
 from da_services.services import dashboard, gatherings, tasks, visits
 from da_services.setup import seed_demo
 from da_services.tests.fixtures import (
+	ET04_W01_GEO,
 	as_user,
 	create_administrative_areas,
 	ensure_da_user,
 	ensure_kebele_assignment,
+	schedule_fields,
 	set_da_registry_id,
 	set_username,
+	visit_plan_fields,
 )
 
 DA1 = "dash-da1@da.local"  # DA-000001, ET04 / ET04-W01
@@ -89,7 +92,7 @@ class TestDashboard(IntegrationTestCase):
 			v = visits.plan_visit(
 				farmer_id="FRM-1",
 				farmer_name="Test Farmer",
-				scheduled_at=when,
+				**visit_plan_fields(when, geo=ET04_W01_GEO),
 				da_id=DA_ID,
 				user=DA1,
 				client_op_id=op,
@@ -176,7 +179,7 @@ class TestDashboard(IntegrationTestCase):
 		with as_user(DA1):
 			gatherings.plan_gathering(
 				title="Kebele meeting",
-				scheduled_at=f"{today()} 10:00:00",
+				**schedule_fields(f"{today()} 10:00:00"),
 				farmers=[{"farmer_id": "FRM-G1", "farmer_name": "Gather Farmer", "phone": "911111111"}],
 				location={"name": "Hall", "landmark": "beside school", "lat": 9.0, "lng": 38.0},
 				notify_farmers_sms=True,
@@ -184,14 +187,10 @@ class TestDashboard(IntegrationTestCase):
 				client_op_id="d-gath-1",
 			)
 		with patch(
-			"da_services.services.visits.now_datetime", return_value=get_datetime(f"{today()} 08:00:00")
+			"da_services.services.utils.now_datetime", return_value=get_datetime(f"{today()} 08:00:00")
 		):
-			with patch(
-				"da_services.services.gatherings.now_datetime",
-				return_value=get_datetime(f"{today()} 08:00:00"),
-			):
-				with as_user(DA1):
-					out = dashboard.today()
+			with as_user(DA1):
+				out = dashboard.today()
 		self.assertNotIn("da_id", out)
 		self.assertEqual(out["date"], today())
 		self.assertEqual(
@@ -224,7 +223,7 @@ class TestDashboard(IntegrationTestCase):
 		with as_user(DA1):
 			g = gatherings.plan_gathering(
 				title="Cancelled meetup",
-				scheduled_at=f"{today()} 11:00:00",
+				**schedule_fields(f"{today()} 11:00:00"),
 				farmers=[{"farmer_id": "FRM-G2", "farmer_name": "Gather Two", "phone": "911111112"}],
 				location={"name": "Yard", "landmark": "gate", "lat": 9.0, "lng": 38.0},
 				notify_farmers_sms=True,
@@ -339,7 +338,7 @@ class TestWoredaHealth(IntegrationTestCase):
 			frappe.db.delete(dt)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
-	def _insert_visit(self, kebele, scheduled_at, status, client_op_id, *, woreda="ET04-W01"):
+	def _insert_visit(self, kebele, scheduled, status, client_op_id, *, woreda="ET04-W01"):
 		"""Insert a visit respecting DA Visit status transitions (new rows cannot be Complete)."""
 		da_id = "DA-000001" if woreda == "ET04-W01" else "DA-000003"
 		user = DA1 if da_id == "DA-000001" else ensure_da_user(da_id)
@@ -351,7 +350,7 @@ class TestWoredaHealth(IntegrationTestCase):
 				"farmer_id": "FRM-1",
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
-				"scheduled_at": scheduled_at,
+				**schedule_fields(scheduled),
 				"physical_status": PLANNED,
 				"kebele": kebele,
 				"woreda": woreda,
@@ -367,7 +366,7 @@ class TestWoredaHealth(IntegrationTestCase):
 			doc.save(ignore_permissions=True)
 			doc.reload()
 			doc.physical_status = COMPLETE
-			doc.completed_at = get_datetime(scheduled_at)
+			doc.completed_at = get_datetime(scheduled)
 			doc.outcome = "Dashboard test outcome"
 			doc.save(ignore_permissions=True)
 		elif status != PLANNED:
