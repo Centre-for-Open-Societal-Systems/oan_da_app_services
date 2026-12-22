@@ -18,10 +18,9 @@ from da_services.services import visits as svc
 from da_services.tests.fixtures import (
 	cleanup_test_rows,
 	ensure_da_user,
-	insert_kebele_assignment,
-	schedule_fields,
 	ensure_geo_masters,
 	insert_kebele_assignment,
+	schedule_fields,
 )
 
 
