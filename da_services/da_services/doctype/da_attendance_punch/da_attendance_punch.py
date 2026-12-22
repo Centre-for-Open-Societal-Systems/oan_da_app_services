@@ -11,6 +11,7 @@ from frappe.utils import get_time, getdate
 
 PUNCH_IN = "Punch In"
 PUNCH_OUT = "Punch Out"
+INSERT_SAVEPOINT = "da_attendance_punch_insert"
 
 
 class DAAttendancePunch(Document):
@@ -50,15 +51,21 @@ class DAAttendancePunch(Document):
 	def db_insert(self, *args, **kwargs):
 		# A concurrent duplicate passes validate and hits the unique index; Frappe's own
 		# "<index> must be unique" message would name the index, so mute it and throw ours.
+		# PostgreSQL aborts the whole transaction on that error, so roll back to a savepoint
+		# to keep it usable for the caller.
+		frappe.db.savepoint(INSERT_SAVEPOINT)
 		muted = frappe.flags.mute_messages
 		frappe.flags.mute_messages = True
 		try:
-			return super().db_insert(*args, **kwargs)
+			result = super().db_insert(*args, **kwargs)
 		except frappe.UniqueValidationError:
+			frappe.db.rollback(save_point=INSERT_SAVEPOINT)
 			frappe.flags.mute_messages = muted
 			self.throw_already_punched()
 		finally:
 			frappe.flags.mute_messages = muted
+		frappe.db.release_savepoint(INSERT_SAVEPOINT)
+		return result
 
 
 def on_doctype_update():
