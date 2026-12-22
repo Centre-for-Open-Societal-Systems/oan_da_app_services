@@ -95,7 +95,8 @@ Errors (show `message`; nothing is stored):
 | Punch Out without that day's Punch In | 400 `VALIDATION_ERROR` |
 | Punch Out time earlier than the Punch In time | 400 `VALIDATION_ERROR` |
 
-A 409 after a double tap means the first tap was recorded: re-fetch GET today instead of retrying.
+A 409 means that punch is already recorded: re-fetch GET today instead of retrying. Disable the button
+while a POST is in flight so one tap sends one request.
 
 ## Role geo expectations
 

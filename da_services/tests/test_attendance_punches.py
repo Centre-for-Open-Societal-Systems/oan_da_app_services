@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-from unittest.mock import patch
 
 import frappe
 from frappe.permissions import add_user_permission
@@ -12,7 +11,6 @@ from frappe.utils import add_days, now_datetime, today
 from openpyxl import load_workbook
 
 from da_services.api.v1 import attendance_punches as api
-from da_services.da_services.doctype.da_attendance_punch.da_attendance_punch import DAAttendancePunch
 from da_services.services import attendance_punches as svc
 from da_services.services import constants as C
 from da_services.tests.fixtures import live_geo, set_username
@@ -241,16 +239,6 @@ class TestAttendancePunches(IntegrationTestCase):
 		self._punch_at("Punch In", "09:00:00")
 		self.assertEqual(self._count(DA2_USER), 1)
 		self.assertEqual(self._count(DA_USER), 1)
-
-	def test_concurrent_duplicate_hits_unique_index(self):
-		frappe.set_user(DA_USER)
-		self._punch_at("Punch In", "09:00:00")
-		# Simulates a double tap where both requests pass validate before either inserts.
-		with patch.object(DAAttendancePunch, "validate_one_punch_per_day"):
-			with self.assertRaisesRegex(frappe.DuplicateEntryError, "already punched in"):
-				self._punch_at("Punch In", "09:00:01")
-		self.assertFalse(any("unique" in str(m) for m in frappe.local.message_log))
-		self.assertEqual(self._count(), 1)
 
 	def test_yesterday_punch_not_in_today_latest(self):
 		frappe.set_user(DA_USER)

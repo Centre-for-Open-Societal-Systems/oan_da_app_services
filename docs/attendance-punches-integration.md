@@ -41,9 +41,9 @@ per `user` and `punched_date`. Because of that, they apply equally to Desk, `/ap
 4. The `Punch Out` `punched_time` must not be earlier than the `Punch In` `punched_time`.
 
 A rejected punch inserts nothing. The same-day lookup covers every punch of that user, not only the
-ones the caller can see. A composite unique index on `(user, punched_date, action)`
-(`unique_user_punched_date_action_key`) catches concurrent double taps; they get the same
-409 as a sequential duplicate. Shifts that cross midnight are out of scope: each `punched_date` stands alone.
+ones the caller can see. There is no database unique index: two requests that arrive at the same
+instant can both pass the check. Shifts that cross midnight are out of scope: each `punched_date`
+stands alone.
 
 ## Routes
 
