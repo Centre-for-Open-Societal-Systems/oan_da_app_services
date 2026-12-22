@@ -14,9 +14,6 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --skip-character-set-client-handshake
-      # 11.8 defaults this ON; Frappe's naming series (SELECT ... FOR UPDATE on tabSeries) then
-      # fails concurrent inserts with error 1020 instead of waiting for the lock.
-      - --innodb-snapshot-isolation=OFF
     environment:
       MYSQL_ROOT_PASSWORD: 123
       MARIADB_AUTO_UPGRADE: 1
