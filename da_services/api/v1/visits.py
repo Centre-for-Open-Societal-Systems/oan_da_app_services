@@ -13,6 +13,7 @@ POST /api/v1/da-services/visits/<visit_id>/start       {arrived_at, gps {lat, ln
 POST /api/v1/da-services/visits/<visit_id>/submit      {purpose, farmer_response, observed, advice_given,
                                                         inputs_actions, next_action {type, note, date, time},
                                                         advisory_qa[], client_op_id}
+                                                        -> visit + follow_up_skipped (plot conflict or null)
 POST /api/v1/da-services/visits/<visit_id>/attachments multipart: file + kind, lat, lng, captured_at, content_hash
 GET  /api/v1/da-services/visits/<visit_id>/attachments list evidence (id, name, file s3://, view_url)
 GET  /api/v1/da-services/visits/<visit_id>/attachments/<attachment_name>/view[?download=1]

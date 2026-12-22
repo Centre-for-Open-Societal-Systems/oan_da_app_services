@@ -453,12 +453,12 @@ def start_visit(
 def submit_outcome(name: str, *, client_op_id: str | None = None, **outcome) -> dict:
 	doc = frappe.get_doc("DA Visit", name)
 	if client_op_id and doc.physical_status == COMPLETE and doc.outcome_client_op_id == client_op_id:
-		return serialize(doc)
-	doc.submit_outcome(**outcome)
+		return {**serialize(doc), "follow_up_skipped": None}
+	follow_up_skipped = doc.submit_outcome(**outcome)
 	if client_op_id:
 		doc.db_set("outcome_client_op_id", client_op_id, update_modified=False)
 	doc.reload()
-	return serialize(doc)
+	return {**serialize(doc), "follow_up_skipped": follow_up_skipped}
 
 
 EVIDENCE_TYPES: dict[str, str] = {

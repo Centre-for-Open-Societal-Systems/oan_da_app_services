@@ -263,6 +263,7 @@ class TestDAVisit(IntegrationTestCase):
 		self.assertIsNotNone(out["completed_at"])
 		self.assertTrue(out["follow_up_task"])
 		self.assertTrue(out["follow_up_visit"])
+		self.assertIsNone(out["follow_up_skipped"])
 
 		task = frappe.get_doc("DA Task", out["follow_up_task"])
 		self.assertEqual(
@@ -894,6 +895,20 @@ class TestDAVisit(IntegrationTestCase):
 					with self.assertRaises(frappe.ValidationError):
 						visits.submit_outcome(self.v1["name"], observed="ok", next_action=next_action)
 		self.assertFalse(frappe.db.get_value("DA Visit", self.v1["name"], "follow_up_task"))
+
+	def test_completed_visit_from_before_follow_up_time_still_saves(self):
+		visits.submit_outcome(self.v1["name"], observed="ok")
+		# Pre-change rows: Task next action stored without date or time.
+		frappe.db.set_value(
+			"DA Visit",
+			self.v1["name"],
+			{"next_action_type": "Task", "next_action_date": None, "next_action_time": None},
+			update_modified=False,
+		)
+		doc = frappe.get_doc("DA Visit", self.v1["name"])
+		doc.outcome = "Evidence added later"
+		doc.save()
+		self.assertEqual(frappe.db.get_value("DA Visit", doc.name, "outcome"), "Evidence added later")
 
 	def test_reschedule_copies_geo_codes(self):
 		new = visits.reschedule_visit(

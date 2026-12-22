@@ -106,8 +106,6 @@ class DAVisit(Document):
 			self.scheduled_date = getdate(self.scheduled_date)
 		if self.scheduled_time:
 			self.scheduled_time = parse_time(self.scheduled_time, "scheduled_time")
-		if self.next_action_type in FOLLOW_UP_TYPES and not (self.next_action_date and self.next_action_time):
-			frappe.throw(_("A follow-up needs next_action date and time."))
 		if self.next_action_time:
 			self.next_action_time = parse_time(self.next_action_time, "next_action time")
 		if self.visit_type != "Advisory" and self.advisory_qa:
@@ -189,8 +187,11 @@ class DAVisit(Document):
 		outcome=None,
 		next_action: dict | None = None,
 		advisory_qa: list[dict] | None = None,
-	):
-		"""Close the physical visit and create the follow-up the DA asked for."""
+	) -> dict | None:
+		"""Close the physical visit and create the follow-up the DA asked for.
+
+		Returns the plot conflict when the follow-up visit was skipped, else None.
+		"""
 		if self.physical_status not in (IN_PROGRESS, PLANNED, CONFIRMED):
 			frappe.throw(_("Visit {0} is already closed ({1}).").format(self.name, self.physical_status))
 		if self.physical_status != IN_PROGRESS:
@@ -205,6 +206,10 @@ class DAVisit(Document):
 		self.inputs_actions = inputs_actions
 		self.outcome = outcome or (observed or "")[:140]
 		next_action = next_action or {}
+		if next_action.get("type") in FOLLOW_UP_TYPES and not (
+			next_action.get("date") and next_action.get("time")
+		):
+			frappe.throw(_("A follow-up needs next_action date and time."))
 		self.next_action_type = next_action.get("type") or "None"
 		self.next_action_note = next_action.get("note")
 		self.next_action_date = next_action.get("date")
@@ -222,11 +227,11 @@ class DAVisit(Document):
 		self.outcome_submitted_at = now
 		self.physical_status = COMPLETE
 		self.save()
-		self._create_follow_up()
+		return self._create_follow_up()
 
-	def _create_follow_up(self):
+	def _create_follow_up(self) -> dict | None:
 		if self.next_action_type not in FOLLOW_UP_TYPES:
-			return
+			return None
 		title = self.next_action_note or (
 			_("Follow-up visit") if self.next_action_type == "Follow-up visit" else _("Follow-up")
 		)
@@ -263,10 +268,14 @@ class DAVisit(Document):
 			reference_name=task.name,
 		)
 		if self.next_action_type == "Follow-up visit":
-			self._create_follow_up_visit()
+			return self._create_follow_up_visit()
+		return None
 
-	def _create_follow_up_visit(self):
-		"""Planned Follow-up on the same plot; skipped (Task kept) when an open visit covers it."""
+	def _create_follow_up_visit(self) -> dict | None:
+		"""Planned Follow-up on the same plot; skipped (Task kept) when an open visit covers it.
+
+		Returns the conflict when skipped, else None.
+		"""
 		specializations = spec_svc.derive_visit_specializations("Follow-up", "")
 		conflict = spec_svc.find_open_plot_conflict(
 			self.farmer_id, self.plot_ref, specializations, exclude=self.name
@@ -283,7 +292,7 @@ class DAVisit(Document):
 				reference_doctype="DA Visit",
 				reference_name=self.name,
 			)
-			return
+			return conflict
 		visit = frappe.get_doc(
 			{
 				"doctype": "DA Visit",
@@ -311,6 +320,7 @@ class DAVisit(Document):
 		spec_svc.set_visit_specializations(visit, specializations)
 		visit.insert(ignore_permissions=True)
 		self.db_set("follow_up_visit", visit.name, update_modified=False)
+		return None
 
 	def reschedule(self, scheduled_date, scheduled_time, reason: str | None = None):
 		"""Supersede this visit with a new Planned one linked as a reschedule."""

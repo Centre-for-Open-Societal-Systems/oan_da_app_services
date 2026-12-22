@@ -650,6 +650,8 @@ class TestVisitAPI(IntegrationTestCase):
 		d = out["data"]
 		self.assertEqual(d["physical_status"], "Physical Visit Complete")
 		self.assertTrue(d["follow_up_task"] and d["follow_up_visit"])
+		self.assertIn("follow_up_skipped", d)
+		self.assertIsNone(d["follow_up_skipped"])
 		self.assertEqual(frappe.db.count("DA Notification", {"user": DA1, "event": "task_created"}), 1)
 		labels = [e["label"] for e in api.get_visit(v["name"])["data"]["timeline"]]
 		self.assertEqual(labels, ["Planned", "In progress", "Physical Visit Complete"])

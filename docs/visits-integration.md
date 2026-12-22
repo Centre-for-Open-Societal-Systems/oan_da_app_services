@@ -81,7 +81,12 @@ Single plan → **409**:
 ```
 
 A follow-up visit created from a submitted outcome runs the same check; on a conflict the
-follow-up Task is still created and the follow-up visit is skipped (logged in Error Log).
+follow-up Task is still created, the follow-up visit is skipped (logged in Error Log), and
+the submit response carries the conflict in `follow_up_skipped`.
+
+Open visits planned before `plot_ref` was required are backfilled by the
+`backfill_visit_plot_ref` patch only when the farmer's visits name exactly one plot. Visits
+that stay without a `plot_ref` do not block a new plan.
 
 ### Batch (same route)
 
@@ -183,7 +188,7 @@ Permission-aware `get_list` aggregates (`COUNT` + `group_by physical_status`, pl
 | POST | `/visits/<id>/reschedule` | `{ scheduled_date, scheduled_time, reason }` (both required) — from Planned / Confirmed / Missed; new visit `is_reschedule=1` + `rescheduled_from`, copies plot and geo; old → **Superseded**; if old was Missed, old also gets `is_missed=1` |
 | POST | `/visits/<id>/cancel` | `{ reason }` |
 | POST | `/visits/<id>/start` | Check-in |
-| POST | `/visits/<id>/submit` | Outcome. `next_action {type, note, date, time}`: for type `Task` or `Follow-up visit`, `date` and `time` (`HH:MM[:SS]`, site-local) are both required (no server default; missing or invalid → 400). The Task `due_at` and the follow-up visit's `scheduled_date` / `scheduled_time` use them. Stored as `next_action_date` / `next_action_time` (returned as `HH:MM:SS`). |
+| POST | `/visits/<id>/submit` | Outcome. `next_action {type, note, date, time}`: for type `Task` or `Follow-up visit`, `date` and `time` (`HH:MM[:SS]`, site-local) are both required (no server default; missing or invalid → 400). The Task `due_at` and the follow-up visit's `scheduled_date` / `scheduled_time` use them. Stored as `next_action_date` / `next_action_time` (returned as `HH:MM:SS`). The rule is checked at submit only, so older visits saved without a time stay editable. Response adds `follow_up_skipped`: `null`, or `{conflicting_visit_id, conflicting_visit_type, conflicting_visit_status, blocked_specializations, plot_ref}` when the follow-up visit was skipped for a plot conflict (the Task is still created; submit stays 200). |
 | POST | `/visits/<id>/attachments` | Multipart evidence → Garage `s3://` + `{id, name, file, view_url, …}` |
 | GET | `/visits/<id>/attachments` | List evidence (`id` for view URL, `name` = file name, `file` = `s3://…`) |
 | GET | `/visits/<id>/attachments/<attachment_id>/view` | Stream evidence from Garage (`?download=1` forces download) |

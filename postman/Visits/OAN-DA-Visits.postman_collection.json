@@ -1457,7 +1457,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Submit returns 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Submit returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"follow_up_skipped is present (conflict or null)\", function () { pm.expect(pm.response.json().data).to.have.property(\"follow_up_skipped\"); });"
                 ]
               }
             }
@@ -1484,7 +1485,7 @@
               }
             },
             "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/submit",
-            "description": "Submit outcome → physical_status = Physical Visit Complete.\n\nnext_action.type: None | Follow-up visit | Task.\nFollow-up visit creates a Planned DA Visit; Task creates a DA Task.\nFor Task / Follow-up visit, next_action.date and next_action.time (HH:MM, site-local) are both required — no server default time; missing or invalid → 400. They set the Task due_at and the follow-up visit's scheduled_date / scheduled_time, and are returned as next_action_date / next_action_time.\n\nDependency: visit must be started (In progress) per doctype rules."
+            "description": "Submit outcome → physical_status = Physical Visit Complete.\n\nnext_action.type: None | Follow-up visit | Task.\nFollow-up visit creates a Planned DA Visit; Task creates a DA Task.\nFor Task / Follow-up visit, next_action.date and next_action.time (HH:MM, site-local) are both required — no server default time; missing or invalid → 400. They set the Task due_at and the follow-up visit's scheduled_date / scheduled_time, and are returned as next_action_date / next_action_time.\n\nResponse follow_up_skipped: null, or { conflicting_visit_id, conflicting_visit_type, conflicting_visit_status, blocked_specializations, plot_ref } when the follow-up visit was skipped because an open visit already covers that plot (the Task is still created; status stays 200).\n\nDependency: visit must be started (In progress) per doctype rules."
           },
           "response": []
         }
@@ -1506,12 +1507,20 @@
                   "const base = pm.environment.get(\"base_url\") || pm.collectionVariables.get(\"base_url\");",
                   "const user = pm.environment.get(\"user\") || pm.collectionVariables.get(\"user\");",
                   "const day = pm.environment.get(\"visit_date\") || pm.collectionVariables.get(\"visit_date\");",
+                  "const v = (k) => pm.environment.get(k) || pm.collectionVariables.get(k);",
                   "const body = {",
                   "  user,",
                   "  farmer_id: \"FRM-POSTMAN-CANCEL-\" + Date.now(),",
                   "  farmer_name: \"Cancel Postman Farmer\",",
-                  "  date: day,",
-                  "  time: \"16:00\",",
+                  "  scheduled_date: day,",
+                  "  scheduled_time: \"16:00\",",
+                  "  visit_type: \"Crop Survey\",",
+                  "  duration_min: 30,",
+                  "  plot_ref: \"CANCEL-PLOT-\" + Date.now(),",
+                  "  region_code: v(\"region_code\"),",
+                  "  zone_code: v(\"zone_code\"),",
+                  "  woreda_code: v(\"woreda_code\"),",
+                  "  kebele_code: v(\"kebele_code\"),",
                   "  purpose: \"Disposable cancel sample\",",
                   "  notify_farmer_sms: false,",
                   "  client_op_id: \"cancel-src-\" + Date.now()",
