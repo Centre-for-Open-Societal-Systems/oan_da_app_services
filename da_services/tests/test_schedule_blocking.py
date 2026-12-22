@@ -9,7 +9,6 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
 
 from da_services.api.v1 import visits as api
-from da_services.patches.v1_0.backfill_visit_plot_ref import backfill_plot_ref
 from da_services.services import visit_specializations as spec_svc
 from da_services.services import visits as svc
 from da_services.tests.fixtures import (
@@ -23,7 +22,6 @@ from da_services.tests.fixtures import (
 PLOT_A = "PLOT-BLOCK-A"
 PLOT_B = "PLOT-BLOCK-B"
 PLOT_C = "PLOT-BLOCK-C"
-TWO_PLOT_FARMER = "FARMER-BLOCK-002"
 
 
 class TestScheduleBlocking(IntegrationTestCase):
@@ -41,7 +39,7 @@ class TestScheduleBlocking(IntegrationTestCase):
 		cleanup_test_rows(
 			users=(self.user_crop, self.user_livestock, self.other_user),
 			da_ids=(self.da_crop, self.da_livestock),
-			farmer_ids=(self.farmer_id, TWO_PLOT_FARMER),
+			farmer_ids=(self.farmer_id,),
 		)
 
 		for email, da_id in (
@@ -66,7 +64,7 @@ class TestScheduleBlocking(IntegrationTestCase):
 		cleanup_test_rows(
 			users=(self.user_crop, self.user_livestock, self.other_user),
 			da_ids=(self.da_crop, self.da_livestock),
-			farmer_ids=(self.farmer_id, TWO_PLOT_FARMER),
+			farmer_ids=(self.farmer_id,),
 		)
 
 	def _plan(self, plot_ref: str = PLOT_A, visit_type: str = "Crop Survey", *, days: int = 1, **kwargs):
@@ -80,16 +78,14 @@ class TestScheduleBlocking(IntegrationTestCase):
 			**kwargs,
 		)
 
-	def _insert_visit(
-		self, status: str, specializations: list[str], plot_ref: str = PLOT_A, farmer_id: str | None = None
-	):
+	def _insert_visit(self, status: str, specializations: list[str], plot_ref: str = PLOT_A):
 		"""Insert a visit with a stored status; terminal statuses skip validation."""
 		visit = frappe.get_doc(
 			{
 				"doctype": "DA Visit",
 				"user": self.user_crop,
 				"da_id": self.da_crop,
-				"farmer_id": farmer_id or self.farmer_id,
+				"farmer_id": self.farmer_id,
 				"farmer_name": "Test Farmer",
 				"visit_type": "Services",
 				"physical_status": status,
@@ -252,20 +248,3 @@ class TestScheduleBlocking(IntegrationTestCase):
 		follow_up = frappe.get_doc("DA Visit", out["follow_up_visit"])
 		self.assertEqual(follow_up.plot_ref, PLOT_A)
 		self.assertEqual([r.specialization for r in follow_up.specializations], ["Services"])
-
-	# -- legacy plot_ref backfill ----------------------------------------------------
-
-	def test_backfill_fills_a_single_known_plot_and_then_blocks(self):
-		self._insert_visit("Physical Visit Complete", ["Crop Production"], plot_ref=PLOT_A)
-		legacy = self._insert_visit("Planned", ["Crop Production"], plot_ref="")
-		self.assertEqual(backfill_plot_ref([self.farmer_id]), (1, 0))
-		self.assertEqual(frappe.db.get_value("DA Visit", legacy.name, "plot_ref"), PLOT_A)
-		with self.assertRaises(spec_svc.VisitSchedulingConflict):
-			self._plan(PLOT_A, days=2)
-
-	def test_backfill_leaves_a_farmer_with_two_plots_empty(self):
-		for plot_ref in (PLOT_A, PLOT_B):
-			self._insert_visit("Physical Visit Complete", ["Crop Production"], plot_ref, TWO_PLOT_FARMER)
-		legacy = self._insert_visit("Planned", ["Crop Production"], "", TWO_PLOT_FARMER)
-		self.assertEqual(backfill_plot_ref([TWO_PLOT_FARMER]), (0, 1))
-		self.assertFalse(frappe.db.get_value("DA Visit", legacy.name, "plot_ref"))

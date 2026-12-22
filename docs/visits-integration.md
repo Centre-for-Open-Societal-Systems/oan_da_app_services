@@ -84,9 +84,8 @@ A follow-up visit created from a submitted outcome runs the same check; on a con
 follow-up Task is still created, the follow-up visit is skipped (logged in Error Log), and
 the submit response carries the conflict in `follow_up_skipped`.
 
-Open visits planned before `plot_ref` was required are backfilled by the
-`backfill_visit_plot_ref` patch only when the farmer's visits name exactly one plot. Visits
-that stay without a `plot_ref` do not block a new plan.
+Open visits planned before `plot_ref` was required have no `plot_ref` and do not block a
+new plan.
 
 ### Batch (same route)
 
