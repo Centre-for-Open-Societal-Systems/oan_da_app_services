@@ -38,6 +38,7 @@ from frappe import _
 
 from da_services.integrations.staff_api.auth import auth_and_csrf_headers
 from da_services.integrations.staff_api.transport import http_failure, staff_envelope
+from da_services.services import geo
 from da_services.services.utils import caller_credentials
 
 from .client import (
@@ -334,7 +335,14 @@ class HTTPFarmerRegistryClient(FarmerRegistryClient):
 		if not code_or_name:
 			return code_or_name
 		try:
-			name = frappe.db.get_value("DA Administrative Area", {"code": code_or_name}, "name_en")
+			name = next(
+				(
+					label
+					for doctype in ("DA Kebele", "DA Woreda", "DA Zone", "DA Region")
+					if (label := geo.display_name(doctype, code_or_name))
+				),
+				None,
+			)
 		except Exception:
 			# A lookup failure must not turn a farmer search into a 500. The
 			# registry can still filter on the code the caller sent.
@@ -505,7 +513,7 @@ class HTTPFarmerRegistryClient(FarmerRegistryClient):
 		"""Search the Farmer register.
 
 		The registry filters on whitelisted *_name fields, so DA codes are
-		translated to names through DA Administrative Area. kebele_name is not
+		translated to names through the geo masters (DA Kebele / Woreda / ...). kebele_name is not
 		yet whitelisted on the registry side, so Kebele is also applied here on
 		the returned rows.
 		"""

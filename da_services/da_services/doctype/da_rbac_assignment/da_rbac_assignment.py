@@ -26,10 +26,11 @@ AUDITED_FIELDS = (
 class DARBACAssignment(Document):
 	"""One role grant for one user, bounded by Region / Zone / Woreda and a date window.
 
-	Saving a row also attaches the role to the User so Frappe's own DocPerm checks agree
-	with ours, and keeps the User's DA Region / Zone / Woreda User Permissions in step with
-	the live scopes (services/rbac_user_permissions.py). The scope questions (which Woreda,
-	which DA) stay in utils.permissions. Every create, change and revocation is written to the audit log.
+	Saving a row also attaches the role to the User, for Frappe's DocPerm checks, and keeps
+	the User's DA Region / Zone / Woreda User Permissions in step with the live scopes
+	(services/rbac_user_permissions.py). Those User Permissions are the whole geography
+	scope: Frappe applies them through the geo Link fields, with no custom scope check.
+	Every create, change and revocation is written to the audit log.
 	"""
 
 	def validate(self):

@@ -12,7 +12,6 @@ from da_services.tests.fixtures import (
 	ET04_W01_GEO,
 	as_user,
 	cleanup_test_rows,
-	ensure_administrative_area,
 	ensure_da_user,
 	ensure_doctype_schema,
 	ensure_geo_masters,
@@ -34,13 +33,6 @@ ZONE_SUP = "zone-sup@da.local"  # Supervisor ET04-W01 (Z01)
 OTHER_DA = "DA-000009"
 OTHER = {"region": "ET04", "zone": "ET04-Z02", "woreda": "ET04-W09", "kebele": "ET04-W09-K01"}
 
-AREAS = [
-	("ET04", "Region", None),
-	("ET04-Z01", "Zone", "ET04"),
-	("ET04-W01", "Woreda", "ET04-Z01"),
-	("ET04-Z02", "Zone", "ET04"),
-	("ET04-W09", "Woreda", "ET04-Z02"),
-]
 USERS = (
 	DA1,
 	ZONE_EXEC,
@@ -90,8 +82,6 @@ class TestZoneScope(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		ensure_doctype_schema("DA Profile Change Request")
 		cleanup_test_rows(users=USERS, da_ids=DA_IDS, farmer_ids=("farmer-z-1",))
-		for code, level, parent in AREAS:
-			ensure_administrative_area(code, level, parent, code)
 		ensure_geo_masters()  # RBAC scopes link to DA Region / Zone / Woreda
 		_user(DA1, [C.ROLE_DA])
 		_user(ZONE_SUP, [C.ROLE_SUPERVISOR])

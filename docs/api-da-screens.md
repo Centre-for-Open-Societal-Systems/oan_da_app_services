@@ -46,7 +46,7 @@ Frontend nav (`NAV_GROUPS`), DA items in bold:
 | Performance | **/performance**, **/surveys** | DA, Supervisor, Executive (+ Admin on /surveys) |
 | Administration | /admin/users, /admin/reports, /admin/settings | Admin (reports: officers) |
 
-Approvals inbox (`/approvals`): `GET /approvals?status&reference_doctype&workflow_state&limit&start` lists the Open Frappe Workflow Actions of the caller's roles (Workflow Action fields, plus `owner_full_name`), for any doctype with a Workflow; the detail is `GET /approvals/{reference_doctype}/{reference_name}` (the document, the caller's available actions and its Workflow / remark history); Approve / Reject (one, or the checked ones) are `POST /approvals/action {update_action, reference_doctype, reference_name, remark}` and `POST /approvals/bulk_action {update_action, documents[], remark}` (Frappe `apply_workflow`) (see [workflow-actions-integration.md](workflow-actions-integration.md)).
+Approvals inbox (`/approvals`): `GET /approvals?status&reference_doctype&workflow_state&limit&start` lists the Open Frappe Workflow Actions of the caller's roles, and with `status=Completed` / `all` also the ones the caller completed (Administrator: every action) (Workflow Action fields, plus `owner_full_name`), for any doctype with a Workflow; the detail is `GET /approvals/{reference_doctype}/{reference_name}` (the document, the caller's available actions and its Workflow / remark history); Approve / Reject (one, or the checked ones) are `POST /approvals/action {update_action, reference_doctype, reference_name, remark}` and `POST /approvals/bulk_action {update_action, documents[], remark}` (Frappe `apply_workflow`) (see [workflow-actions-integration.md](workflow-actions-integration.md)).
 
 Routes without a nav item that the DA still uses: `/farmers/new`, `/farmers/{id}`, `/farmers/{id}/services`,
 `/visits` and `/visits/{id}` (planner, reached from the dashboard), `/visits/{id}/outcome`, `/assignments`
@@ -130,7 +130,7 @@ status (`On track` | `Watch` | `At risk`), search + advanced filters (Kebele / S
 
 | Element | API | Source |
 |---|---|---|
-| Woreda heading + KPI tiles + kebele table | `GET /dashboard/summary?from&to[&woreda&kebele&status&agents&q&limit&start]` | ours: scope + Administrative Area + Farmer Reference + agents + DA Visit + Grievance client |
+| Woreda heading + KPI tiles + kebele table | `GET /dashboard/summary?from&to[&woreda&kebele&status&agents&q&limit&start]` | ours: scope + geo masters + Farmer Reference + agents + DA Visit + Grievance client |
 | Status thresholds | server: `visit_pct >= 80` On track · `60–79` Watch · `< 60` At risk (same as FE `statusFor`) | derived from visit completion in range |
 | Avg data quality (interim) | `stats.data_quality` = round(mean of kebele `visit_pct`) | no dedicated quality DocType yet |
 | Filters | `kebele`, `status`, `agents` (exact count), `q`; apply to **kebeles only**; stats stay full-woreda | – |
@@ -381,7 +381,10 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Rule editing | `PATCH /beneficiaries/segments/{code}` (Supervisor/Admin) | ours |
 
 **Built so far** (Model Farmers > Packages): `GET` / `POST /beneficiary-segments` and
-`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType. Contract:
+`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType, and adding farmers with the
+segment's eligibility criteria confirmed (`POST /farmer-beneficiaries`). A segment gives its criteria as text or
+as one criteria document (multipart `file` on `POST` / `PATCH`, `criteria_document_name` on every row), opened with
+`GET /documents/{segment id}?registry=da-services`. Contract:
 [beneficiary-integration.md](beneficiary-integration.md).
 
 ### 2.12 My Teams (`/my-teams`)
@@ -479,7 +482,7 @@ directly → `Synced | Queued`. Only `Queued` and `Synced` are client-settable; 
 `Declined` is forced when consent is declined, and `Rejected` / `Conflict` are server-only. Supervisor/Admin create
 template `TemplateInput {name, type, open, close, languages[], targetFarmers, questions[] {prompt, type, options,
 required, translations?}, assignmentMode?, assignedUsers?, woreda?, region?, zone?, client_op_id?}`.
-The Woreda is resolved from `DA Administrative Area`, its Zone/Region are derived, and the target is checked
+The Woreda is resolved from `DA Woreda`, its Zone/Region are derived, and the target is checked
 against the creator's live RBAC assignment; supplied Region/Zone are consistency checks only. Deployments are
 Woreda-wide by default; `Selected` opens assignment marker Tasks for the listed User Links (FE supplies `assignedUsers`).
 
@@ -541,7 +544,7 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 | Change photo, education records, certificates, family members | `POST /profile/change-requests` JSON `{changes: [{section, action, changes[{property,old,new}]}], reason?, user_id}` (`user_id` required; multiple sections allowed). Family update/delete: `property: family` + `record_id` in old/new. Cert/photo: put `document_id` from `/profile/uploads` in `new`. → `Pending` → Desk Workflow/Approvals. Preview: `GET /profile/documents/{document_id}`. Pending/verified list: `GET /profile/certificates` | ours: DA Profile Change Request, DA Certificate |
 | Edit profile (Contact: mobile/telegram/email; Qualifications: specialisation; Identity: marital_status) | Same `POST /profile/change-requests` with required `user_id` (DA User.name), grouped `changes[{section, action, changes}]` (legacy single-section body still wraps). Multiple open PCRs may target the same field. → `Pending` → Desk Workflow/Approvals. Approve pushes **each** distinct section to the registry **before** `Approved` (`docs/da-registry-integration.md`). Location / reports_to not editable here (assignments). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
 | Open a registry file by document_id | `GET /documents/{document_id}?registry=da` (common; `registry` required); or `GET /profile/documents/{document_id}` (DA-owned) | DA Registry `get_documents` |
-| Open DA Services Garage evidence (e.g. broadcast) | `GET /documents/{document_id}?registry=da-services` → `{document_id, url, registry}` short-lived Garage URL | ours: DA Broadcast Attachment + **DA Storage Settings** |
+| Open DA Services Garage evidence (e.g. broadcast) | `GET /documents/{document_id}?registry=da-services` → `{document_id, url, registry}` short-lived Garage URL. `document_id` is a broadcast evidence id, or a Beneficiary Segment id for its criteria document | ours: DA Broadcast Attachment, Beneficiary Segment + **DA Storage Settings** |
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
 | Certificates | `GET /profile/certificates`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
 | Leave | `GET /profile/leave` → balances + history; `POST /profile/leave-requests {leave_type, from_date, to_date, reason, coverage}` | ours: DA Leave Balance, DA Leave Request (6.3) |
@@ -694,7 +697,7 @@ permission or an out-of-scope Link → 403.
   enum (Low, Medium, High, Critical); status values mirror the Grievance Service list above.
 - **DA Beneficiary Classification**: statuses Enrolled / Pending verification / Removed map to
   `active` + `review_state` + `previously_removed`; no change, document the mapping.
-- **Surveys**: parameter `type` enum, `translations`, `prefill`; one-response-per-farmer is enforced by a unique canonical `duplicate_guard_key` (cross-DA, 409). Declined responses do not reserve the farmer; new drafts are rejected (historical Draft rows remain readable/exported). Template scope comes from the `DA Administrative Area` hierarchy and a live RBAC assignment; client `region` / `zone` values are only consistency checks. Woreda-wide is the default; `Selected` opens marker Tasks for FE-supplied `assignedUsers`.
+- **Surveys**: parameter `type` enum, `translations`, `prefill`; one-response-per-farmer is enforced by a unique canonical `duplicate_guard_key` (cross-DA, 409). Declined responses do not reserve the farmer; new drafts are rejected (historical Draft rows remain readable/exported). Template scope comes from the geo master hierarchy (`DA Woreda` → `DA Zone` → `DA Region`) and a live RBAC assignment; client `region` / `zone` values are only consistency checks. Woreda-wide is the default; `Selected` opens marker Tasks for FE-supplied `assignedUsers`.
 - **KPI**: `DA KPI Record` fields per `ManualForm`; tier thresholds as a single settings doc.
 
 ## 4. Consolidated endpoint list (DA screens)

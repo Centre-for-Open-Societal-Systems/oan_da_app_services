@@ -22,7 +22,7 @@ own rules apply:
 
 | Query | Default | Notes |
 | --- | --- | --- |
-| `status` | `Open` | `Open`, `Completed` or `all`. Anything else is `400 VALIDATION_ERROR`. `Completed` / `all` only add rows for Administrator. |
+| `status` | `Open` | `Open`, `Completed` or `all`. Anything else is `400 VALIDATION_ERROR`. Administrator gets every action of that status. Anyone else gets the Open actions whose permitted roles they hold and, for `Completed` / `all`, the Completed actions they completed themselves (`completed_by` = the caller). |
 | `reference_doctype` | | Multi-select (comma-separated, JSON array or repeated): e.g. `DA Profile Change Request`. |
 | `workflow_state` | | Multi-select: values from each doctype's Workflow (PCR: `Pending`, `Approved`, `Rejected`, `Cancelled`; Broadcast: `Pending`, `Approved`, `Rejected`). |
 | `limit`, `start` | 50, 0 | `limit` at most 500. |

@@ -4,7 +4,7 @@ Farmer satisfaction / service quality / needs-assessment surveys (FR-09d, FSD 3.
 
 Supervisor or Admin publishes a template into a Woreda. The survey is available Woreda-wide by default, or the publisher may assign it to selected DAs in that Woreda. DAs list the surveys assigned to them and submit a completed response directly (online `Synced` or offline `Queued`); there is no saved-draft client state. Executive reads lists, results and the Excel export in Region.
 
-Publishing is scoped from authoritative master data, never from the request body: the server resolves the selected Woreda in `DA Administrative Area`, derives its parent Zone and Region, rejects an incomplete or mismatched hierarchy, and then checks the derived target against the caller's **active** RBAC assignment. A Region-only or Zone-only Supervisor may publish into a Woreda that falls inside that grant; a Supervisor whose grant expired, or who has no geographic assignment, cannot publish even though the Frappe role string is still attached.
+Publishing is scoped from authoritative master data, never from the request body: the server resolves the selected Woreda in `DA Woreda` (geo masters), derives its parent Zone and Region, rejects an incomplete or mismatched hierarchy, and then checks the derived target against the caller's **active** RBAC assignment. A Region-only or Zone-only Supervisor may publish into a Woreda that falls inside that grant; a Supervisor whose grant expired, or who has no geographic assignment, cannot publish even though the Frappe role string is still attached.
 
 Create = publish. There is no separate Deployment DocType, no Woreda approval state and no approval workflow in this slice. Woreda-wide availability is the default. Individual assignment is recorded with marker `DA Task` rows whose `generated_by_rule` is `survey.assignment:<template>`, so the existing task DocType remains the single per-DA assignment record; there is no separate assignment DocType or field.
 
@@ -33,7 +33,7 @@ Desk writes stay with System Manager / OAN Administrator. Runtime writes go thro
 | XLSX response export | Supervisor, Executive, Admin with a live officer assignment |
 | Surveys nav (`GET /me`) | DA, Supervisor, Executive, Admin |
 
-Scope stamps `region` / `zone` / `woreda` from the Woreda's authoritative `DA Administrative Area` hierarchy. A non-Admin creator must have an active Supervisor assignment covering the derived Woreda. Admin must pass `woreda` (and may pass `region` / `zone` as consistency checks); those codes must exist and match the hierarchy. List/detail for DAs is Role DocPerm + User Permissions (Woreda). `Selected` mode opens assignment marker Tasks for the FE-supplied `assignedUsers` (dashboard tracking); it does not add a second list filter. Response `da_id` is the collector DA-ID.
+Scope stamps `region` / `zone` / `woreda` from the Woreda's authoritative geo master chain (`DA Woreda` → `DA Zone` → `DA Region`). A non-Admin creator must have an active Supervisor assignment covering the derived Woreda. Admin must pass `woreda` (and may pass `region` / `zone` as consistency checks); those codes must exist and match the hierarchy. List/detail for DAs is Role DocPerm + User Permissions (Woreda). `Selected` mode opens assignment marker Tasks for the FE-supplied `assignedUsers` (dashboard tracking); it does not add a second list filter. Response `da_id` is the collector DA-ID.
 
 Dual-role precedence: a user with both DA and Supervisor/Executive roles is treated as the officer for response listing and export, but **only while the officer assignment is active**. When the officer grant is expired or missing, the DA rule applies (own collector rows) and export is denied. This matches `PRIMARY_ROLE_ORDER` in `GET /me` and the response query hook; it is never the union of both roles.
 
@@ -71,7 +71,7 @@ Implementation: `da_services/api/v1/surveys.py`, `da_services/services/surveys.p
 
 `GET /surveys/templates`, `GET /surveys` and `GET /surveys/{id}/responses` accept
 `region` / `zone` / `woreda` / `kebele` where listed above. The server resolves each
-selected code through `DA Administrative Area`, requires an active record at the right
+selected code through the geo masters (`DA Region` / `DA Zone` / `DA Woreda` / `DA Kebele`), requires an active record at the right
 level, and rejects unknown, inactive or out-of-scope selections with **400** / **403**.
 A filter always narrows the caller's scope; it never widens it or returns unrelated rows.
 Survey responses store display names for Region / Zone / Woreda / Kebele, so a Kebele
@@ -118,7 +118,7 @@ Matches the Create Template modal (`TemplateInput`):
 | `languages` | yes | subset of English, Amharic, Afaan Oromoo |
 | `targetFarmers` | yes | integer ≥ 1 (farmers per DA) |
 | `questions` | yes | ≥ 1; each `prompt`, `type` (rating\|single\|multi\|text), `options` (comma string or list; ≥ 2 for choice types), `required`, optional `translations` object keyed by non-English language |
-| `woreda` | Supervisor / Admin | required unless the creator has exactly one active Woreda scope. Resolved from `DA Administrative Area`; the server derives Zone and Region. |
+| `woreda` | Supervisor / Admin | required unless the creator has exactly one active Woreda scope. Resolved from `DA Woreda`; the server derives Zone and Region. |
 | `assignmentMode` | no | `Woreda` (default) or `Selected`. |
 | `assignedUsers` | when `Selected` | Non-empty Frappe User Link list (emails). FE must send users; `da_id` on marker Tasks comes from `fetch_from: user.username` when set. Duplicates are removed. |
 | `region`, `zone` | no | optional consistency checks for Admin (Supervisor values are derived). A code that does not exist or does not match the Woreda hierarchy is rejected with 400. |

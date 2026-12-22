@@ -1,7 +1,8 @@
 """Make a user's User Permissions on some doctypes match a wanted set.
 
 Shared by services/rbac_user_permissions.py (DA Region / Zone / Woreda, and the
-"Not Assigned" DA Kebele) and services/kebele_user_permissions.py (every other DA Kebele).
+"Not Assigned" DA Kebele), services/kebele_user_permissions.py (every other DA Kebele) and
+services/hierarchy_user_permissions.py (User, from the DA Hierarchy tree).
 Each caller owns the User Permissions of its own ``allow`` doctypes and values: one that
 is not in the wanted set is removed.
 """

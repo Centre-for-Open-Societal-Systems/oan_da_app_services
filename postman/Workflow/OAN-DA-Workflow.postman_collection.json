@@ -213,7 +213,7 @@
           "response": []
         },
         {
-          "name": "1.3 All statuses (Administrator)",
+          "name": "1.3 All statuses (Administrator: everything; others: Open + completed by me)",
           "request": {
             "method": "GET",
             "header": [
@@ -227,7 +227,7 @@
               }
             ],
             "url": "{{base_url}}/api/v1/da-services/approvals?status=all",
-            "description": "status: Open (default), Completed or all. Frappe's Workflow Action rule shows a non-Administrator only Open actions of their roles, so Completed and all add rows for Administrator only."
+            "description": "status: Open (default), Completed or all. Administrator gets every action of that status. Anyone else gets the Open actions whose permitted roles they hold, and, for Completed / all, the Completed actions they completed themselves (completed_by = the caller)."
           },
           "event": [
             {
@@ -247,6 +247,52 @@
                   "  });",
                   "});",
                   "if ((body.data || []).length) { pm.collectionVariables.set(\"workflow_action_id\", body.data[0].name); }"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "1.3b Completed by me",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/approvals?status=Completed",
+            "description": "The Completed Workflow Actions the caller completed (completed_by = the caller); Administrator gets every Completed action. Empty until the caller has approved or rejected something."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"data is a list with meta.total\", function () {",
+                  "  pm.expect(body.data).to.be.an(\"array\");",
+                  "  pm.expect(body.meta.total).to.be.a(\"number\");",
+                  "});",
+                  "pm.test(\"items carry only the Workflow Action fields\", function () {",
+                  "  (body.data || []).forEach(function (i) {",
+                  "    pm.expect(i).to.have.all.keys(\"name\", \"reference_doctype\", \"reference_name\", \"workflow_state\", \"status\", \"user\", \"completed_by\", \"completed_by_role\", \"owner\", \"owner_full_name\", \"creation\", \"modified\");",
+                  "  });",
+                  "});",
+                  "pm.test(\"every row is Completed and has completed_by\", function () {",
+                  "  (body.data || []).forEach(function (i) {",
+                  "    pm.expect(i.status).to.eql(\"Completed\");",
+                  "    pm.expect(i.completed_by).to.be.a(\"string\").and.not.empty;",
+                  "  });",
+                  "});"
                 ]
               }
             }

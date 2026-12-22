@@ -20,6 +20,8 @@ from da_services.tests.fixtures import (
 	ensure_da_user,
 	insert_kebele_assignment,
 	schedule_fields,
+	ensure_geo_masters,
+	insert_kebele_assignment,
 )
 
 
@@ -41,37 +43,13 @@ class TestCrossDAVisitVisibility(IntegrationTestCase):
 		"""Set up test data."""
 		frappe.set_user("Administrator")
 
-		k_rows = frappe.get_all(
-			"DA Kebele",
-			filters={"is_active": 1},
-			fields=["name", "woreda"],
-			order_by="name asc",
-			limit=20,
-		)
-		self.woreda = k_rows[0].woreda
-		same = [r.name for r in k_rows if r.woreda == self.woreda]
-		other = [r.name for r in k_rows if r.woreda != self.woreda]
-		if len(same) < 2 or not other:
-			# Fall back: pull an extra kebele from the same / other woreda.
-			same = frappe.get_all(
-				"DA Kebele",
-				filters={"woreda": self.woreda, "is_active": 1},
-				pluck="name",
-				order_by="name asc",
-				limit=2,
-			)
-			other = frappe.get_all(
-				"DA Kebele",
-				filters={"woreda": ("!=", self.woreda), "is_active": 1},
-				pluck="name",
-				order_by="name asc",
-				limit=1,
-			)
-		self.kebele_a = same[0]
-		self.kebele_b = other[0]
-		self.region = frappe.db.get_value(
-			"DA Zone", frappe.db.get_value("DA Woreda", self.woreda, "zone"), "region"
-		)
+		# The fixture geography, not whatever the site holds: test_geo_master_sync empties the
+		# geo masters, and a site's real rows need not have two Kebeles in one Woreda.
+		ensure_geo_masters()
+		self.woreda = "ET04-W01"
+		self.kebele_a = "ET04-W01-K01"  # DA1 and DA2
+		self.kebele_b = "ET03-W02-K01"  # DA3: another Woreda
+		self.region = "ET04"
 
 		self.da1 = "DA-VIS-001"
 		self.da2 = "DA-VIS-002"

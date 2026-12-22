@@ -14,7 +14,6 @@ from __future__ import annotations
 import frappe
 from frappe import _
 
-from da_services.da_services.doctype.da_administrative_area.da_administrative_area import ancestors_of
 from da_services.integrations.da_registry.client import DARegistryUnavailable, get_client
 from da_services.integrations.da_registry.schemas import DAReference
 from da_services.services import constants as C
