@@ -7,9 +7,13 @@ Backend contract: [attendance-punches-integration.md](attendance-punches-integra
 
 1. SSO login → Bearer token for the signed-in user (DA, Supervisor, or Executive).
 2. On screen load: `GET /api/v1/da-services/attendance-punches/today`.
-3. Show the button from `data.next_action` (`"Punch In"` or `"Punch Out"`).
+3. Show the button from `data.next_action`: `"Punch In"`, then `"Punch Out"`, then `null`. When it is `null`
+   the day is complete, so hide the button or show a disabled "Day complete" state.
 4. On tap: `POST /api/v1/da-services/attendance-punches` with device date/time, optional geo, optional lat/lng.
-5. Refresh from GET today to update the button (`next_action` flips after each successful punch).
+5. Refresh from GET today to update the button.
+
+One Punch In and one Punch Out per day. The backend refuses a second punch of either kind and a Punch Out
+without that day's Punch In (see [POST errors](#post)).
 
 After midnight (site date), GET returns `next_action: "Punch In"` with null id/date/time even if yesterday ended on Punch In.
 
@@ -25,7 +29,7 @@ After midnight (site date), GET returns `next_action: "Punch In"` with null id/d
 
 | UI | API | Notes |
 | --- | --- | --- |
-| Punch In / Punch Out button | `action` (POST) / `next_action` (GET) | `"Punch In"` or `"Punch Out"` |
+| Punch In / Punch Out button | `action` (POST) / `next_action` (GET) | `"Punch In"` or `"Punch Out"`; GET `null` = day complete |
 | Device date | `punched_date` | Required `YYYY-MM-DD` |
 | Device time | `punched_time` | Required `HH:MM:SS` (also the GPS capture time) |
 | GPS | `lat`, `lng` | Optional; stored as `gps_lat` / `gps_lng` |
@@ -42,8 +46,8 @@ After midnight (site date), GET returns `next_action: "Punch In"` with null id/d
 | Agent | `user_name` | From `User.full_name` (not the IAM user id) |
 | Kebele | `kebele` | Link id; FE maps to display name |
 | Status | `status` | `"Checked In"` when a Punch In exists that day |
-| Check-in | `check_in` | Earliest Punch In `HH:MM:SS` |
-| Check-out | `check_out` | Latest Punch Out; `null` if still open |
+| Check-in | `check_in` | The day's Punch In `HH:MM:SS` |
+| Check-out | `check_out` | The day's Punch Out; `null` if still open |
 | Hours | `hours_logged` | `checkout − checkin` as `Nh Mm`; `null` until check-out |
 
 ## GET today shape
@@ -58,6 +62,7 @@ After midnight (site date), GET returns `next_action: "Punch In"` with null id/d
 ```
 
 When none today: `next_action` is `"Punch In"` and `id` / `punched_date` / `punched_time` are `null`.
+After today's Punch Out: `next_action` is `null` and `id` / `punched_date` / `punched_time` are the Punch Out's.
 
 ## GET list shape
 
@@ -81,13 +86,24 @@ When none today: `next_action` is `"Punch In"` and `id` / `punched_date` / `punc
 
 Success is message-only (`"Attendance punch recorded"`); no punch object in `data`. Re-fetch GET today for button state.
 
+Errors (show `message`; nothing is stored):
+
+| Case | Status / `code` |
+| --- | --- |
+| Already punched in that day | 409 `DUPLICATE_ENTRY` |
+| Already punched out that day | 409 `DUPLICATE_ENTRY` |
+| Punch Out without that day's Punch In | 400 `VALIDATION_ERROR` |
+| Punch Out time earlier than the Punch In time | 400 `VALIDATION_ERROR` |
+
+A 409 after a double tap means the first tap was recorded: re-fetch GET today instead of retrying.
+
 ## Role geo expectations
 
 Send the signed-in user's assigned geo when available (from `/me` / kebele assignment). User Permissions reject out-of-scope Links on create. List scope is the same Frappe User Permissions — do not hard-filter “my punches only” in the client beyond optional query args.
 
 ## Do not
 
-- Do not rely on the backend to refuse a second Punch In without Punch Out (POST does not enforce alternation).
+- Do not show a Punch button when GET today returns `next_action: null`.
 - Do not send `punched_at`, `accuracy_m`, or `captured_at`.
 - Do not invent geo codes; use Desk master names the app already loaded for that user.
 - Do not expect roster / not-checked-in rows from `GET /attendance-punches`.

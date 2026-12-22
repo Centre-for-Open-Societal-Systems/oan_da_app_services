@@ -3,7 +3,8 @@
 GET today returns next_action for the FE button. POST stores the event only.
 GET list returns one attendance row per punched_date for a required ``user``.
 GET list with ``export=xlsx`` returns those same daily rows (all of them) as a workbook.
-Role DocPerm + Link/reqd meta own access and field rules. No punch-sequence enforcement on create.
+Role DocPerm + Link/reqd meta own access and field rules. The DocType controller enforces one
+Punch In and one Punch Out per user and punched_date; next_action is null once both exist.
 """
 
 from __future__ import annotations
@@ -41,7 +42,8 @@ EXPORT_COLUMNS = (
 
 
 def get_today_latest() -> dict:
-	"""Today's latest punch for the session user, plus next_action for the FE button."""
+	"""Today's latest punch for the session user, plus next_action for the FE button
+	(Punch In → Punch Out → None once the day is complete)."""
 	rows = frappe.get_list(
 		DOCTYPE,
 		filters={"user": frappe.session.user, "punched_date": getdate()},
@@ -61,7 +63,7 @@ def get_today_latest() -> dict:
 	if row.get("punched_time") not in (None, ""):
 		punched_time = get_time(row.punched_time).strftime("%H:%M:%S")
 	return {
-		"next_action": "Punch Out" if row.get("action") == "Punch In" else "Punch In",
+		"next_action": "Punch Out" if row.get("action") == "Punch In" else None,
 		"id": row.get("name"),
 		"punched_date": str(getdate(row.punched_date)) if row.get("punched_date") else None,
 		"punched_time": punched_time,

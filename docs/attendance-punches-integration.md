@@ -30,7 +30,20 @@ Frontend guide: [attendance-punches-frontend.md](attendance-punches-frontend.md)
 
 Date and time are separate columns so `punched_date` can be indexed and used for future table partitioning. Punch time is the GPS capture time (no separate accuracy / captured_at fields).
 
-Autoname: `DA-ATP-{YYYY}-{#######}`. Frappe Link validation rejects unknown geo IDs. Geo Links honour User Permissions when a value is sent. No Python punch-sequence checks on create.
+Autoname: `DA-ATP-{YYYY}-{#######}`. Frappe Link validation rejects unknown geo IDs. Geo Links honour User Permissions when a value is sent.
+
+One punch of each kind per day. The DocType controller (`validate`, on insert only) enforces these rules
+per `user` and `punched_date`. Because of that, they apply equally to Desk, `/api/resource` and the v1 API:
+
+1. At most one `Punch In`.
+2. At most one `Punch Out`.
+3. A `Punch Out` needs that day's `Punch In`.
+4. The `Punch Out` `punched_time` must not be earlier than the `Punch In` `punched_time`.
+
+A rejected punch inserts nothing. The same-day lookup covers every punch of that user, not only the
+ones the caller can see. A composite unique index on `(user, punched_date, action)`
+(`unique_user_punched_date_action_key`) catches concurrent double taps; they get the same
+409 as a sequential duplicate. Shifts that cross midnight are out of scope: each `punched_date` stands alone.
 
 ## Routes
 
@@ -49,7 +62,8 @@ Always returns an object:
 }
 ```
 
-- `next_action`: `"Punch In"` when none today or last action was Punch Out; `"Punch Out"` when last was Punch In.
+- `next_action`: `"Punch In"` when none today; `"Punch Out"` after today's Punch In; `null` after
+  today's Punch Out (day complete; `id` / `punched_date` / `punched_time` are the Punch Out's).
 - Ordered by `punched_date desc, punched_time desc, creation desc`, limit 1.
 - When none: `id` / `punched_date` / `punched_time` are `null`.
 
@@ -70,8 +84,8 @@ Query (map to `frappe.get_list` filters only):
 
 Pairing:
 
-- `check_in` = earliest `Punch In` that day
-- `check_out` = latest `Punch Out` that day
+- `check_in` = the day's `Punch In`
+- `check_out` = the day's `Punch Out`
 - `hours_logged` = check-out − check-in as `Nh Mm` when both exist; otherwise `null`
 - `status` = `"Checked In"` when `check_in` is set
 - `user_name` from `User.full_name`; `kebele` is the Link id (FE resolves the display name)
@@ -123,13 +137,13 @@ Body:
 
 - `user` / `da_id` are not accepted from the body for identity; they come from the session.
 - All geo Links and `lat` / `lng` are optional.
-- Multiple punches the same day are allowed. Alternation is hinted via GET `next_action` only.
+- One `Punch In` and one `Punch Out` per `punched_date` (see [DocType](#doctype)). Errors are listed below.
 
 ## My Team check-in / check-out (`GET /api/v1/da-services/agents/my-team`)
 
 Each agent on the returned page also carries `check_in` / `check_out` for the **site day**
-(no date parameter): `check_in` is the earliest `Punch In` today and `check_out` the latest
-`Punch Out` today, formatted `HH:MM:SS`, joined on the punch's `user` Link (the agent's
+(no date parameter): `check_in` is today's `Punch In` and `check_out` today's
+`Punch Out`, formatted `HH:MM:SS`, joined on the punch's `user` Link (the agent's
 `user`); both are `null` when the DA has not punched today or has no bound User. Punches are
 read with one `frappe.get_list` for the page, so `DA Attendance Punch` Role DocPerm + User
 Permissions decide which punches a caller sees; an unseen punch reads as no punch (`null`).
@@ -142,12 +156,16 @@ Permissions decide which punches a caller sees; an unseen punch reads as no punc
 | No `User.username` | Frappe mandatory / fetch_from failure on `da_id` |
 | Missing `action` / `punched_date` / `punched_time` or bad Link | Frappe DocType meta validation |
 | Out-of-grant list filter | Empty `data` page (not a service-layer 403) |
+| Second `Punch In` the same day | 409 `DUPLICATE_ENTRY`: `You have already punched in on {punched_date}.` |
+| Second `Punch Out` the same day | 409 `DUPLICATE_ENTRY`: `You have already punched out on {punched_date}.` |
+| `Punch Out` with no `Punch In` that day | 400 `VALIDATION_ERROR`: `Punch In is required before Punch Out.` |
+| `Punch Out` time before the `Punch In` time | 400 `VALIDATION_ERROR`: `Punch Out time cannot be earlier than Punch In time.` |
 
 ## Out of scope (v1)
 
 - Team roster / “Not checked in” agents with zero punches
 - Summary cards (checked-in vs not-checked-in counts)
-- Punch-in/out alternation enforcement on POST
+- Shifts that cross midnight; admin correction of a day's punches
 - Yesterday open punch auto-close
 - Registry geo fill
 - DB partition DDL (ops may partition on `punched_date` later)

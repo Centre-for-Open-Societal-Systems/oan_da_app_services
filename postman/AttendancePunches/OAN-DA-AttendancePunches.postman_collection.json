@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "oan-da-attendance-punches",
     "name": "OAN DA Attendance Punches",
-    "description": "Punch-in / punch-out and daily attendance list for DA, Supervisor, and Executive.\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login\n2. GET today → use data.next_action for the button\n3. POST punch with action, punched_date, punched_time; optional geo Links and lat/lng\n4. GET list → daily rows with user_name, kebele, check_in/out, hours_logged (kebele display name is FE)\n\n## Auth\nSSO Login → Bearer. Native DocType — no staff CSRF.\nAccess = Role DocPerm + User Permissions on DA Attendance Punch (no require_roles in handlers).\n\n## Notes\n- user stamped from session; da_id via fetch_from User.username\n- region / zone / woreda / kebele all optional Links\n- lat / lng optional → gps_lat / gps_lng (punch time is capture time)\n- GET today always returns {next_action, id, punched_date, punched_time}\n- GET list returns one row per user per punched_date (punch-derived only); date filter is from_date+to_date only\n- POST returns message only (no punch payload)\n- No punch-sequence enforcement on POST",
+    "description": "Punch-in / punch-out and daily attendance list for DA, Supervisor, and Executive.\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login\n2. GET today → use data.next_action for the button\n3. POST punch with action, punched_date, punched_time; optional geo Links and lat/lng\n4. GET list → daily rows with user_name, kebele, check_in/out, hours_logged (kebele display name is FE)\n\n## Auth\nSSO Login → Bearer. Native DocType — no staff CSRF.\nAccess = Role DocPerm + User Permissions on DA Attendance Punch (no require_roles in handlers).\n\n## Notes\n- user stamped from session; da_id via fetch_from User.username\n- region / zone / woreda / kebele all optional Links\n- lat / lng optional → gps_lat / gps_lng (punch time is capture time)\n- GET today always returns {next_action, id, punched_date, punched_time}\n- GET list returns one row per user per punched_date (punch-derived only); date filter is from_date+to_date only\n- POST returns message only (no punch payload)\n- One Punch In and one Punch Out per user per punched_date: a duplicate → 409 DUPLICATE_ENTRY; Punch Out without that day's Punch In or earlier than it → 400\n- GET today next_action: Punch In → Punch Out → null (day complete)",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -91,8 +91,8 @@
                   "const body = pm.response.json() || {};",
                   "pm.test(\"envelope has data object\", function () { pm.expect(body.data).to.be.an(\"object\"); });",
                   "const data = body.data || {};",
-                  "pm.test(\"next_action is Punch In or Punch Out\", function () {",
-                  "  pm.expect([\"Punch In\", \"Punch Out\"]).to.include(data.next_action);",
+                  "pm.test(\"next_action is Punch In, Punch Out or null (day complete)\", function () {",
+                  "  pm.expect([\"Punch In\", \"Punch Out\", null]).to.include(data.next_action);",
                   "});",
                   "if (data.next_action) { pm.collectionVariables.set(\"next_action\", data.next_action); pm.environment.set(\"next_action\", data.next_action); }",
                   "if (data.id) { pm.collectionVariables.set(\"punch_id\", data.id); pm.environment.set(\"punch_id\", data.id); }"
@@ -104,7 +104,7 @@
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
             "url": "{{base_url}}/api/v1/da-services/attendance-punches/today",
-            "description": "Always returns {next_action, id, punched_date, punched_time}. Null id/date/time when none today."
+            "description": "Always returns {next_action, id, punched_date, punched_time}. Null id/date/time when none today. next_action is null after today's Punch Out (day complete)."
           }
         }
       ]
@@ -295,7 +295,55 @@
     },
     {
       "name": "3. Create punch",
+      "description": "Run in order on a day with no punches yet for the signed-in user: Out without In (400), In (201), In again (409), Out (201), Out again (409), then GET today (next_action null).",
       "item": [
+        {
+          "name": "POST Punch Out without Punch In (400)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date();",
+                  "const pad = (n) => String(n).padStart(2, \"0\");",
+                  "const date = d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate());",
+                  "const time = pad(d.getHours()) + \":\" + pad(d.getMinutes()) + \":\" + pad(d.getSeconds());",
+                  "pm.collectionVariables.set(\"punched_date\", date);",
+                  "pm.collectionVariables.set(\"punched_time\", time);",
+                  "pm.environment.set(\"punched_date\", date);",
+                  "pm.environment.set(\"punched_time\", time);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Punch Out without Punch In returns 400\", function () { pm.response.to.have.status(400); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"code is VALIDATION_ERROR\", function () { pm.expect(body.code).to.eql(\"VALIDATION_ERROR\"); });",
+                  "pm.test(\"message asks for Punch In first\", function () { pm.expect(body.message).to.include(\"Punch In is required before Punch Out\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"Punch Out\",\n  \"punched_date\": \"{{punched_date}}\",\n  \"punched_time\": \"{{punched_time}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches",
+            "description": "Denial: a Punch Out needs that day's Punch In. Run before POST Punch In on a day with no punches. Nothing is stored."
+          }
+        },
         {
           "name": "POST Punch In",
           "event": [
@@ -344,6 +392,37 @@
           }
         },
         {
+          "name": "POST Punch In again (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"second Punch In returns 409\", function () { pm.response.to.have.status(409); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"code is DUPLICATE_ENTRY\", function () { pm.expect(body.code).to.eql(\"DUPLICATE_ENTRY\"); });",
+                  "pm.test(\"message says already punched in\", function () { pm.expect(body.message).to.include(\"already punched in\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"Punch In\",\n  \"punched_date\": \"{{punched_date}}\",\n  \"punched_time\": \"{{punched_time}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches",
+            "description": "Denial: one Punch In per day. Reuses the date/time of POST Punch In. Nothing is stored."
+          }
+        },
+        {
           "name": "POST Punch Out",
           "event": [
             {
@@ -387,6 +466,60 @@
             },
             "url": "{{base_url}}/api/v1/da-services/attendance-punches",
             "description": "Create Punch Out. Example omits kebele."
+          }
+        },
+        {
+          "name": "POST Punch Out again (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"second Punch Out returns 409\", function () { pm.response.to.have.status(409); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"code is DUPLICATE_ENTRY\", function () { pm.expect(body.code).to.eql(\"DUPLICATE_ENTRY\"); });",
+                  "pm.test(\"message says already punched out\", function () { pm.expect(body.message).to.include(\"already punched out\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"Punch Out\",\n  \"punched_date\": \"{{punched_date}}\",\n  \"punched_time\": \"{{punched_time}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches",
+            "description": "Denial: one Punch Out per day. Reuses the date/time of POST Punch Out. Nothing is stored."
+          }
+        },
+        {
+          "name": "GET today after both (day complete)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"GET today returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"next_action is null after Punch In and Punch Out\", function () { pm.expect(data.next_action).to.be.null; });",
+                  "pm.test(\"latest punch is still returned\", function () { pm.expect(data.id).to.be.a(\"string\"); pm.expect(data.punched_time).to.be.a(\"string\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches/today",
+            "description": "After today's Punch In and Punch Out, next_action is null; id/date/time are the Punch Out's."
           }
         }
       ]

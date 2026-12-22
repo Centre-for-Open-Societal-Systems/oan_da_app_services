@@ -548,7 +548,7 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
 | Certificates | `GET /profile/certificates`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
 | Leave | `GET /profile/leave` → balances + history; `POST /profile/leave-requests {leave_type, from_date, to_date, reason, coverage}` | ours: DA Leave Balance, DA Leave Request (6.3) |
-| Attendance punch | `GET /attendance-punches/today` → `{next_action, id, punched_date, punched_time}`; `POST /attendance-punches {action, punched_date, punched_time, region?, zone?, woreda?, kebele?, lat?, lng?}` message-only; `GET /attendance-punches?user=&from_date=&to_date=` → daily rows with `user_name`, `kebele`, `check_in`/`check_out`, `hours_logged` | ours: DA Attendance Punch |
+| Attendance punch | `GET /attendance-punches/today` → `{next_action, id, punched_date, punched_time}` (`next_action` `null` once the day is complete); `POST /attendance-punches {action, punched_date, punched_time, region?, zone?, woreda?, kebele?, lat?, lng?}` message-only, one Punch In + one Punch Out per day (duplicate → 409, Out without In or before In → 400); `GET /attendance-punches?user=&from_date=&to_date=` → daily rows with `user_name`, `kebele`, `check_in`/`check_out`, `hours_logged` | ours: DA Attendance Punch |
 
 Use Desk **Workflow / Approvals** for profile change decisions (`GET /approvals`,
 `POST /approvals/action`, `docs/workflow-actions-integration.md`). PCR statuses are
@@ -558,7 +558,9 @@ close / bulk-decide / sync-local are removed; Approve syncs to the DA Registry b
 ### Attendance punches
 
 DA / Supervisor / Executive punch-in and punch-out. One `DA Attendance Punch` row per action.
-GET today returns `next_action` for the button; POST does not enforce alternation (message-only response).
+GET today returns `next_action` for the button (`Punch In` → `Punch Out` → `null` when the day is complete).
+POST (message-only response) allows one Punch In and one Punch Out per user per `punched_date`: a second punch of
+either kind → 409 `DUPLICATE_ENTRY`; a Punch Out without that day's Punch In, or earlier than it → 400.
 GET list returns one daily row per user with punches (`user_name` + hours; kebele id only); no zero-punch roster.
 Contract: [attendance-punches-integration.md](attendance-punches-integration.md),
 [attendance-punches-frontend.md](attendance-punches-frontend.md).
@@ -566,7 +568,7 @@ Postman: `postman/AttendancePunches/`.
 
 | Element | API | Source |
 |---|---|---|
-| Today status / button | `GET /attendance-punches/today` → `next_action` | ours |
+| Today status / button | `GET /attendance-punches/today` → `next_action` (`null` = day complete) | ours |
 | Punch In / Punch Out | `POST /attendance-punches {action, punched_date, punched_time, geo?, lat?, lng?}` | ours |
 | Team / self attendance list | `GET /attendance-punches?user=` (required) + `from_date`+`to_date` (omit both → today) + optional geo/`da_id` → `{user_name, kebele, status, check_in, check_out, hours_logged}` | ours |
 | Export attendance sheet | `GET /attendance-punches?user=` (required, single agent) + `export=xlsx` (only value; `pdf`/`csv` → 400) + same `from_date`+`to_date`/geo/`da_id` filters, `limit`/`start` ignored → Excel download of all filtered daily rows (headers-only when no punches) | ours: DA Attendance Punch |
