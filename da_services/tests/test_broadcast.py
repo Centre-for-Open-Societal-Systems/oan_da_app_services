@@ -760,6 +760,68 @@ class TestBroadcast(IntegrationTestCase):
 		# The bell has it, so a failed SMS does not make the row Failed.
 		self.assertEqual(self._log("Log both")[1][DA_W01].status, "Sent")
 
+	def _queue_by_channel(self, **message):
+		"""OAN Messaging: an SMS name, or for Telegram by phone one name per phone."""
+		if message.get("channel") == "Telegram":
+			return [f"OAN-TG-{i}" for i, _ in enumerate(message["recipient"])]
+		return "OAN-MSG-1"
+
+	def test_delivery_log_follows_telegram(self):
+		with (
+			patch.object(svc, "sms_enabled", return_value=True),
+			patch.object(delivery, "queue_sms", side_effect=self._queue_by_channel) as queue_sms,
+			as_user(COMMS_NATIONAL),
+		):
+			self._send(title="Log telegram", region="ET04", channels=["telegram"])
+			self._send(title="Log in-app telegram", woreda="ET04-W01", channels=["in_app", "telegram"])
+		telegram_calls = [c.kwargs for c in queue_sms.call_args_list]
+		self.assertTrue(all((c["channel"], c["by"]) == ("Telegram", "phone") for c in telegram_calls))
+		self.assertIn(MOBILE_W01, telegram_calls[0]["recipient"])
+
+		name, log = self._log("Log telegram")
+		w01, w02 = log[DA_W01], log[DA_W02]
+		# Telegram alone: no SMS / In-App state; W02 has no phone to look a chat up by.
+		self.assertEqual(
+			(w01.status, w01.telegram_status, w02.status, w02.telegram_status), ("", "Queued", "", "Not sent")
+		)
+		self.assertTrue(w01.telegram_message.startswith("OAN-TG-"))
+		self.assertEqual(str(w01.sent_date), today())
+		self.assertEqual(frappe.db.get_value("DA Broadcast", name, "delivery_status"), "Completed")
+		self.assertEqual([r.title for r in self._rows(DA_W01)], ["Log in-app telegram"])  # only In-App rings
+
+		both = self._log("Log in-app telegram")[1][DA_W01]
+		self.assertEqual((both.status, both.telegram_status), ("Sent", "Queued"))
+
+		message = frappe.get_doc(
+			{
+				"doctype": "OAN Message",
+				"channel": "Telegram",
+				"recipient": "100200300",
+				"text": "x",
+				"purpose": "broadcast",
+				"status": "Sent",
+				"source_reference": f"{name}:telegram",
+				"reference_doctype": "DA Broadcast",
+				"reference_name": name,
+				"event": svc.BROADCAST_SENT,
+			}
+		).insert(ignore_permissions=True, ignore_links=True)
+		self.addCleanup(frappe.db.delete, "OAN Message", {"name": message.name})
+		frappe.db.set_value(delivery.AGENT_LOG, w01.name, "telegram_message", message.name)
+		delivery.sync_sms_status()
+		row = self._log("Log telegram")[1][DA_W01]
+		self.assertEqual((row.status, row.telegram_status), ("", "Sent"))
+
+	def test_telegram_is_refused_when_it_cannot_be_sent(self):
+		with patch.object(delivery, "queue_sms") as queue_sms, as_user(COMMS_NATIONAL):
+			with patch.object(svc, "sms_enabled", side_effect=lambda channel: channel == "SMS"):
+				with self.assertRaises(frappe.ValidationError):
+					self._send(title="tg off", woreda="ET04-W01", channels=["telegram"])
+			with patch.object(svc, "sms_enabled", return_value=True):
+				with self.assertRaises(frappe.ValidationError):
+					self._send(title="tg long", body="x" * 4097, woreda="ET04-W01", channels=["telegram"])
+		queue_sms.assert_not_called()
+
 	def test_delivery_log_is_not_open_to_the_recipients(self):
 		meta = frappe.get_meta("DA Broadcast")
 		level = meta.get_field("delivery_log").permlevel
@@ -797,14 +859,12 @@ class TestBroadcast(IntegrationTestCase):
 			frappe.db.count("DA Broadcast", {"title": ("in", ("sms off", "sms long")), "owner": ctx}), 0
 		)
 
-	def test_farmers_telegram_and_unknown_channels_are_refused(self):
-		"""Telegram has no chat id to send to, and a broadcast does not reach farmers."""
+	def test_farmers_in_app_and_unknown_channels_are_refused(self):
+		"""Farmers have no bell, and only the known channels go out."""
 		ctx = COMMS_NATIONAL
 		for refused in (
 			{"recipient_group": "Farmers"},
 			{"recipient_group": "Everyone"},
-			{"channels": ["telegram"]},
-			{"channels": ["in_app", "telegram"]},
 			{"channels": ["pigeon"]},
 			{"channels": "in_app"},
 		):

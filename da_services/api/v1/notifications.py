@@ -141,7 +141,10 @@ def broadcast():
 
 	An area with none of the sender's Development Agents is refused (400). The text of an ``sms`` is
 	``body`` (``title`` when there is none); it must fit one SMS part and the site must have SMS set
-	up, else 400. ``telegram`` is refused (400). ``Farmers`` takes ``channels: ["sms"]``, else 400.
+	up, else 400. ``telegram`` sends the same text to the Telegram chat linked to each recipient's
+	phone number (none when the number has no linked chat); the site must have Telegram set up and
+	the text be at most 4096 characters, else 400. ``Farmers`` takes ``sms``, ``telegram`` or both,
+	else 400.
 
 	Returns:
 	    {"success": true, "data": {"broadcast_id", "region", "zone", "woreda", "kebele",

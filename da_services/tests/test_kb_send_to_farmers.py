@@ -1,4 +1,4 @@
-"""Send to Farmers of a KB Article: the request, the farmer rows, the SMS and their states."""
+"""Send to Farmers of a KB Article: the request, the farmer rows, the SMS / Telegram and their states."""
 
 from unittest.mock import patch
 
@@ -19,10 +19,11 @@ class TestKBSendToFarmers(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		ensure_geo_masters()
-		self.sms = []
+		self.sms, self.telegram = [], []
 		for target, name, value in (
 			(notifications, "sms_enabled", lambda channel: True),
 			(job, "queue_sms", self._queue_sms),
+			(job.broadcast_delivery, "queue_sms", self._queue_telegram),
 			(job.broadcast_delivery, "PAGE_SIZE", 2),
 			# The jobs commit and roll back their own transaction; here that is the test's.
 			(frappe.db, "commit", lambda *a, **k: None),
@@ -67,6 +68,14 @@ class TestKBSendToFarmers(IntegrationTestCase):
 		self.sms.append(message)
 		return None if message["recipient"].endswith("203") else f"ZZ-KB-MSG-{len(self.sms)}"
 
+	def _queue_telegram(self, **message):
+		"""OAN Messaging's Telegram by phone: one entry per phone, None when it has no linked chat."""
+		self.telegram.append(message)
+		return [
+			None if phone.endswith("201") else f"ZZ-KB-TG-{len(self.telegram)}-{i}"
+			for i, phone in enumerate(message["recipient"])
+		]
+
 	def _send(self, article=None, **kw):
 		body = {"message": "Rain expected tomorrow.", "language": "EN", "channels": ["sms"], **kw}
 		return job.create_send_request(article or self.article.name, body)
@@ -102,6 +111,27 @@ class TestKBSendToFarmers(IntegrationTestCase):
 			(self.sms[0]["text"], self.sms[0]["language"], self.sms[0]["reference_name"]),
 			("Rain expected tomorrow.", "አማ", name),
 		)
+		# Telegram: one call for the phones together; f1's phone has no linked chat.
+		self.assertEqual(len(self.telegram), 1)
+		telegram = self.telegram[0]
+		self.assertEqual(
+			(telegram["recipient"], telegram["channel"], telegram["by"], telegram["purpose"]),
+			(["+251911000201", "+251911000203"], "Telegram", "phone", "broadcast"),
+		)
+		self.assertEqual(
+			(
+				telegram["text"],
+				telegram["language"],
+				telegram["reference_name"],
+				telegram["source_reference"],
+			),
+			("Rain expected tomorrow.", "አማ", name, f"{name}:telegram"),
+		)
+		self.assertEqual(
+			{k: (r.telegram_status, r.telegram_message) for k, r in log.items()},
+			{"f1": ("Not sent", None), "f2": ("Not sent", None), "f3": ("Queued", "ZZ-KB-TG-1-1")},
+		)
+		self.assertEqual(log["f3"].channel, "SMS")
 		self.assertEqual(frappe.db.get_value("KB Article", self.article.name, "send_count"), 3)
 		row = frappe.db.get_value(job.REQUEST, name, ["delivery_status", "recipients"], as_dict=True)
 		self.assertEqual((row.delivery_status, row.recipients), ("Completed", 3))
@@ -110,7 +140,48 @@ class TestKBSendToFarmers(IntegrationTestCase):
 		frappe.db.set_value(job.REQUEST, name, {"logs_ready": 0, "delivery_status": "Queued"})
 		job.build_farmer_logs(name, registry=FakeRegistry(FARMERS))
 		job.queue_farmer_sms(name)
-		self.assertEqual((len(self._log(name)), len(self.sms)), (3, 2))
+		self.assertEqual((len(self._log(name)), len(self.sms), len(self.telegram)), (3, 2, 1))
+
+	def test_telegram_alone_sends_no_sms(self):
+		# Longer than one SMS part: only Telegram's limit applies.
+		name = self._send(woreda=WOREDA, channels=["telegram"], message="x" * 200)["send_request_id"]
+		job.build_farmer_logs(name, registry=FakeRegistry(FARMERS))
+		job.queue_farmer_sms(name)
+		log = self._log(name)
+		self.assertEqual(self.sms, [])
+		self.assertEqual(
+			{k: (r.status, r.telegram_status, r.channel) for k, r in log.items()},
+			{
+				"f1": ("", "Not sent", "Telegram"),
+				"f2": ("", "Not sent", "Telegram"),
+				"f3": ("", "Queued", "Telegram"),
+			},
+		)
+		self.assertEqual(frappe.db.get_value(job.REQUEST, name, "delivery_status"), "Completed")
+
+	def test_telegram_is_refused_when_it_is_not_set_up(self):
+		with patch.object(notifications, "sms_enabled", lambda channel: channel == "SMS"):
+			with self.assertRaises(frappe.ValidationError):
+				self._send(woreda=WOREDA, channels=["telegram"])
+			self.assertEqual(self._send(woreda=WOREDA)["channels"], ["sms"])
+
+	def test_telegram_states_are_copied_to_the_rows(self):
+		name = self._send(woreda=WOREDA, channels=["telegram"])["send_request_id"]
+		job.build_farmer_logs(name, registry=FakeRegistry(FARMERS))
+		message = frappe.get_doc(
+			{
+				"doctype": "OAN Message",
+				"channel": "Telegram",
+				"status": "Sent",
+				"reference_doctype": job.REQUEST,
+				"reference_name": name,
+				"event": job.KB_SENT,
+			}
+		).insert(ignore_permissions=True)
+		row = self._log(name)["f3"].name
+		frappe.db.set_value(job.LOG, row, "telegram_message", message.name)
+		job.sync_sms_status()
+		self.assertEqual(frappe.db.get_value(job.LOG, row, ["status", "telegram_status"]), ("", "Sent"))
 
 	def test_sms_states_are_copied_to_the_rows(self):
 		name = self._send(woreda=WOREDA)["send_request_id"]
@@ -134,8 +205,10 @@ class TestKBSendToFarmers(IntegrationTestCase):
 		for kw, article in (
 			({"message": "x" * 161}, None),  # longer than one SMS part
 			({"message": "   "}, None),
-			({"channels": ["telegram"]}, None),  # Telegram is not delivered yet
+			({"channels": []}, None),
 			({"channels": ["email"]}, None),
+			({"channels": ["telegram"], "message": "x" * 4097}, None),  # longer than Telegram takes
+			({"channels": ["sms", "telegram"], "message": "x" * 161}, None),  # the SMS still must fit
 			({"language": "FR"}, None),
 			({"woreda": "ET99-W99"}, None),  # an unknown area would mean every area
 			({}, "draft"),

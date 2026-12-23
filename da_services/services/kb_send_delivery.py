@@ -6,13 +6,16 @@
    one KB Send Log row for each farmer of the GET /farmers search in the area, recounts
    ``KB Article.send_count``, then queues ``queue_farmer_sms``.
 3. ``queue_farmer_sms`` queues one SMS for each row with a phone number and keeps the OAN Message
-   on the row.
-4. ``sync_sms_status`` (scheduled) copies the SMS states OAN Messaging records to the rows.
+   on the row; with Telegram, it then queues one Telegram message to the chat linked to each phone
+   (``broadcast_delivery.queue_telegram``): a phone with no linked chat is Not sent on Telegram.
+4. ``sync_sms_status`` (scheduled) copies the SMS and Telegram states OAN Messaging records to the rows.
+
+A row keeps the SMS state in ``status`` / ``oan_message`` and the Telegram state in
+``telegram_status`` / ``telegram_message``; each is empty when the request did not use that channel.
 
 Both jobs can run again after a failure: a farmer already logged is skipped, and so is a row that
 has its OAN Message. The farmer search uses the Master Data Sync account (``SyncAccountRegistry``),
-as a job has no caller tokens. Telegram is recorded when asked for but not sent: no farmer record
-holds a Telegram chat id.
+as a job has no caller tokens.
 """
 
 from __future__ import annotations
@@ -58,7 +61,10 @@ def create_send_request(article_id: str, data: dict) -> dict:
 	message = message.strip() if isinstance(message, str) else ""
 	if not message:
 		frappe.throw(_("message is required."), frappe.ValidationError)
-	notifications._validate_sms(article.title, message)
+	if "sms" in channels:
+		notifications._validate_sms(article.title, message)
+	if "telegram" in channels:
+		notifications._validate_telegram(message)
 	language = _language(article, data.get("language"))
 
 	area = notifications._requested_area(**{level: data.get(level) for level in geo.LEVEL_DOCTYPE})
@@ -95,14 +101,10 @@ def create_send_request(article_id: str, data: dict) -> dict:
 
 
 def _channels(channels) -> list[str]:
-	"""The channels asked for, in the order of CHANNELS. SMS is required: it is the one that delivers."""
+	"""The channels asked for (at least one), in the order of CHANNELS."""
 	if not (isinstance(channels, list) and channels and all(c in CHANNELS for c in channels)):
 		frappe.throw(
 			_("channels must be a non-empty list of: {0}").format(", ".join(CHANNELS)), frappe.ValidationError
-		)
-	if "sms" not in channels:
-		frappe.throw(
-			_("Telegram delivery is not available yet; choose the SMS channel."), frappe.ValidationError
 		)
 	return [c for c in CHANNELS if c in channels]
 
@@ -174,13 +176,14 @@ def _log_farmer(request, row: dict, registry) -> None:
 			"article": request.article,
 			"send_request": request.name,
 			"recipient": phone or row["internal_record_id"],
-			"channel": "SMS",
+			"channel": "SMS" if request.sms else "Telegram",
 			"sent_by": request.owner,
 			"farmer_id": row["internal_record_id"],
 			"reg_id": row.get("functional_record_id"),
 			"farmer_name": broadcast_delivery.farmer_name(row),
 			"phone": phone,
-			"status": status,
+			"status": status if request.sms else None,
+			"telegram_status": status if request.telegram else None,
 			**broadcast_delivery.area_of(request, row),
 		}
 	)
@@ -192,24 +195,41 @@ def _log_farmer(request, row: dict, registry) -> None:
 
 
 def queue_farmer_sms(request_name: str) -> None:
-	"""Background job: queue the SMS of every row that has a phone number and no OAN Message yet."""
+	"""Background job: queue the SMS, then the Telegram message, of every row that has a phone
+	number and no OAN Message for that channel yet. (The name is kept for the queued jobs.)"""
 	request = frappe.get_doc(REQUEST, request_name)
-	if not (request.sms and request.logs_ready) or request.delivery_status == "Completed":
+	if (
+		not ((request.sms or request.telegram) and request.logs_ready)
+		or request.delivery_status == "Completed"
+	):
 		return
 	request.db_set("delivery_status", "Sending", commit=True)
 	try:
-		for row in frappe.get_all(
-			LOG,
-			filters={
-				"send_request": request.name,
-				"phone": ("is", "set"),
-				"oan_message": ("is", "not set"),
-				"status": "Queued",
-			},
-			fields=["name", "phone"],
-			order_by="name asc",
-		):
-			_queue_row(request, row)
+		if request.sms:
+			for row in frappe.get_all(
+				LOG,
+				filters={
+					"send_request": request.name,
+					"phone": ("is", "set"),
+					"oan_message": ("is", "not set"),
+					"status": "Queued",
+				},
+				fields=["name", "phone"],
+				order_by="name asc",
+			):
+				_queue_row(request, row)
+		if request.telegram:
+			broadcast_delivery.queue_telegram(
+				LOG,
+				{"send_request": request.name},
+				request.message,
+				reference_doctype=REQUEST,
+				reference_name=request.name,
+				event=KB_SENT,
+				language=request.language,
+				# The SMS time stays the row's; a Telegram-only row takes the Telegram one.
+				sent_fields=() if request.sms else ("sent_on",),
+			)
 	except Exception:
 		_mark_failed(request)
 		raise
@@ -262,7 +282,8 @@ def resume_unfinished() -> None:
 
 
 def sync_sms_status() -> None:
-	"""Scheduled: copy the SMS states OAN Messaging recorded in the last day to the KB Send Log rows.
+	"""Scheduled: copy the SMS and Telegram states OAN Messaging recorded in the last day to the KB
+	Send Log rows.
 
 	OAN Messaging updates its rows without document events, so they are read.
 	"""
@@ -286,3 +307,4 @@ def sync_sms_status() -> None:
 		):
 			if row.status != messages[row.oan_message]:
 				frappe.db.set_value(LOG, row.name, "status", messages[row.oan_message])
+	broadcast_delivery.sync_telegram_status(REQUEST, KB_SENT, (LOG,))

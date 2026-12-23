@@ -223,6 +223,10 @@ BROADCAST_SOURCES = ("Knowledge", "Emergency", "Weather", "Informational")
 # Who a broadcast is for, and how it goes out, as the Broadcast form offers them.
 BROADCAST_GROUPS = ("Development Agents", "Farmers")
 BROADCAST_CHANNELS = ("in_app", "sms", "telegram")
+# The channels that reach farmers: they have no In-App bell.
+FARMER_CHANNELS = ("sms", "telegram")
+# Telegram's limit on one message, in UTF-16 code units (as OAN Messaging counts it).
+TELEGRAM_MAX_UNITS = 4096
 BROADCAST_SENT = "notification.broadcast.sent"
 BROADCAST_SUBMITTED = "notification.broadcast.submitted"
 APPROVAL_PENDING = "Pending"
@@ -353,9 +357,10 @@ def _validate_channels(channels: list[str] | None) -> list[str]:
 	"""The channels a broadcast goes out on, in the order of BROADCAST_CHANNELS: In-App when
 	none is named.
 
-	In-App (the notification bell) and SMS (OAN Messaging) deliver. Telegram is refused: OAN
-	Messaging sends to a Telegram chat id, and no record here holds one for a Development
-	Agent, so a record never names a channel nothing was sent on.
+	In-App (the notification bell), SMS and Telegram (both OAN Messaging) deliver. Telegram goes
+	to the chat linked to the recipient's phone number (``queue_sms(channel="Telegram",
+	by="phone")``): a recipient whose number has no linked chat gets nothing on Telegram, and
+	their log row says Not sent.
 	"""
 	if channels in (None, "", []):
 		return ["in_app"]
@@ -366,8 +371,6 @@ def _validate_channels(channels: list[str] | None) -> list[str]:
 		frappe.throw(
 			_("channels must be a list of: {0}").format(", ".join(BROADCAST_CHANNELS)), frappe.ValidationError
 		)
-	if "telegram" in channels:
-		frappe.throw(_("Telegram delivery is not available yet; use In-App or SMS."), frappe.ValidationError)
 	return [c for c in BROADCAST_CHANNELS if c in channels]
 
 
@@ -384,6 +387,19 @@ def _validate_sms(title: str, body: str | None) -> None:
 	if not fits_one_sms(sms_text(title, body)):
 		frappe.throw(
 			_("The message is too long for one SMS: 160 characters, or 70 when it has Amharic text."),
+			frappe.ValidationError,
+		)
+
+
+def _validate_telegram(text: str) -> None:
+	"""Refuse a Telegram message this site cannot send, or one longer than Telegram takes."""
+	if not sms_enabled("Telegram"):
+		frappe.throw(
+			_("Telegram is not set up on this site; choose another channel."), frappe.ValidationError
+		)
+	if len(text.encode("utf-16-le")) // 2 > TELEGRAM_MAX_UNITS:
+		frappe.throw(
+			_("The message is too long for Telegram: {0} characters at most.").format(TELEGRAM_MAX_UNITS),
 			frappe.ValidationError,
 		)
 
@@ -538,10 +554,15 @@ def broadcast(
 			frappe.ValidationError,
 		)
 	channels = _validate_channels(channels)
-	if recipient_group == "Farmers" and channels != ["sms"]:
-		frappe.throw(_("Farmers are reached by SMS only; choose the SMS channel."), frappe.ValidationError)
+	if recipient_group == "Farmers" and not set(channels) <= set(FARMER_CHANNELS):
+		frappe.throw(
+			_("Farmers are reached by SMS or Telegram; choose one or both of those channels."),
+			frappe.ValidationError,
+		)
 	if "sms" in channels:
 		_validate_sms(title, body)
+	if "telegram" in channels:
+		_validate_telegram(sms_text(title, body))
 	href = _validate_href(href)
 	if not any(area.values()):
 		_validate_every_area()

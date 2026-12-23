@@ -153,8 +153,10 @@ def send_to_farmers(article_id: str, **kwargs):
 
 	Body: {"message": "...", "language": "EN", "channels": ["sms", "telegram"],
 	       "region": "ET04", "zone": "...", "woreda": "...", "kebele": "..."}
-	``message`` must fit one SMS part (160 characters, or 70 with Amharic text). ``channels`` must
-	include ``sms``; ``telegram`` is recorded but not sent yet. The area is the lowest level named
+	``channels`` is ``sms``, ``telegram`` or both. With ``sms``, ``message`` must fit one SMS part
+	(160 characters, or 70 with Amharic text). With ``telegram`` (at most 4096 characters), each
+	farmer's phone number gets the message in the Telegram chat linked to it; a farmer whose number
+	has no linked chat gets nothing on Telegram (their log row says Not sent). The area is the lowest level named
 	with the levels above it, within the caller's User Permissions; none is the caller's whole area.
 	``language`` is one of the article's versions (default: its first).
 
