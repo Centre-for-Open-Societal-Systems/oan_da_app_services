@@ -7,3 +7,4 @@
 da_services.patches.v1_0.create_da_hierarchy_root
 da_services.patches.v1_0.backfill_broadcast_approval_status
 da_services.patches.v1_0.split_scheduled_at_visit_gathering
+da_services.patches.v1_0.rebuild_da_hierarchy_from_registry

@@ -748,8 +748,10 @@ saved without a parent is placed under the root. A node can only sit under a gro
 | `is_group` | Check | may have nodes under it |
 | `full_name`, `da_id` | Data | fetched from `user.full_name` / `user.username` |
 | `designation` | Link DA Position | |
+| `status` | Select Active / Inactive | from the DA Registry record's `record_status` at each login sync: `ACTIVE` is Active, `INACTIVE` / `ARCHIVED` Inactive, none leaves it as it is; the root is always Active |
 | `country`, `region`, `zone`, `woreda`, `kebele` | Link geo masters | the node's area; an Effective DA Kebele Assignment moves it (5.13) |
 | `fayda_id`, `mobile_number`, `specialisation` | Data | |
+| `reports_to` | Data | the boss's DA-ID from the DA Registry record (`reports_to`) |
 | `farmer_count` | Int | DA Kebele farmer counts summed for the node's location (`services/hierarchy_farmer_count.py`) |
 
 **People scope.** The tree is what restricts which users someone may see, through Frappe
@@ -759,6 +761,26 @@ node is below theirs (`lft` / `rgt`). Frappe then limits every DocType with a Li
 `User` to those users. A manager sees their team, a DA only themselves; a user with no node
 is not restricted by person. The sync runs on node save / delete (the node's user and
 everyone above its old and new parent) and daily. See `docs/rbac.md`.
+
+**Reporting line from the DA Registry.** The login sync
+(`services/da_registry_assignment_sync.py`) places the node under the node of the User whose
+`username` is `reports_to`. When that User does not exist yet (the DA logged in before their
+boss), the node goes under the root with `reports_to` kept; the boss's own login sync then
+moves every node whose `reports_to` is the boss's DA-ID under the boss
+(`adopt_waiting_reports`), unless that node is above the boss. "Rebuild from DA Registry" on
+the DA Hierarchy tree (System Manager / OAN Administrator), and the patch
+`rebuild_da_hierarchy_from_registry` once after migrate, queue `services/hierarchy_rebuild.py`:
+every DA's record is read again, then each node is moved under the boss its `reports_to` names
+and the nested set and User Permissions are rebuilt. A `reports_to` with no User yet is logged
+and left in place.
+
+**Inactive nodes.** An Inactive node keeps its place, so the people under it stay under it.
+Its user gets a User Permission on `User` for themselves only, and their own team is empty
+(`team = none`). The users above still have the Inactive user in their User Permissions, so
+past records stay visible. The team lists (`GET /agents/my-team`, `GET /agents/my-team/tree`,
+`POST /da-agents` by default), broadcast recipients and the dashboard's DA counts leave
+Inactive nodes out; in the tree, the people under an Inactive node hang from the nearest
+Active node above it.
 
 ---
 
