@@ -54,6 +54,7 @@ _UPSTREAM_MSG = _("Grievance Service could not complete the request. Try again s
 
 # Filters for fields the list itself returns: status, category, location,
 # and the created_at window. search matches subject, ticket, and complainant name.
+# sort_by / sort_order go to the Grievance Service as sent; it owns the allowed values and the ordering.
 _LIST_FILTERS = (
 	"status",
 	"category",
@@ -62,6 +63,8 @@ _LIST_FILTERS = (
 	"to_date",
 	"search",
 	"farmer_id",
+	"sort_by",
+	"sort_order",
 )
 
 # The only filters the farmer documents endpoint accepts upstream.

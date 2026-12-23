@@ -1,8 +1,6 @@
 """v1: administer RBAC assignments (OAN Administrator only).
 
-GET    /api/v1/da-services/rbac-assignments?user=&role=&region=&woreda=&active=&limit=&start=
 POST   /api/v1/da-services/rbac-assignments
-GET    /api/v1/da-services/rbac-assignments/{assignment_id}
 PATCH  /api/v1/da-services/rbac-assignments/{assignment_id}
 POST   /api/v1/da-services/rbac-assignments/{assignment_id}/revoke
 """
@@ -12,15 +10,6 @@ from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
 from da_services.services import rbac_service
-
-
-@route("/rbac-assignments", methods=("GET",), summary="List RBAC assignments")
-@frappe.whitelist()
-@handle_api_errors
-def list_assignments(user=None, role=None, region=None, woreda=None, active=None, limit=50, start=0):
-	rows = rbac_service.list_assignments(user, role, region, woreda, active, limit, start)
-	limit, start = rbac_service.clamp_page(limit, start)
-	return success_response(data=rows, meta={"count": len(rows), "limit": limit, "start": start})
 
 
 @route("/rbac-assignments", methods=("POST",), status=201, summary="Grant a role within a scope")
@@ -49,13 +38,6 @@ def create_assignment(
 		notes=notes,
 	)
 	return success_response(data=row, message="Assignment created")
-
-
-@route("/rbac-assignments/<assignment_id>", methods=("GET",), summary="One RBAC assignment")
-@frappe.whitelist()
-@handle_api_errors
-def get_assignment(assignment_id: str):
-	return success_response(data=rbac_service.get_assignment(assignment_id))
 
 
 @route("/rbac-assignments/<assignment_id>", methods=("PATCH",), summary="Change scope, window or active flag")

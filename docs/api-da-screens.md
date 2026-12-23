@@ -46,7 +46,7 @@ Frontend nav (`NAV_GROUPS`), DA items in bold:
 | Performance | **/performance**, **/surveys** | DA, Supervisor, Executive (+ Admin on /surveys) |
 | Administration | /admin/users, /admin/reports, /admin/settings | Admin (reports: officers) |
 
-Approvals inbox (`/approvals`): `GET /approvals?status&reference_doctype&workflow_state&limit&start` lists the Open Frappe Workflow Actions of the caller's roles (Workflow Action fields, plus `owner_full_name`), for any doctype with a Workflow; the detail is `GET /approvals/{reference_doctype}/{reference_name}` (the document, the caller's available actions and its Workflow / remark history); Approve / Reject (one, or the checked ones) are `POST /approvals/action {update_action, reference_doctype, reference_name, remark}` and `POST /approvals/bulk_action {update_action, documents[], remark}` (Frappe `apply_workflow`) (see [workflow-actions-integration.md](workflow-actions-integration.md)).
+Approvals inbox (`/approvals`): `GET /approvals?status&reference_doctype&workflow_state&limit&start` lists the Open Frappe Workflow Actions of the caller's roles, and with `status=Completed` / `all` also the ones the caller completed (Administrator: every action) (Workflow Action fields, plus `owner_full_name`), for any doctype with a Workflow; the detail is `GET /approvals/{reference_doctype}/{reference_name}` (the document, the caller's available actions and its Workflow / remark history); Approve / Reject (one, or the checked ones) are `POST /approvals/action {update_action, reference_doctype, reference_name, remark}` and `POST /approvals/bulk_action {update_action, documents[], remark}` (Frappe `apply_workflow`) (see [workflow-actions-integration.md](workflow-actions-integration.md)).
 
 Routes without a nav item that the DA still uses: `/farmers/new`, `/farmers/{id}`, `/farmers/{id}/services`,
 `/visits` and `/visits/{id}` (planner, reached from the dashboard), `/visits/{id}/outcome`, `/assignments`
@@ -130,7 +130,7 @@ status (`On track` | `Watch` | `At risk`), search + advanced filters (Kebele / S
 
 | Element | API | Source |
 |---|---|---|
-| Woreda heading + KPI tiles + kebele table | `GET /dashboard/summary?from&to[&woreda&kebele&status&agents&q&limit&start]` | ours: scope + Administrative Area + Farmer Reference + agents + DA Visit + Grievance client |
+| Woreda heading + KPI tiles + kebele table | `GET /dashboard/summary?from&to[&woreda&kebele&status&agents&q&limit&start]` | ours: scope + geo masters + Farmer Reference + agents + DA Visit + Grievance client |
 | Status thresholds | server: `visit_pct >= 80` On track · `60–79` Watch · `< 60` At risk (same as FE `statusFor`) | derived from visit completion in range |
 | Avg data quality (interim) | `stats.data_quality` = round(mean of kebele `visit_pct`) | no dedicated quality DocType yet |
 | Filters | `kebele`, `status`, `agents` (exact count), `q`; apply to **kebeles only**; stats stay full-woreda | – |
@@ -247,7 +247,7 @@ each item sequentially in that request and returns partial success so the DA can
 | Element | API | Source |
 |---|---|---|
 | Farmer search + chips | `GET /farmers?search_text=&page_size=10` → registry rows + `flags[]` (`registered`, `voucher_redeemed_season`) | ours projection; voucher flag external (**contract pending**) |
-| Plan (single, legacy) | `POST /visits` flat body: `user` (required User Link), `client_op_id, farmer_id, farmer_name` (required FE snapshot), `notify_farmer_sms` (required bool), `farmer_mobile` (required when SMS true), `visit_type, purpose, scheduled_at` (or `date`+`time`), `duration_min, priority (High/Medium/Low), priority_reason, location {lat,lng}` (optional), `advisory_qa[] {question, answer}`, optional `da_id` (Supervisor). No session-user fallback. SMS via `queue_sms` in create request (messaging owns dispatch). → one visit `{name, physical_status: Planned, farmer_name, notify_farmer_sms, farmer_mobile, …}` | ours: DA Visit (+ `DA Visit Advisory QA` child, §3) |
+| Plan (single, legacy) | `POST /visits` flat body: `user` (required User Link), `client_op_id, farmer_id, farmer_name` (required FE snapshot), `notify_farmer_sms` (required bool), `farmer_mobile` (required when SMS true), required `scheduled_date, scheduled_time, visit_type, duration_min, plot_ref, region_code, zone_code, woreda_code, kebele_code` (no server defaults; geo codes must be one chain and inside the caller's geo User Permissions (outside → 403), stored on `region/zone/woreda/kebele`), optional `plot_name, purpose, priority (High/Medium/Low; omitted → null), priority_reason, location {lat,lng}`, `advisory_qa[] {question, answer}`, optional `da_id` (Supervisor). No session-user fallback. SMS via `queue_sms` in create request (messaging owns dispatch). → one visit `{name, physical_status: Planned, farmer_name, notify_farmer_sms, farmer_mobile, scheduled_date, scheduled_time, plot_ref, plot_name, latitude, longitude, …}` (`latitude`/`longitude` null when no location). Open visit on the same farmer + plot with an overlapping specialization → **409** `DUPLICATE_ENTRY` | ours: DA Visit (+ `DA Visit Advisory QA` child, §3) |
 | Plan (single or batch list) | `POST /visits` body: `{ user?, da_id?, visits: [ { same fields as single plan per farmer }, … ] }` — length **1–5**, unique `farmer_id`, required `farmer_name` per item, per-item schedule allowed. `user` required per item or once on the envelope (not from session). Response `data`: `{ created: [visit…], failed: [ { status, error, code, request } ], summary: { total, created, failed } }`. `failed[].request` echoes that item as received; `code` is `conflict` \| `validation` \| `error`. HTTP **201** if any created; **400** if envelope invalid or zero created. When `visits` is present it is the list path. Row scope stays on Frappe hooks + User Permissions. | ours: loops `plan_visit` (one DA Visit per farmer) |
 | Save as draft | device | device |
 | "Planned offline" banner | idempotent on per-item `client_op_id` | ours |
@@ -269,7 +269,7 @@ yet delivered / Other), farmer notified by SMS.
 |---|---|---|
 | Table + stats + facets | `GET /visits?region&zone&woreda&kebele&status&from&to&da_id&farmer_id&limit&start` → visit rows including derived `assigned_by`. Counts: `GET /visits/summary?region&zone&woreda&kebele&status&from_date&to_date&da_id&farmer_id` → `{total, planned, completed, missed, cancelled, rescheduled, in_progress, superseded}`. Row set from Role DocPerm + User Permissions; query args only narrow. Out-of-grant geography yields an empty page, not a service-layer 403 | ours: DA Visit |
 | View details | `GET /visits/{id}` → record + `timeline[]` (from DA Visit status history) | ours |
-| Reschedule | `POST /visits/{id}/reschedule {scheduled_at, reason}` → new DA Visit with `is_reschedule`, `rescheduled_from`; old one **Superseded** (from Planned / Confirmed / Missed); if old was Missed, old also gets `is_missed` | ours |
+| Reschedule | `POST /visits/{id}/reschedule {scheduled_date, scheduled_time, reason}` → new DA Visit with `is_reschedule`, `rescheduled_from`; old one **Superseded** (from Planned / Confirmed / Missed); if old was Missed, old also gets `is_missed` | ours |
 | Supervisor plans a visit for a DA | `POST /visits` with `user` / `da_id` by a Supervisor; list shows that supervisor as `assigned_by` (full name) to other callers | ours |
 
 ### 2.8 Visit planner (`/visits/{id}`)
@@ -282,7 +282,7 @@ location, farmerPresent}` → opens outcome form with `?started=&farmer=&gps=1`.
 
 | Element | API | Source |
 |---|---|---|
-| Calendar | `GET /visits?from&to&da_id=me` → items with `scheduled_at`, `farmer_name`, `kebele`, `planner_status` (derived: scheduled / completed). Past Planned becomes Missed via hourly job | ours |
+| Calendar | `GET /visits?from&to&da_id=me` → items with `scheduled_date`, `scheduled_time`, `farmer_name`, `kebele`, `planner_status` (derived: scheduled / completed). Past Planned becomes Missed via hourly job | ours |
 | Priority list | `GET /farmers/priority?limit=10` → `{farmer_id, name, issue, level, visit_type, source}` | **derived** from open DA Tasks, pest/weather signals, grievances; **open:** alert source |
 | Schedule from priority row | `POST /visits` with preset | ours |
 | Today's visits with confirmation | `GET /visits?date=today` → `farmer_confirmation (Unknown/Confirmed/Tentative/Declined)`, `confirmation_note`, `parcel`, `lat`, `lng` | ours: DA Visit (**fields to add**) |
@@ -301,7 +301,7 @@ visitsCompleted "14 / 16", farmersReached, advisoriesIssued, issuesRaised, follo
 |---|---|---|
 | Header | `GET /visits/{id}` | ours |
 | Save draft | device (`visit-outcome:{id}` draft key) | device |
-| Submit visit report | `POST /visits/{id}/submit {purpose, farmer_response, observed, advice_given, inputs_actions, next_action {type: Follow-up visit / Task / None, note, date}, evidence[] file ids, client_op_id}` → `physical_status = Physical Visit Complete`; server creates the follow-up `DA Task` and, for a follow-up visit, a Planned `DA Visit` | ours |
+| Submit visit report | `POST /visits/{id}/submit {purpose, farmer_response, observed, advice_given, inputs_actions, next_action {type: Follow-up visit / Task / None, note, date, time}, evidence[] file ids, client_op_id}` (`next_action.date` + `next_action.time` required for Task / Follow-up visit; no server default time) → `physical_status = Physical Visit Complete`; server creates the follow-up `DA Task` and, for a follow-up visit, a Planned `DA Visit`; response `follow_up_skipped` (conflict details or `null`) says when that visit was skipped for a plot conflict | ours |
 | Evidence upload (geo-tagged) | `POST /visits/{id}/attachments` (multipart + `lat, lng, captured_at, content_hash, kind`; JPG/PNG/WEBP/PDF/MP3) → `{id, name, file s3://, view_url, …}` | ours: DA Visit Attachment (Garage only via DA Storage Settings) |
 | Evidence list | `GET /visits/{id}/attachments` → same rows; also on `GET /visits/{id}` as `attachments[]` with `id` + `name` | ours |
 | Open / download evidence | `GET /visits/{id}/attachments/{id}/view[?download=1]` → raw file | ours; Visit DocPerm; streams Garage bytes only |
@@ -315,16 +315,17 @@ submitted list are a mock bug (the data file says 2026).
 
 ### 2.Gatherings Plan a gathering (`/gatherings` — portal route TBD)
 
-A DA plans a gathering for **1–20 farmers** (FE picker is kebele-scoped; server requires name + phone snapshots). Client location inputs are
+A DA plans a gathering for **1–20 farmers** (FE picker is kebele-scoped; server requires name snapshots; phone optional). Client location inputs are
 **Venue** (`location.name`), optional `landmark` + lat/lng. Composed `address` + region/zone/woreda/kebele
 are stamped read-only from the DA's Effective Kebele Assignment. Access mirrors Visits: Role DocPerm + User
 Permissions; plan requires FE `user` (no session fallback). `notify_farmers_sms` is required
 (true/false). When true, create writes SMS log rows and calls `queue_sms` in-request
-(messaging owns dispatch; failures → Skipped, never block create).
+(messaging owns dispatch; failures → Skipped, never block create). Farmers with a missing or
+invalid phone are `Skipped` with no SMS log row and no SMS attempt.
 
 | Element | API | Source |
 |---|---|---|
-| Plan | `POST /gatherings` body: `user` (required), `title`, `scheduled_at` (or `date`+`time`), `location {name, landmark?, lat?, lng?}`, `farmers[{farmer_id, farmer_name, phone}]` (1–20, all required), `notify_farmers_sms` (required bool), `client_op_id` → `{name, status: Planned, attendees[], sms_logs[], location}` (address + geo stamped) | ours: DA Gathering (+ Attendee, SMS Log children) |
+| Plan | `POST /gatherings` body: `user` (required), `title`, `scheduled_date`, `scheduled_time`, `location {name, landmark?, lat?, lng?}`, `farmers[{farmer_id, farmer_name, phone?}]` (1–20; `farmer_id` + `farmer_name` required, `phone` optional), `notify_farmers_sms` (required bool), `client_op_id` → `{name, status: Planned, attendees[], sms_logs[], location}` (address + geo stamped) | ours: DA Gathering (+ Attendee, SMS Log children) |
 | List | `GET /gatherings?date\|from&to&status&da_id&region&zone&woreda&kebele&limit&start`. Rows carry the Visit Planner keys `visit_type: Gathering`, `physical_status`, `ui_status`, `planner_status` (`scheduled` / `completed` / `overdue`) | ours |
 | Detail | `GET /gatherings/{id}` | ours |
 | Complete | `POST /gatherings/{id}/complete` → `status: Completed`, `completed_at` | ours |
@@ -350,7 +351,7 @@ description (≥10), attachments[]`; offline → "QUEUED — case ID assigned on
 | Element | API | Source |
 |---|---|---|
 | Form options | `GET /grievances/options` → upstream types include `is_sensitive` (boolean) as sent; FE uses it for PIN-critical success UI | Grievance Service |
-| List + stats + facets | `GET /grievances?…&farmer_id=` → upstream `{items, pagination}` as sent (each row carries `farmer_id`, null when not filed with one) | Grievance Service via adapter; DA Grievance Link for raised_by / farmer link |
+| List + stats + facets | `GET /grievances?…&farmer_id=&sort_by=&sort_order=` → upstream `{items, pagination}` as sent (each row carries `farmer_id`, null when not filed with one). `sort_by` / `sort_order` forwarded as sent; the Grievance Service accepts `sort_by` `creation` (default), `modified`, `ticket_number`, `status`, `sla_due_date`, `service_category`, `grievance_type`, `escalated` and `sort_order` `asc`/`desc` (default `desc`), and silently falls back to the default for anything else. Escalated grievances stay first unless `sort_by=escalated`; `sort_by=escalated&sort_order=asc` puts a newly raised grievance on top | Grievance Service via adapter (does the sorting); DA Grievance Link for raised_by / farmer link |
 | Detail + thread + SLA | `GET /grievances/{ticket_id}` → upstream timeline envelope as sent, incl. `submitter {name, submitter_type, farmer_id, is_anonymous}` | Grievance Service |
 | Raise | `POST /grievances` JSON **or** multipart with the same fields (`submitter_type` required, `farmer_id` + farmer's name as `submitter_name` when raised for a farmer; optional `contact_mobile`, `contact_email`) + optional `files`/`file` (JPG/PNG/PDF/MP3; `client_op_id` required with files, reused on retry) → upstream `data` as sent (201); sensitive types may include `status_pin` (show ticket + PIN like the portal; no pre-submit OTP; guest view is Grievance Service SMS/email, not DA) | Grievance Service via adapter; ours: local Settings limits (default 10 files/request, 10 MB/file) |
 | Upload evidence (after filing) | `POST /grievances/{ticket_id}/attachments` multipart `files`, `document_type` → upstream rows as sent `[{attachment, file_name, mime_type, size_bytes, document_type, scan_status, scanned_at, creation, timeline_entry}]` | Grievance Service; ours: same local Settings limits |
@@ -380,7 +381,10 @@ linkedAt}`; actions `link(farmerIds[], segmentId)` → `{added[], skipped[]}`, `
 | Rule editing | `PATCH /beneficiaries/segments/{code}` (Supervisor/Admin) | ours |
 
 **Built so far** (Model Farmers > Packages): `GET` / `POST /beneficiary-segments` and
-`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType. Contract:
+`PATCH /beneficiary-segments/{id}` on the `Beneficiary Segment` DocType, and adding farmers with the
+segment's eligibility criteria confirmed (`POST /farmer-beneficiaries`). A segment gives its criteria as text or
+as one criteria document (multipart `file` on `POST` / `PATCH`, `criteria_document_name` on every row), opened with
+`GET /documents/{segment id}?registry=da-services`. Contract:
 [beneficiary-integration.md](beneficiary-integration.md).
 
 ### 2.12 My Teams (`/my-teams`)
@@ -433,8 +437,9 @@ Broadcast (prototype / later): `Signal`, `Dispatch` — audiences include "My li
 | Videos | `GET/POST /knowledge-base/videos`, `GET/PATCH /knowledge-base/videos/{id}` | ours: KB Video |
 | Send to farmers (live) | `POST /knowledge-base/articles/{id}/send-to-farmers {message, language, channels[], region, zone, woreda, kebele}` → 201 `{send_request_id, article, language, channels[], region, zone, woreda, kebele, delivery_status: "Queued"}`. Saves a KB Send Request; background jobs write one KB Send Log row per farmer of `GET /farmers` in the area and queue their SMS. **Message**: required, must fit **one SMS part** (160 characters, or 70 with Amharic text), so the modal's counter must cap there, not at 459. **Channels**: must include `sms`; `telegram` is recorded but not sent yet. **Language**: one of the article's versions (default its first). **Area**: as the broadcast send (lowest code wins, parents optional but must match, unknown code 400, outside the sender's User Permissions 403). Only a Published article; `send_count` becomes the number of farmers it was sent to. See [knowledge-base-integration.md](knowledge-base-integration.md#send-to-farmers). | ours: KB Send Request + KB Send Log → OAN Messaging |
 | Dispatch history + delivery | `GET /broadcasts?source&audience&channel`, `GET /broadcasts/{id}` | ours + gateway callbacks |
-| Send a broadcast (live) | `POST /notifications/broadcast` (JSON or multipart) `{title, body, href, source, region, zone, woreda, kebele, recipient_group, channels[]}` → `{broadcast_id, region, zone, woreda, kebele, recipients, delivery_status, evidence}`. Multipart may include `file` / `files` evidence (at most 5) → Garage via Desk **DA Storage Settings**; form `channels` as a JSON list string (e.g. `["sms"]`), repeated keys, or comma-separated; `evidence` is `[{document_id, file_name}]` (empty when none). Open a file with `GET /documents/{document_id}?registry=da-services`. The call only validates and saves the DA Broadcast; background jobs do the rest, so `delivery_status` is `Queued`. `recipients` is the Development Agents the sender's My Team list (`POST /da-agents`) shows for the area, 0 for farmers. Every call is a new broadcast: there is no idempotency key, so a resent request notifies everyone again. **Area**: the lowest code sent is the area reached and none is every area; a code not in the geo masters is a 400; the levels above it are optional and must be its parents, else 400; the former `scope` / `scope_value` are a 400. **Who**: the create permission on DA Broadcast, and the sender's User Permissions on the area (403 outside them, and for no area when the sender is limited to some). An area with none of the sender's agents is a 400. **Channels**: `in_app` (default) and `sms`; the SMS text is `body` (or `title`) and must fit one SMS part; `telegram` is a 400. `recipient_group` is `Development Agents` (default) or `Farmers`, which takes `channels: ["sms"]` only. **Job 1, the logs** (runs as the sender): one Delivery Log row for each agent of `POST /da-agents` (User, DA-ID, Phone, Status, Sent Date, Sent Time, OAN Message), with the In-App notification; or one DA Broadcast Farmer Log row for each farmer of `GET /farmers`, read with the Master Data Sync account of DA Services Settings. It then sets `logs_ready` and `logs_ready_at` on the DA Broadcast. **Job 2, the SMS**: once `logs_ready` is set, one SMS is queued through OAN Messaging for each log row with a phone number; a row without one is `Not sent`. `delivery_status` goes `Queued` → `Sending` (SMS only) → `Completed`, or `Failed` (reason in the Error Log); an unfinished send is resumed hourly for 6 hours without repeating a recipient. SMS states (`Sent` / `Delivered` / `Failed` / `Unknown`) are copied to the rows every 5 minutes. The logs are in Desk only. Development Agents and Executives cannot read them; User Permissions limit a reader of the farmer log to their own areas, and a farmer whose area is not in the geo masters has an empty area and is shown to every reader unless the site applies strict User Permissions. | ours: DA Broadcast + DA Notification + DA Broadcast Attachment |
-| Broadcast list (live, every role) | `GET /broadcasts?limit&start` → the broadcasts the caller may read, newest first: rows `{id, broadcast_id, title, body, href, source, region, zone, woreda, kebele, recipient_group, channels[], recipients, delivery_status, sent_by_me, at, evidence[]}`, meta `{total, limit, start}`. User Permissions on the area Links limit a caller to their own areas (plus broadcasts sent to every area); a caller with none sees all. `broadcast_id` is the one the send returned; a recipient's notification has it in `event` (`broadcast:<broadcast_id>`) and may include the same `evidence` list | ours: DA Broadcast |
+| Create a broadcast (live) | `POST /notifications/broadcast` (JSON or multipart) `{title, body, href, source, region, zone, woreda, kebele, recipient_group, channels[]}` → `{broadcast_id, region, zone, woreda, kebele, recipients, approval_status, delivery_status, can_send, evidence}`. **DA-only** creators get `approval_status=Pending` and empty `delivery_status` (no jobs yet). **Comms / Admin / Supervisor** create as `Approved` + `Queued` and jobs start immediately. Multipart may include `file` / `files` evidence (at most 5) → Garage; form `channels` as JSON list / repeated keys / comma-separated. Open evidence with `GET /documents/{document_id}?registry=da-services`. Approve/Reject: `POST /approvals/action` (Supervisor-only site Workflow; see [workflow-actions-integration.md](workflow-actions-integration.md)). Send after Approve: `POST /notifications/broadcast/{broadcast_id}/send` (owner, respective Supervisor, or Admin). Full contract: [broadcast-integration.md](broadcast-integration.md). | ours: DA Broadcast + Approvals + DA Notification |
+| Send an approved broadcast | `POST /notifications/broadcast/{broadcast_id}/send` → same create response shape with `delivery_status=Queued`, `can_send=false`. Owner, respective Supervisor, or Admin; requires `Approved` and empty delivery (duplicate Send → 400). Supervisor/Admin Send notifies owner (`broadcast_live`). Then Job 1 (logs) + Job 2 (SMS) as before. | ours: DA Broadcast |
+| Broadcast list (live, every role) | `GET /broadcasts?limit&start` → rows `{id, broadcast_id, title, body, href, source, region, zone, woreda, kebele, recipient_group, channels[], recipients, approval_status, delivery_status, can_send, sent_by_me, at, evidence[]}`, meta `{total, limit, start}`. `can_send` is true when the caller may Send an Approved row not yet sent (owner / respective Supervisor / Admin). | ours: DA Broadcast |
 | Signals inbox (Comms/Admin/Supervisor) | `GET /signals`, `POST /signals/{id}/dismiss`, `POST /signals/{id}/dispatch` | ours + external feeds (NMA weather, plant health, Grievance) |
 
 **Finding:** FSD gives broadcast to the Communications Officer. The prototype lets a DA dispatch to "My linked
@@ -477,7 +482,7 @@ directly → `Synced | Queued`. Only `Queued` and `Synced` are client-settable; 
 `Declined` is forced when consent is declined, and `Rejected` / `Conflict` are server-only. Supervisor/Admin create
 template `TemplateInput {name, type, open, close, languages[], targetFarmers, questions[] {prompt, type, options,
 required, translations?}, assignmentMode?, assignedUsers?, woreda?, region?, zone?, client_op_id?}`.
-The Woreda is resolved from `DA Administrative Area`, its Zone/Region are derived, and the target is checked
+The Woreda is resolved from `DA Woreda`, its Zone/Region are derived, and the target is checked
 against the creator's live RBAC assignment; supplied Region/Zone are consistency checks only. Deployments are
 Woreda-wide by default; `Selected` opens assignment marker Tasks for the listed User Links (FE supplies `assignedUsers`).
 
@@ -539,11 +544,11 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 | Change photo, education records, certificates, family members | `POST /profile/change-requests` JSON `{changes: [{section, action, changes[{property,old,new}]}], reason?, user_id}` (`user_id` required; multiple sections allowed). Family update/delete: `property: family` + `record_id` in old/new. Cert/photo: put `document_id` from `/profile/uploads` in `new`. → `Pending` → Desk Workflow/Approvals. Preview: `GET /profile/documents/{document_id}`. Pending/verified list: `GET /profile/certificates` | ours: DA Profile Change Request, DA Certificate |
 | Edit profile (Contact: mobile/telegram/email; Qualifications: specialisation; Identity: marital_status) | Same `POST /profile/change-requests` with required `user_id` (DA User.name), grouped `changes[{section, action, changes}]` (legacy single-section body still wraps). Multiple open PCRs may target the same field. → `Pending` → Desk Workflow/Approvals. Approve pushes **each** distinct section to the registry **before** `Approved` (`docs/da-registry-integration.md`). Location / reports_to not editable here (assignments). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
 | Open a registry file by document_id | `GET /documents/{document_id}?registry=da` (common; `registry` required); or `GET /profile/documents/{document_id}` (DA-owned) | DA Registry `get_documents` |
-| Open DA Services Garage evidence (e.g. broadcast) | `GET /documents/{document_id}?registry=da-services` → `{document_id, url, registry}` short-lived Garage URL | ours: DA Broadcast Attachment + **DA Storage Settings** |
+| Open DA Services Garage evidence (e.g. broadcast) | `GET /documents/{document_id}?registry=da-services` → `{document_id, url, registry}` short-lived Garage URL. `document_id` is a broadcast evidence id, or a Beneficiary Segment id for its criteria document | ours: DA Broadcast Attachment, Beneficiary Segment + **DA Storage Settings** |
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
 | Certificates | `GET /profile/certificates`; Agrilearn ones arrive by sync | ours: DA Certificate (data-model 6.5) + Agrilearn |
 | Leave | `GET /profile/leave` → balances + history; `POST /profile/leave-requests {leave_type, from_date, to_date, reason, coverage}` | ours: DA Leave Balance, DA Leave Request (6.3) |
-| Attendance punch | `GET /attendance-punches/today` → `{next_action, id, punched_date, punched_time}`; `POST /attendance-punches {action, punched_date, punched_time, region?, zone?, woreda?, kebele?, lat?, lng?}` message-only; `GET /attendance-punches?user=&from_date=&to_date=` → daily rows with `user_name`, `kebele`, `check_in`/`check_out`, `hours_logged` | ours: DA Attendance Punch |
+| Attendance punch | `GET /attendance-punches/today` → `{next_action, id, punched_date, punched_time}` (`next_action` `null` once the day is complete); `POST /attendance-punches {action, punched_date, punched_time, region?, zone?, woreda?, kebele?, lat?, lng?}` message-only, one Punch In + one Punch Out per day (duplicate → 409, Out without In or before In → 400); `GET /attendance-punches?user=&from_date=&to_date=` → daily rows with `user_name`, `kebele`, `check_in`/`check_out`, `hours_logged` | ours: DA Attendance Punch |
 
 Use Desk **Workflow / Approvals** for profile change decisions (`GET /approvals`,
 `POST /approvals/action`, `docs/workflow-actions-integration.md`). PCR statuses are
@@ -553,7 +558,9 @@ close / bulk-decide / sync-local are removed; Approve syncs to the DA Registry b
 ### Attendance punches
 
 DA / Supervisor / Executive punch-in and punch-out. One `DA Attendance Punch` row per action.
-GET today returns `next_action` for the button; POST does not enforce alternation (message-only response).
+GET today returns `next_action` for the button (`Punch In` → `Punch Out` → `null` when the day is complete).
+POST (message-only response) allows one Punch In and one Punch Out per user per `punched_date`: a second punch of
+either kind → 409 `DUPLICATE_ENTRY`; a Punch Out without that day's Punch In, or earlier than it → 400.
 GET list returns one daily row per user with punches (`user_name` + hours; kebele id only); no zero-punch roster.
 Contract: [attendance-punches-integration.md](attendance-punches-integration.md),
 [attendance-punches-frontend.md](attendance-punches-frontend.md).
@@ -561,7 +568,7 @@ Postman: `postman/AttendancePunches/`.
 
 | Element | API | Source |
 |---|---|---|
-| Today status / button | `GET /attendance-punches/today` → `next_action` | ours |
+| Today status / button | `GET /attendance-punches/today` → `next_action` (`null` = day complete) | ours |
 | Punch In / Punch Out | `POST /attendance-punches {action, punched_date, punched_time, geo?, lat?, lng?}` | ours |
 | Team / self attendance list | `GET /attendance-punches?user=` (required) + `from_date`+`to_date` (omit both → today) + optional geo/`da_id` → `{user_name, kebele, status, check_in, check_out, hours_logged}` | ours |
 | Export attendance sheet | `GET /attendance-punches?user=` (required, single agent) + `export=xlsx` (only value; `pdf`/`csv` → 400) + same `from_date`+`to_date`/geo/`da_id` filters, `limit`/`start` ignored → Excel download of all filtered daily rows (headers-only when no punches) | ours: DA Attendance Punch |
@@ -578,7 +585,7 @@ follows the first and adds `href`:
 `POST /notifications/read-all`. Source: ours (DA Notification, data-model 5.10). The UI team should merge the
 two types.
 
-**Comms→DA broadcast** — `POST /notifications/broadcast` (JSON or multipart). Fields: `title` (required), `body`, `href`, `source`, `region`, `zone`, `woreda`, `kebele`, `recipient_group`, `channels[]`. Multipart may include `file` / `files` evidence (at most 5) → Garage via Desk **DA Storage Settings** (same as Visit). Form `channels` is a JSON list string (e.g. `["sms","in_app"]`), repeated keys, or comma-separated — needed for Farmers (`["sms"]`) or SMS with evidence. Response adds `evidence: [{document_id, file_name}]` (empty when none) plus area / `delivery_status`. Broadcast notifications keep `reference_doctype` / `reference_name` and include the same `evidence` list. Open a file with `GET /documents/{document_id}?registry=da-services` (short-lived Garage URL; not the DA Registry bucket).
+**Broadcast** — `POST /notifications/broadcast` (JSON or multipart). Fields: `title` (required), `body`, `href`, `source`, `region`, `zone`, `woreda`, `kebele`, `recipient_group`, `channels[]`. Response adds `approval_status`, `delivery_status`, `can_send`, `evidence`. DA submissions are Pending until Supervisor Approve (`POST /approvals/action`; Supervisor-only Workflow), then `POST /notifications/broadcast/{id}/send` by owner, respective Supervisor, or Admin (Supervisor/Admin Send → owner `broadcast_live`). Comms/Admin/Supervisor still create-and-queue. See [broadcast-integration.md](broadcast-integration.md).
 
 ### 2.20 Agent assignments (`/assignments`, Supervisor / Executive / Admin)
 
@@ -692,7 +699,7 @@ permission or an out-of-scope Link → 403.
   enum (Low, Medium, High, Critical); status values mirror the Grievance Service list above.
 - **DA Beneficiary Classification**: statuses Enrolled / Pending verification / Removed map to
   `active` + `review_state` + `previously_removed`; no change, document the mapping.
-- **Surveys**: parameter `type` enum, `translations`, `prefill`; one-response-per-farmer is enforced by a unique canonical `duplicate_guard_key` (cross-DA, 409). Declined responses do not reserve the farmer; new drafts are rejected (historical Draft rows remain readable/exported). Template scope comes from the `DA Administrative Area` hierarchy and a live RBAC assignment; client `region` / `zone` values are only consistency checks. Woreda-wide is the default; `Selected` opens marker Tasks for FE-supplied `assignedUsers`.
+- **Surveys**: parameter `type` enum, `translations`, `prefill`; one-response-per-farmer is enforced by a unique canonical `duplicate_guard_key` (cross-DA, 409). Declined responses do not reserve the farmer; new drafts are rejected (historical Draft rows remain readable/exported). Template scope comes from the geo master hierarchy (`DA Woreda` → `DA Zone` → `DA Region`) and a live RBAC assignment; client `region` / `zone` values are only consistency checks. Woreda-wide is the default; `Selected` opens marker Tasks for FE-supplied `assignedUsers`.
 - **KPI**: `DA KPI Record` fields per `ManualForm`; tier thresholds as a single settings doc.
 
 ## 4. Consolidated endpoint list (DA screens)
@@ -720,7 +727,7 @@ permission or an out-of-scope Link → 403.
 | 19 | `GET /surveys`, `GET /surveys/{id}`, `POST /surveys/{id}/responses`, `GET /surveys/{id}/responses`, `GET /surveys/{id}/results`, `POST/GET/PATCH /surveys/templates` | surveys | Nikky |
 | 20 | `POST /sync/operations`, `/attachments`, `GET /sync/status`, `/operations`, `/conflicts/{id}`, `POST /conflicts/{id}/resolve`, `POST /operations/{id}/retry` | sync | Pushkar |
 | 21 | `GET /profile/my_profile`, `POST /profile/uploads`, `POST/GET /profile/change-requests` (grouped changes[{section,action,changes}]), certificates, dependents, leave | profile | Nikky |
-| 22 | `GET /approvals`, `POST /approvals/action` (Desk Workflow; PCR + Kebele Assignment) | supervisor / admin approvals | Nikky |
+| 22 | `GET /approvals`, `POST /approvals/action` (Desk Workflow; PCR + Kebele Assignment + DA Broadcast) | supervisor / admin approvals | Nikky |
 | 23 | `POST /files` | uploads | Frappe built-in |
 | 24 | `POST /farmer-assignments`, `GET /farmer-assignments` | Assign Farmer (§2.2) | ours |
 | 25 | `GET /get_all_intake_forms?form_name=livestock|cropsown` (the registry's forms), `GET /registry_intake_form?form_name=livestock|cropsown&form_id=` (staff `render_intake_form` payload; code-list sources `"service": "attributes"` and place-list sources `"service": "master-data"` with `level_id` are pointed at `get_master_data`), `POST /registry_intake_form` (save one section), `POST /registry_intake_form/finalize`; each form is a new record, the farmer is picked from `GET /farmers`; host and `register_id` from DA Services Settings, `form_id` sent by the caller; dropdowns and places from `GET` or `POST /get_master_data`; see `docs/registry-intake-form-integration.md` | Livestock Survey | Livestock staff |

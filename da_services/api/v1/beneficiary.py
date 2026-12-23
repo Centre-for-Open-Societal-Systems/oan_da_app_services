@@ -1,8 +1,13 @@
 """v1: Beneficiary Segment list / create / update and Farmer Beneficiary get / create.
 
 GET   /api/v1/da-services/beneficiary-segments?search=&limit=100&start=0&get_count=&include_inactive=
-POST  /api/v1/da-services/beneficiary-segments        {"title", "short_desc"?, "long_desc"?, "is_active"?}
-PATCH /api/v1/da-services/beneficiary-segments/{id}   any of {"title", "short_desc", "long_desc", "is_active"}
+POST  /api/v1/da-services/beneficiary-segments        {"title", "eligibility_criteria", "short_desc"?, "long_desc"?,
+                                                       "is_active"?}
+PATCH /api/v1/da-services/beneficiary-segments/{id}   any of the fields of POST, "remove_document"?
+
+A segment gives its criteria as text (``eligibility_criteria``) or as one document, not both. The document is
+the ``file`` part of a multipart POST or PATCH (PDF, JPG or PNG) and is opened with
+``GET /documents/{segment id}?registry=da-services``.
 
 The list returns the active (``is_active = 1``) Beneficiary Segment rows, newest first. ``search`` matches title or
 short description. ``get_count=true`` adds each segment's Farmer Beneficiary count. ``include_inactive=true`` adds the
@@ -20,12 +25,16 @@ from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields, truthy
+from da_services.services import storage
+from da_services.services.visits import EVIDENCE_MIME, validate_evidence
 from da_services.utils.permissions import require_permission
 
 DOCTYPE = "Beneficiary Segment"
-FIELDS = ["name", "title", "short_desc", "long_desc"]
+FIELDS = ["name", "title", "short_desc", "long_desc", "eligibility_criteria", "criteria_document_name"]
 # What a create / update body may carry.
-SEGMENT_INPUT = ("title", "short_desc", "long_desc", "is_active")
+SEGMENT_INPUT = ("title", "short_desc", "long_desc", "eligibility_criteria", "is_active")
+# The criteria document: one file per segment, kept in Garage as broadcast evidence is.
+DOCUMENT_TYPES = ("pdf", "jpg", "jpeg", "png")
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 
@@ -54,7 +63,8 @@ def list_beneficiary_segments(search=None, limit=None, start=None, get_count=Non
 	Returns:
 	    {
 	        "success": true,
-	        "data": [{"name", "title", "short_desc", "long_desc", "is_active"?, "farmer_beneficiary_count"?}],
+	        "data": [{"name", "title", "short_desc", "long_desc", "eligibility_criteria",
+	                  "criteria_document_name", "is_active"?, "farmer_beneficiary_count"?}],
 	        "meta": {"total", "limit", "start", "search", "get_count", "include_inactive"}
 	    }
 	"""
@@ -130,20 +140,63 @@ def _segment_row(doc) -> dict:
 	return {**{f: doc.get(f) for f in FIELDS}, "is_active": cint(doc.get("is_active"))}
 
 
+def _read_document() -> tuple[str, bytes] | None:
+	"""The multipart ``file`` part, checked: a readable PDF, JPG or PNG within the evidence size limit."""
+	files = getattr(getattr(frappe.local, "request", None), "files", None)
+	upload = files.get("file") if files else None
+	if not upload or not upload.filename:
+		return None
+	file_name, content = upload.filename, upload.read()
+	if "." not in file_name or file_name.rsplit(".", 1)[-1].lower() not in DOCUMENT_TYPES:
+		frappe.throw(_("The criteria document must be a PDF, JPG or PNG file."), frappe.ValidationError)
+	if len(file_name) > 140:
+		frappe.throw(_("The file name can be at most 140 characters."), frappe.ValidationError)
+	validate_evidence(content, file_name)
+	return file_name, content
+
+
+def _save_with_document(doc, document: tuple[str, bytes] | None, *, remove: bool = False) -> None:
+	"""Insert or save ``doc``, with its criteria document replaced by ``document`` or taken off.
+
+	Garage is outside the DB transaction: a file stored for a save that fails is deleted again, and
+	the file it replaces is deleted only after the save."""
+	previous = doc.criteria_document
+	stored = None
+	if document:
+		file_name, content = document
+		mime = EVIDENCE_MIME.get(file_name.rsplit(".", 1)[-1].lower(), "application/octet-stream")
+		# Stored before the insert, so not under the id: that is set by the insert.
+		stored = storage.store_bytes("beneficiary-segments", file_name, content, mime)
+		doc.criteria_document, doc.criteria_document_name = stored.file_url, file_name
+	elif remove:
+		doc.criteria_document = doc.criteria_document_name = None
+	try:
+		doc.insert() if doc.is_new() else doc.save()
+	except Exception:
+		if stored:
+			storage.delete_object(file_url=stored.file_url)
+		raise
+	if previous and previous != doc.criteria_document:
+		storage.delete_object(file_url=previous)
+
+
 @route("/beneficiary-segments", methods=("POST",), status=201, summary="Create a beneficiary segment")
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def create_beneficiary_segment(**kwargs):
-	"""Body: {"title" (required, unique), "short_desc", "long_desc", "is_active" (default true)}.
+	"""Body: {"title" (required, unique), "eligibility_criteria" (one criterion per line), "short_desc",
+	"long_desc", "is_active" (default true)}, as JSON or as multipart form fields with a ``file`` part
+	(the criteria document: PDF, JPG or PNG). Either ``eligibility_criteria`` or ``file`` is required, not both.
 	The id ("BS-00001") is set here. Who may create is the DocType's role permission.
 
 	Returns:
-	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "is_active"}}
+	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "eligibility_criteria",
+	                               "criteria_document_name", "is_active"}}
 	"""
 	require_permission(DOCTYPE, "create")
 	doc = frappe.new_doc(DOCTYPE)
 	doc.update(_segment_values(request_fields(kwargs, *SEGMENT_INPUT)))
-	doc.insert()
+	_save_with_document(doc, _read_document())
 	return success_response(data=_segment_row(doc), message=_("Beneficiary Segment created"))
 
 
@@ -151,18 +204,24 @@ def create_beneficiary_segment(**kwargs):
 @frappe.whitelist(methods=["PATCH", "POST"])
 @handle_api_errors
 def update_beneficiary_segment(segment_id: str, **kwargs):
-	"""Body: any of {"title", "short_desc", "long_desc", "is_active"}; only what is sent changes, and
-	a description sent as "" is cleared. ``{"is_active": false}`` switches the segment off: it
-	leaves the active list, its Farmer Beneficiaries stay as they are. Who may update is the
-	DocType's role permission.
+	"""Body: any of {"title", "short_desc", "long_desc", "eligibility_criteria", "is_active"}; only what
+	is sent changes, and a description sent as "" is cleared.
+	``{"is_active": false}`` switches the segment off: it leaves the active list, its Farmer
+	Beneficiaries stay as they are. Who may update is the DocType's role permission.
+
+	A multipart ``file`` part replaces the criteria document; ``"remove_document": true`` takes it off.
+	The segment keeps its criteria one way: send ``eligibility_criteria`` as "" with a ``file`` to change
+	to a document, and ``remove_document`` with the text to change to written criteria.
 
 	Returns:
-	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "is_active"}}
+	    {"success": true, "data": {"name", "title", "short_desc", "long_desc", "eligibility_criteria",
+	                               "criteria_document_name", "is_active"}}
 	"""
 	require_permission(DOCTYPE, "write")
 	doc = frappe.get_doc(DOCTYPE, segment_id)
-	doc.update(_segment_values(request_fields(kwargs, *SEGMENT_INPUT)))
-	doc.save()
+	body = request_fields(kwargs, *SEGMENT_INPUT, "remove_document")
+	doc.update(_segment_values(body))
+	_save_with_document(doc, _read_document(), remove=truthy(body.get("remove_document")))
 	return success_response(data=_segment_row(doc), message=_("Beneficiary Segment updated"))
 
 
@@ -188,8 +247,8 @@ def _farmer_beneficiary_counts(segments: list[str]) -> dict[str, int]:
 #
 # GET  /api/v1/da-services/farmer-beneficiaries?farmer_id=&beneficiary_segment=&region=&zone=&woreda=&kebele=&limit=&start=
 # POST /api/v1/da-services/farmer-beneficiaries
-#      {"farmers": [{"farmer_id", "farmer_name"}, ...], "region", "zone", "woreda", "kebele",
-#       "beneficiary_segment"}
+#      {"farmers": [{"farmer_id", "farmer_name", "confirmed_criteria"}, ...], "region", "zone",
+#       "woreda", "kebele", "beneficiary_segment"}
 #
 # Frappe's DocType permissions decide who may read and create.
 # ---------------------------------------------------------------------------
@@ -205,6 +264,7 @@ FB_FIELDS = [
 	"woreda",
 	"kebele",
 	"beneficiary_segment",
+	"confirmed_criteria",
 	"creation",
 	"modified",
 ]
@@ -225,7 +285,7 @@ def list_farmer_beneficiaries(**kwargs):
 	    {
 	        "success": true,
 	        "data": [{"name", "user", "farmer_id", "farmer_name", "region", "zone", "woreda", "kebele",
-	                  "beneficiary_segment", "creation", "modified"}],
+	                  "beneficiary_segment", "confirmed_criteria", "creation", "modified"}],
 	        "meta": {"total", "limit", "start", "filters"}
 	    }
 	"""
@@ -259,12 +319,15 @@ def list_farmer_beneficiaries(**kwargs):
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def create_farmer_beneficiary(**kwargs):
-	"""Body: {"farmers": [{"farmer_id": "FR-1", "farmer_name": "Abebe Kebede"}, ...], "region",
-	"zone", "woreda", "kebele", "beneficiary_segment"}, all required. One Farmer Beneficiary is
-	created per farmer, all with the same segment and location; ``user`` is the caller.
+	"""Body: {"farmers": [{"farmer_id": "FR-1", "farmer_name": "Abebe Kebede", "confirmed_criteria":
+	"..."}, ...], "region", "zone", "woreda", "kebele", "beneficiary_segment"}, all required. One Farmer
+	Beneficiary is created per farmer, all with the same segment and location; ``user`` is the caller.
 
 	- ``farmers`` is a list (or a JSON list string) of 1-500 objects, each with a non-blank
 	  ``farmer_id`` and ``farmer_name``; a repeated ``farmer_id`` keeps its first entry.
+	- ``confirmed_criteria`` is the segment's ``eligibility_criteria`` as it was shown and confirmed for
+	  that farmer; for a segment with a criteria document it is ``"Document: <criteria_document_name>"``.
+	  The DocType refuses a row where it is missing or no longer current.
 	- The former ``farmer_ids`` (ids without names) is refused: every row needs a Farmer Name.
 	- The segment must be active.
 	- A farmer already in the segment is skipped and listed in ``skipped``.
@@ -315,7 +378,7 @@ def create_farmer_beneficiary(**kwargs):
 				"doctype": FB_DOCTYPE,
 				"user": frappe.session.user,
 				"farmer_id": farmer_id,
-				"farmer_name": farmers[farmer_id],
+				**farmers[farmer_id],
 				**values,
 			}
 		)
@@ -332,14 +395,14 @@ def create_farmer_beneficiary(**kwargs):
 	)
 
 
-def _farmers(raw) -> dict[str, str]:
-	"""``farmers`` as {farmer_id: farmer_name}, in the order sent; a repeated id keeps its first
+def _farmers(raw) -> dict[str, dict]:
+	"""``farmers`` as {farmer_id: its other fields}, in the order sent; a repeated id keeps its first
 	entry. Every item must be an object with a non-blank ``farmer_id`` and ``farmer_name``."""
 	if raw in (None, ""):
 		return {}
 	if not isinstance(raw, list | tuple):
 		frappe.throw(_("farmers must be a list of {farmer_id, farmer_name} objects."), frappe.ValidationError)
-	farmers: dict[str, str] = {}
+	farmers: dict[str, dict] = {}
 	for i, item in enumerate(raw):
 		farmer_id = item.get("farmer_id") if isinstance(item, dict) else None
 		farmer_name = item.get("farmer_name") if isinstance(item, dict) else None
@@ -352,5 +415,11 @@ def _farmers(raw) -> dict[str, str]:
 			frappe.throw(
 				_("farmers[{0}] ({1}) needs a farmer_name.").format(i, farmer_id), frappe.ValidationError
 			)
-		farmers.setdefault(farmer_id, farmer_name.strip())
+		confirmed = item.get("confirmed_criteria")
+		if confirmed is not None and not isinstance(confirmed, str):
+			frappe.throw(
+				_("farmers[{0}] ({1}): confirmed_criteria must be text.").format(i, farmer_id),
+				frappe.ValidationError,
+			)
+		farmers.setdefault(farmer_id, {"farmer_name": farmer_name.strip(), "confirmed_criteria": confirmed})
 	return farmers

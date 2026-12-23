@@ -8,7 +8,14 @@ from da_services.api.v1 import notifications as api
 from da_services.services import constants as C
 from da_services.services import notifications as svc
 from da_services.services import visits
-from da_services.tests.fixtures import as_user, set_da_registry_id, set_username
+from da_services.tests.fixtures import (
+	ET04_W01_GEO,
+	as_user,
+	create_administrative_areas,
+	set_da_registry_id,
+	set_username,
+	visit_plan_fields,
+)
 
 DA1 = "ntf-da1@da.local"  # DA-000001
 DA2 = "ntf-da2@da.local"  # DA-000002
@@ -175,14 +182,18 @@ class TestDANotification(IntegrationTestCase):
 	# -- wired event: visit outcome -> follow-up task -> notification ---------------------
 
 	def test_visit_follow_up_notifies_the_da(self):
+		create_administrative_areas()
 		frappe.set_user(DA1)
 		v = visits.plan_visit(
-			farmer_id="FR-88466", farmer_name="Test Farmer", scheduled_at=f"{today()} 08:30:00", user=DA1
+			farmer_id="FR-88466",
+			farmer_name="Test Farmer",
+			**visit_plan_fields(f"{today()} 08:30:00", geo=ET04_W01_GEO),
+			user=DA1,
 		)
 		visits.submit_outcome(
 			v["name"],
 			observed="ok",
-			next_action={"type": "Task", "note": "Bring seed", "date": add_days(today(), 3)},
+			next_action={"type": "Task", "note": "Bring seed", "date": add_days(today(), 3), "time": "10:00"},
 		)
 		with as_user(DA1):
 			rows, _meta = svc.list_notifications(unread=True)

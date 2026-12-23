@@ -25,7 +25,7 @@ Do not hardcode fixture farmers or invent kebele codes in the page.
 | Assigned DA | `user` | **Required.** Frappe User Link. |
 | Title | `title` | Required |
 | Purpose / notes | `purpose` | Optional |
-| Date + time | `scheduled_at` or `date` + `time` | Site-local |
+| Date + time | `scheduled_date` + `scheduled_time` | Both required, site-local |
 | Venue | `location.name` | **Required.** Editable. |
 | Landmark | `location.landmark` | Optional |
 | Map pin | `location.lat`, `location.lng` | Optional; included in SMS only when both are set |
@@ -46,7 +46,7 @@ Do not hardcode fixture farmers or invent kebele codes in the page.
 | --- | --- |
 | `name` | Gathering id |
 | `status` | Planned / Completed / Cancelled chip |
-| `scheduled_at` | Calendar / detail |
+| `scheduled_date`, `scheduled_time` (`HH:MM:SS`) | Calendar / detail |
 | `completed_at` | Set by `POST /gatherings/{id}/complete` ("Mark completed" on a Planned gathering) |
 | `visit_type` (`Gathering`), `physical_status`, `ui_status`, `planner_status` | Visit Planner card next to the visits: `scheduled` / `completed` / `overdue` dot, hide `Cancelled`. Use `title` as the card name |
 | `location` | Venue card |

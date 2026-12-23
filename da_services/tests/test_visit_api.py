@@ -26,6 +26,7 @@ from da_services.tests.fixtures import (
 	set_da_registry_id,
 	set_username,
 	stamp_visit_geo,
+	visit_plan_fields,
 )
 from da_services.utils.ratelimit import rate_limited
 
@@ -176,11 +177,11 @@ class TestVisitAPI(IntegrationTestCase):
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 	def _plan(self, **kw):
+		day, at = kw.pop("date", add_days(today(), 1)), kw.pop("time", "10:30")
 		base = {
 			"farmer_id": "FRM-000101",
 			"farmer_name": "Test Farmer",
-			"date": add_days(today(), 1),
-			"time": "10:30",
+			**visit_plan_fields(f"{day} {at}", geo=self.geo),
 			"notify_farmer_sms": False,
 		}
 		# Frontend sends the DA User Link; map fixture da_id → user when omitted.
@@ -219,7 +220,8 @@ class TestVisitAPI(IntegrationTestCase):
 		self.assertEqual(out["status"], "success", out)
 		v = out["data"]
 		self.assertEqual(v["da_id"], "DA-000001")
-		self.assertEqual(v["scheduled_at"], f"{add_days(today(), 1)}T10:30:00")
+		self.assertEqual((v["scheduled_date"], v["scheduled_time"]), (add_days(today(), 1), "10:30:00"))
+		self.assertNotIn("scheduled_at", v)
 		self.assertEqual((v["visit_type"], v["duration_min"], v["priority"]), ("Advisory", 60, "High"))
 		self.assertEqual((v["location_lat"], v["location_lng"]), (9.1234, 37.5678))
 		self.assertEqual(v["advisory_qa"], [{"question": "Fertiliser timing?", "answer": ""}])
@@ -235,8 +237,7 @@ class TestVisitAPI(IntegrationTestCase):
 		out = api.plan(
 			farmer_id="FRM-000101",
 			farmer_name="Test Farmer",
-			date=add_days(today(), 1),
-			time="10:30",
+			**visit_plan_fields(f"{add_days(today(), 1)} 10:30", geo=self.geo),
 			user=DA1,
 		)
 		self.assertEqual(out["status"], "error")
@@ -248,8 +249,7 @@ class TestVisitAPI(IntegrationTestCase):
 		out = api.plan(
 			farmer_id="FRM-000101",
 			farmer_name="Test Farmer",
-			date=add_days(today(), 1),
-			time="10:30",
+			**visit_plan_fields(f"{add_days(today(), 1)} 10:30", geo=self.geo),
 			user=DA1,
 			notify_farmer_sms=True,
 		)
@@ -259,7 +259,7 @@ class TestVisitAPI(IntegrationTestCase):
 
 	def test_plan_validates_required_fields(self):
 		frappe.set_user(DA1)
-		out = api.plan(date=add_days(today(), 1))
+		out = api.plan(scheduled_date=add_days(today(), 1))
 		self.assertEqual(out["status"], "error")
 		self.assertEqual(frappe.response.get("http_status_code"), 400)
 		out = api.plan(farmer_id="FRM-000101")
@@ -267,8 +267,7 @@ class TestVisitAPI(IntegrationTestCase):
 		out = api.plan(
 			farmer_id="FRM-000101",
 			farmer_name="",
-			date=add_days(today(), 1),
-			time="10:30",
+			**visit_plan_fields(f"{add_days(today(), 1)} 10:30", geo=self.geo),
 			user=DA1,
 		)
 		self.assertEqual(out["status"], "error")
@@ -279,7 +278,7 @@ class TestVisitAPI(IntegrationTestCase):
 		a = self._plan(client_op_id="op-43-1")["data"]
 		b = self._plan(client_op_id="op-43-1", purpose="changed")["data"]
 		self.assertEqual(a["name"], b["name"])
-		self.assertEqual(frappe.db.count("DA Visit"), 1)
+		self.assertEqual(frappe.db.count("DA Visit", {"da_id": ("in", self.DA_IDS)}), 1)
 
 	def test_plan_visits_list_of_one(self):
 		frappe.set_user(DA1)
@@ -290,8 +289,7 @@ class TestVisitAPI(IntegrationTestCase):
 				{
 					"farmer_id": "FRM-000201",
 					"farmer_name": "Test Farmer",
-					"date": day,
-					"time": "09:00",
+					**visit_plan_fields(f"{day} 09:00", geo=self.geo),
 					"purpose": "Single via list",
 					"notify_farmer_sms": False,
 					"client_op_id": "op-batch-one",
@@ -315,24 +313,21 @@ class TestVisitAPI(IntegrationTestCase):
 				{
 					"farmer_id": "FRM-000301",
 					"farmer_name": "Test Farmer",
-					"date": day,
-					"time": "09:00",
+					**visit_plan_fields(f"{day} 09:00", geo=self.geo),
 					"notify_farmer_sms": False,
 					"client_op_id": "op-b3-1",
 				},
 				{
 					"farmer_id": "FRM-000302",
 					"farmer_name": "Test Farmer",
-					"date": day,
-					"time": "10:00",
+					**visit_plan_fields(f"{day} 10:00", geo=self.geo),
 					"notify_farmer_sms": False,
 					"client_op_id": "op-b3-2",
 				},
 				{
 					"farmer_id": "FRM-000303",
 					"farmer_name": "Test Farmer",
-					"date": day,
-					"time": "11:00",
+					**visit_plan_fields(f"{day} 11:00", geo=self.geo),
 					"notify_farmer_sms": False,
 					"client_op_id": "op-b3-3",
 				},
@@ -342,7 +337,7 @@ class TestVisitAPI(IntegrationTestCase):
 		data = out["data"]
 		self.assertEqual(data["summary"]["created"], 3)
 		self.assertEqual(data["summary"]["failed"], 0)
-		self.assertEqual(frappe.db.count("DA Visit"), 3)
+		self.assertEqual(frappe.db.count("DA Visit", {"da_id": ("in", self.DA_IDS)}), 3)
 
 	def test_plan_visits_rejects_more_than_five(self):
 		frappe.set_user(DA1)
@@ -351,8 +346,7 @@ class TestVisitAPI(IntegrationTestCase):
 			{
 				"farmer_id": f"FRM-00{i}",
 				"farmer_name": "Test Farmer",
-				"date": day,
-				"time": "09:00",
+				**visit_plan_fields(f"{day} 09:00", geo=self.geo),
 				"notify_farmer_sms": False,
 			}
 			for i in range(100, 106)
@@ -360,7 +354,7 @@ class TestVisitAPI(IntegrationTestCase):
 		out = api.plan(user=DA1, visits=visits)
 		self.assertEqual(out["status"], "error")
 		self.assertEqual(frappe.response.get("http_status_code"), 400)
-		self.assertEqual(frappe.db.count("DA Visit"), 0)
+		self.assertEqual(frappe.db.count("DA Visit", {"da_id": ("in", self.DA_IDS)}), 0)
 
 	def test_plan_visits_rejects_duplicate_farmer_id(self):
 		frappe.set_user(DA1)
@@ -371,22 +365,20 @@ class TestVisitAPI(IntegrationTestCase):
 				{
 					"farmer_id": "FRM-000401",
 					"farmer_name": "Test Farmer",
-					"date": day,
-					"time": "09:00",
+					**visit_plan_fields(f"{day} 09:00", geo=self.geo),
 					"notify_farmer_sms": False,
 				},
 				{
 					"farmer_id": "FRM-000401",
 					"farmer_name": "Test Farmer",
-					"date": day,
-					"time": "10:00",
+					**visit_plan_fields(f"{day} 10:00", geo=self.geo),
 					"notify_farmer_sms": False,
 				},
 			],
 		)
 		self.assertEqual(out["status"], "error")
 		self.assertEqual(frappe.response.get("http_status_code"), 400)
-		self.assertEqual(frappe.db.count("DA Visit"), 0)
+		self.assertEqual(frappe.db.count("DA Visit", {"da_id": ("in", self.DA_IDS)}), 0)
 
 	def test_plan_visits_partial_conflict_echoes_request(self):
 		frappe.set_user(DA1)
@@ -403,8 +395,7 @@ class TestVisitAPI(IntegrationTestCase):
 		failing_item = {
 			"farmer_id": "FRM-000501",
 			"farmer_name": "Test Farmer",
-			"date": day,
-			"time": "14:00",
+			**visit_plan_fields(f"{day} 14:00", geo=self.geo),
 			"visit_type": "Crop Survey",
 			"purpose": "Should conflict",
 			"notify_farmer_sms": False,
@@ -413,8 +404,7 @@ class TestVisitAPI(IntegrationTestCase):
 		ok_item = {
 			"farmer_id": "FRM-000502",
 			"farmer_name": "Test Farmer",
-			"date": day,
-			"time": "15:00",
+			**visit_plan_fields(f"{day} 15:00", geo=self.geo),
 			"visit_type": "Crop Survey",
 			"purpose": "Should create",
 			"notify_farmer_sms": False,
@@ -429,9 +419,9 @@ class TestVisitAPI(IntegrationTestCase):
 		failed = data["failed"][0]
 		self.assertEqual(failed["status"], "failed")
 		self.assertEqual(failed["code"], "conflict")
-		self.assertIn("already has an active", failed["error"])
+		self.assertIn("already planned for plot", failed["error"])
 		self.assertEqual(failed["request"], failing_item)
-		self.assertEqual(frappe.db.count("DA Visit"), 2)
+		self.assertEqual(frappe.db.count("DA Visit", {"da_id": ("in", self.DA_IDS)}), 2)
 
 	def test_plan_visits_list_idempotent_on_client_op_id(self):
 		frappe.set_user(DA1)
@@ -439,8 +429,7 @@ class TestVisitAPI(IntegrationTestCase):
 		item = {
 			"farmer_id": "FRM-000601",
 			"farmer_name": "Test Farmer",
-			"date": day,
-			"time": "09:00",
+			**visit_plan_fields(f"{day} 09:00", geo=self.geo),
 			"notify_farmer_sms": False,
 			"client_op_id": "op-batch-idem",
 		}
@@ -449,7 +438,7 @@ class TestVisitAPI(IntegrationTestCase):
 		self.assertEqual(a["status"], "success", a)
 		self.assertEqual(b["status"], "success", b)
 		self.assertEqual(a["data"]["created"][0]["name"], b["data"]["created"][0]["name"])
-		self.assertEqual(frappe.db.count("DA Visit"), 1)
+		self.assertEqual(frappe.db.count("DA Visit", {"da_id": ("in", self.DA_IDS)}), 1)
 
 	def test_plan_visits_all_failed_returns_400(self):
 		frappe.set_user(DA1)
@@ -559,7 +548,7 @@ class TestVisitAPI(IntegrationTestCase):
 		self._plan(da_id="DA-000003", farmer_id="FRM-000199")
 		frappe.set_user(EXEC)
 		out = api.list_visits()
-		self.assertEqual([r["da_id"] for r in out["data"]], ["DA-000001"])
+		self.assertEqual([r["da_id"] for r in out["data"] if r["da_id"] in self.DA_IDS], ["DA-000001"])
 		self.assertEqual(api.get_visit(mine["name"])["status"], "success")
 
 	def test_detail_has_a_timeline(self):
@@ -587,17 +576,22 @@ class TestVisitAPI(IntegrationTestCase):
 	def test_reschedule_supersedes_and_shows_in_timeline(self):
 		frappe.set_user(DA1)
 		v = self._plan()["data"]
-		out = api.reschedule(v["name"], date=add_days(today(), 3), time="11:00", reason="Farmer unavailable")
+		out = api.reschedule(
+			v["name"],
+			scheduled_date=add_days(today(), 3),
+			scheduled_time="11:00",
+			reason="Farmer unavailable",
+		)
 		self.assertEqual(out["status"], "success", out)
 		new = out["data"]
 		self.assertEqual(new["rescheduled_from"], v["name"])
 		self.assertTrue(new["is_reschedule"])
-		self.assertEqual(new["scheduled_at"], f"{add_days(today(), 3)}T11:00:00")
+		self.assertEqual((new["scheduled_date"], new["scheduled_time"]), (add_days(today(), 3), "11:00:00"))
 		old = api.get_visit(v["name"])["data"]
 		self.assertEqual(old["physical_status"], "Superseded")
 		self.assertIn("Superseded", [e["label"] for e in old["timeline"]])
 		# a superseded visit cannot be moved again
-		out = api.reschedule(v["name"], date=add_days(today(), 4))
+		out = api.reschedule(v["name"], scheduled_date=add_days(today(), 4), scheduled_time="09:00")
 		self.assertEqual(out["status"], "error")
 		out = api.reschedule(new["name"])  # no time given
 		self.assertEqual(out["status"], "error")
@@ -648,6 +642,7 @@ class TestVisitAPI(IntegrationTestCase):
 				"type": "Follow-up visit",
 				"note": "Check spray result",
 				"date": add_days(today(), 14),
+				"time": "09:30",
 			},
 			client_op_id="sub-1",
 		)
@@ -655,6 +650,8 @@ class TestVisitAPI(IntegrationTestCase):
 		d = out["data"]
 		self.assertEqual(d["physical_status"], "Physical Visit Complete")
 		self.assertTrue(d["follow_up_task"] and d["follow_up_visit"])
+		self.assertIn("follow_up_skipped", d)
+		self.assertIsNone(d["follow_up_skipped"])
 		self.assertEqual(frappe.db.count("DA Notification", {"user": DA1, "event": "task_created"}), 1)
 		labels = [e["label"] for e in api.get_visit(v["name"])["data"]["timeline"]]
 		self.assertEqual(labels, ["Planned", "In progress", "Physical Visit Complete"])
@@ -662,13 +659,10 @@ class TestVisitAPI(IntegrationTestCase):
 	def test_submit_is_idempotent_on_client_op_id(self):
 		frappe.set_user(DA1)
 		v = self._plan(date=today(), time="22:00")["data"]
-		first = api.submit(
-			v["name"], observed="ok", next_action={"type": "Task", "note": "Bring seed"}, client_op_id="sub-9"
-		)
+		task = {"type": "Task", "note": "Bring seed", "date": add_days(today(), 2), "time": "10:00"}
+		first = api.submit(v["name"], observed="ok", next_action=task, client_op_id="sub-9")
 		self.assertEqual(first["status"], "success", first)
-		again = api.submit(
-			v["name"], observed="ok", next_action={"type": "Task", "note": "Bring seed"}, client_op_id="sub-9"
-		)
+		again = api.submit(v["name"], observed="ok", next_action=task, client_op_id="sub-9")
 		self.assertEqual(again["status"], "success", again)
 		self.assertEqual(again["data"]["follow_up_task"], first["data"]["follow_up_task"])
 		self.assertEqual(frappe.db.count("DA Task", {"visit": v["name"]}), 1)
@@ -946,7 +940,7 @@ class TestVisitAPI(IntegrationTestCase):
 		api.submit(
 			b["name"],
 			observed="pests",
-			next_action={"type": "Task", "note": "Sample", "date": add_days(today(), 2)},
+			next_action={"type": "Task", "note": "Sample", "date": add_days(today(), 2), "time": "10:00"},
 		)
 		out = api.activity_report()
 		self.assertEqual(out["status"], "success", out)

@@ -821,15 +821,12 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual((data["total"], [a["da_id"] for a in data["agents"]]), (2, ["DA-000002"]))
 
 	def test_agents_carry_todays_check_in_and_out(self):
-		"""First Punch In / last Punch Out of today, joined on the agent's User; else null."""
+		"""Today's Punch In / Punch Out, joined on the agent's User; else null."""
 		frappe.set_user("Administrator")
-		self._punch(DA1, "Punch In", "09:30:00")
 		self._punch(DA1, "Punch In", "08:45:00")
-		self._punch(DA1, "Punch Out", "13:00:00")
 		self._punch(DA1, "Punch Out", "17:15:00")
 		self._punch(DA1, "Punch In", "07:00:00", punched_date=add_days(today(), -1))
 		self._punch(DA2, "Punch In", "09:05:00")
-		self._punch(self.DA3, "Punch Out", "18:00:00")
 		frappe.db.commit()
 
 		by_id = {a["da_id"]: a for a in self._team(ADMIN)["agents"]}
@@ -840,10 +837,7 @@ class TestMyTeamAPI(IntegrationTestCase):
 		self.assertEqual(
 			(by_id["DA-000002"]["check_in"], by_id["DA-000002"]["check_out"]), ("09:05:00", None)
 		)
-		self.assertEqual(
-			(by_id["DA-000003"]["check_in"], by_id["DA-000003"]["check_out"]), (None, "18:00:00")
-		)
-		self.assertEqual((by_id["DA-000004"]["check_in"], by_id["DA-000004"]["check_out"]), (None, None))
+		self.assertEqual((by_id["DA-000003"]["check_in"], by_id["DA-000003"]["check_out"]), (None, None))
 
 	def test_agents_carry_farmer_count_of_their_hierarchy_node(self):
 		"""farmer_count of the agent's DA Hierarchy node, joined on the agent's User."""

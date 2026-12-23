@@ -1,4 +1,4 @@
-"""DA Attendance Punch: create + today-latest with next_action + daily list."""
+"""DA Attendance Punch: create (one In + one Out per day) + today-latest with next_action + daily list."""
 
 from __future__ import annotations
 
@@ -152,7 +152,7 @@ class TestAttendancePunches(IntegrationTestCase):
 
 	def test_supervisor_without_kebele_and_optional_geo(self):
 		frappe.set_user(SUP_USER)
-		created = self._punch(action="Punch In", kebele=False)
+		created = self._punch(action="Punch In", kebele=False, when=f"{today()} 08:00:00")
 		self.assertEqual(created.da_id, SUP_DA_ID)
 		self.assertEqual(created.woreda, self.geo["woreda"])
 		self.assertFalse(created.kebele)
@@ -172,22 +172,73 @@ class TestAttendancePunches(IntegrationTestCase):
 		self.assertFalse(row.region)
 		self.assertFalse(row.zone)
 
-	def test_multiple_punches_next_action_flips(self):
+	def _punch_at(self, action: str, punched_time: str, punched_date=None):
+		svc.create_punch(action=action, punched_date=punched_date or today(), punched_time=punched_time)
+
+	def _count(self, user: str = DA_USER) -> int:
+		return frappe.db.count("DA Attendance Punch", {"user": user, "punched_date": today()})
+
+	def test_in_then_out_completes_the_day(self):
 		frappe.set_user(DA_USER)
-		first = self._punch(action="Punch In")
-		latest = svc.get_today_latest()
-		self.assertEqual(latest["id"], first.name)
-		self.assertEqual(latest["next_action"], "Punch Out")
+		self._punch_at("Punch In", "09:00:00")
+		self.assertEqual(svc.get_today_latest()["next_action"], "Punch Out")
 
-		second = self._punch(action="Punch Out")
+		self._punch_at("Punch Out", "17:00:00")
 		latest = svc.get_today_latest()
-		self.assertEqual(latest["id"], second.name)
-		self.assertEqual(latest["next_action"], "Punch In")
+		self.assertIsNone(latest["next_action"])
+		self.assertEqual(latest["punched_time"], "17:00:00")
+		self.assertTrue(latest["id"])
+		self.assertEqual(self._count(), 2)
 
-		third = self._punch(action="Punch In")
-		latest = svc.get_today_latest()
-		self.assertEqual(latest["id"], third.name)
-		self.assertEqual(latest["next_action"], "Punch Out")
+	def test_second_punch_in_rejected(self):
+		frappe.set_user(DA_USER)
+		self._punch_at("Punch In", "09:00:00")
+		with self.assertRaisesRegex(frappe.DuplicateEntryError, "already punched in"):
+			self._punch_at("Punch In", "10:00:00")
+		self.assertEqual(self._count(), 1)
+
+		frappe.local.response = frappe._dict()
+		out = api.create(action="Punch In", punched_date=str(today()), punched_time="11:00:00")
+		self.assertEqual(frappe.local.response.get("http_status_code"), 409)
+		self.assertEqual(out["code"], "DUPLICATE_ENTRY")
+		frappe.local.response = frappe._dict()
+
+	def test_second_punch_out_rejected(self):
+		frappe.set_user(DA_USER)
+		self._punch_at("Punch In", "09:00:00")
+		self._punch_at("Punch Out", "17:00:00")
+		with self.assertRaisesRegex(frappe.DuplicateEntryError, "already punched out"):
+			self._punch_at("Punch Out", "18:00:00")
+		self.assertEqual(self._count(), 2)
+
+	def test_punch_out_without_punch_in_rejected(self):
+		frappe.set_user(DA_USER)
+		with self.assertRaisesRegex(frappe.ValidationError, "Punch In is required"):
+			self._punch_at("Punch Out", "17:00:00")
+		self.assertEqual(self._count(), 0)
+
+		frappe.local.response = frappe._dict()
+		out = api.create(action="Punch Out", punched_date=str(today()), punched_time="17:00:00")
+		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
+		self.assertEqual(out["code"], "VALIDATION_ERROR")
+		frappe.local.response = frappe._dict()
+
+	def test_punch_out_earlier_than_punch_in_rejected(self):
+		frappe.set_user(DA_USER)
+		self._punch_at("Punch In", "09:00:00")
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot be earlier"):
+			self._punch_at("Punch Out", "08:59:59")
+		self.assertEqual(self._count(), 1)
+
+	def test_other_user_and_other_day_unaffected(self):
+		frappe.set_user(DA_USER)
+		self._punch_at("Punch In", "09:00:00")
+		self._punch_at("Punch In", "09:00:00", punched_date=add_days(today(), -1))
+
+		frappe.set_user(DA2_USER)
+		self._punch_at("Punch In", "09:00:00")
+		self.assertEqual(self._count(DA2_USER), 1)
+		self.assertEqual(self._count(DA_USER), 1)
 
 	def test_yesterday_punch_not_in_today_latest(self):
 		frappe.set_user(DA_USER)

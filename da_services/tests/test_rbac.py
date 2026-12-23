@@ -5,7 +5,6 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
 
 from da_services.services import constants as C
-from da_services.services import rbac_service
 from da_services.tests.fixtures import create_administrative_areas
 
 SUPERVISOR = "test-supervisor@da.local"
@@ -82,14 +81,6 @@ class TestRBACAssignment(IntegrationTestCase):
 		doc = _grant(SUPERVISOR, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
 		self.assertEqual(doc.assigned_by, "Administrator")
 		self.assertIn(C.ROLE_SUPERVISOR, frappe.get_roles(SUPERVISOR))
-
-	def test_list_page_is_clamped(self):
-		self.assertEqual(rbac_service.clamp_page(999999, -5), (rbac_service.MAX_PAGE_LENGTH, 0))
-		self.assertEqual(rbac_service.clamp_page(0, 10), (1, 10))
-		self.assertEqual(rbac_service.clamp_page("20", "0"), (20, 0))
-		# An oversized page is served capped, not rejected.
-		_grant(SUPERVISOR, C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01")
-		self.assertTrue(rbac_service.list_assignments(limit=999999))
 
 
 class TestScopeRule(IntegrationTestCase):

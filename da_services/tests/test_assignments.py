@@ -1,4 +1,4 @@
-"""Agent ↔ Kebele assignment: master areas, geofence, list, coverage, assign (DA-37, DA-38)."""
+"""Agent ↔ Kebele assignment: master areas, geofence, list, assign (DA-37, DA-38)."""
 
 import json
 import unittest
@@ -28,24 +28,13 @@ SUP = "asg-sup@da.local"  # Supervisor ET04-W01
 EXEC = "asg-exec@da.local"  # Executive ET04
 COMMS = "asg-comms@da.local"
 
-AREAS = [
-	("ET04", "Region", None, "Oromia"),
-	("ET04-Z01", "Zone", "ET04", "West Shewa"),
-	("ET04-W01", "Woreda", "ET04-Z01", "Bako Tibe"),
-	("ET04-W01-K01", "Kebele", "ET04-W01", "Bako 01"),
-	("ET04-W01-K03", "Kebele", "ET04-W01", "Dambi Gobu"),
-	("ET04-W01-K07", "Kebele", "ET04-W01", "Gombo"),
-	("ET03", "Region", None, "Amhara"),
-	("ET03-Z02", "Zone", "ET03", "North Shewa"),
-	("ET03-W02", "Woreda", "ET03-Z02", "Ankober"),
-	("ET03-W02-K01", "Kebele", "ET03-W02", "Ankober 01"),
-]
+
 BOX = {
 	"type": "Polygon",
 	"coordinates": [[[37.50, 9.08], [37.62, 9.08], [37.62, 9.17], [37.50, 9.17], [37.50, 9.08]]],
 }
 AREA = ("region", "zone", "woreda", "kebele")
-DOCTYPES = ("DA Notification", "DA Kebele Assignment", "DA Administrative Area", "DA RBAC Assignment")
+DOCTYPES = ("DA Notification", "DA Kebele Assignment", "DA RBAC Assignment")
 
 
 def _user(email, roles):
@@ -112,13 +101,7 @@ class TestAssignments(IntegrationTestCase):
 		for dt in DOCTYPES:
 			frappe.db.delete(dt)
 		MockDARegistryClient.reset()  # pushes mutate the fixture postings
-		for code, level, parent, name_en in AREAS:
-			doc = frappe.new_doc("DA Administrative Area")
-			doc.code, doc.level, doc.parent_area, doc.name_en = code, level, parent, name_en
-			if code == "ET04-W01-K03":
-				doc.boundary_geojson = json.dumps(BOX)
-			doc.insert(ignore_permissions=True, ignore_links=True)
-		ensure_geo_masters()  # DA Kebele Assignment.kebele links to DA Kebele
+		ensure_geo_masters()  # the test geography; DA Kebele Assignment.kebele links to DA Kebele
 		# farmers comes from DA Kebele.farmer_count: start the test Kebeles at 0.
 		frappe.db.set_value("DA Kebele", {"name": ("like", "ET0%-W0%-K0%")}, "farmer_count", 0)
 		_user(DA1, [C.ROLE_DA])
@@ -143,35 +126,6 @@ class TestAssignments(IntegrationTestCase):
 			frappe.db.delete(dt)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		MockDARegistryClient.reset()
-
-	# -- master ------------------------------------------------------------------------
-
-	def test_area_tree_rules_and_ancestors(self):
-		bad = frappe.new_doc("DA Administrative Area")
-		bad.code, bad.level, bad.parent_area, bad.name_en = "ET04-W01-K99", "Kebele", "ET04", "wrong parent"
-		with self.assertRaises(frappe.ValidationError):
-			bad.insert(ignore_permissions=True, ignore_links=True)
-		tree = frappe.get_doc("DA Administrative Area", "ET04-W01-K03").ancestors()
-		self.assertEqual(
-			tree, {"region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01", "kebele": "ET04-W01-K03"}
-		)
-
-	# -- list / me / coverage ------------------------------------------------------------
-
-	def test_coverage_states(self):
-		frappe.set_user(SUP)
-		out = api.coverage(woreda="ET04-W01")
-		self.assertEqual(out["status"], "success", out)
-		cov = {k["kebele"]: k for k in out["data"]["kebeles"]}
-		self.assertEqual(cov["ET04-W01-K03"]["coverage"], "Full")  # DA-000001 active
-		self.assertEqual(cov["ET04-W01-K07"]["coverage"], "Agent on leave")  # DA-000002
-		self.assertEqual(cov["ET04-W01-K01"]["coverage"], "Uncovered")
-		self.assertEqual(cov["ET04-W01-K03"]["farmers"], 128)
-		self.assertIsNone(cov["ET04-W01-K03"]["households"])
-		self.assertEqual(
-			out["data"]["summary"],
-			{"kebeles": 3, "full": 1, "uncovered": 1, "flagged": 0, "agent_on_leave": 1},
-		)
 
 	# -- assign (service, used by seed_demo) ------------------------------------------------
 

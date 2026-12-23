@@ -18,8 +18,6 @@ site's registry holds.
 
 from __future__ import annotations
 
-import json
-
 import frappe
 from frappe.utils import add_days, today
 
@@ -117,21 +115,28 @@ def _user(email: str, first_name: str, role: str, grant: dict) -> None:
 def _visits() -> None:
 	t = today()
 	plan = [
-		# (client_op_id, farmer, scheduled_at, visit type, complete?)
-		("seed-v1", FARMERS[0], f"{add_days(t, -20)} 09:00:00", "Crop Survey", True),
-		("seed-v2", FARMERS[1], f"{add_days(t, -12)} 10:30:00", "Advisory", True),
-		("seed-v3", FARMERS[2], f"{add_days(t, -6)} 14:00:00", "Livestock Survey", True),
-		("seed-v4", FARMERS[3], f"{add_days(t, -2)} 09:00:00", "Services", True),
-		("seed-v5", FARMERS[0], f"{t} 10:00:00", "Follow-up", False),
-		("seed-v6", FARMERS[1], f"{t} 15:00:00", "Crop Survey", False),
+		# (client_op_id, farmer, scheduled date, scheduled time, visit type, complete?)
+		("seed-v1", FARMERS[0], add_days(t, -20), "09:00:00", "Crop Survey", True),
+		("seed-v2", FARMERS[1], add_days(t, -12), "10:30:00", "Advisory", True),
+		("seed-v3", FARMERS[2], add_days(t, -6), "14:00:00", "Livestock Survey", True),
+		("seed-v4", FARMERS[3], add_days(t, -2), "09:00:00", "Services", True),
+		("seed-v5", FARMERS[0], t, "10:00:00", "Follow-up", False),
+		("seed-v6", FARMERS[1], t, "15:00:00", "Crop Survey", False),
 	]
 	da_user = "da.demo@da.local"
-	for op, farmer, when, vtype, complete in plan:
+	for op, farmer, day, at, vtype, complete in plan:
 		out = visits.plan_visit(
 			farmer_id=farmer,
 			farmer_name=f"Demo Farmer {farmer}",
-			scheduled_at=when,
+			scheduled_date=str(day),
+			scheduled_time=at,
 			visit_type=vtype,
+			duration_min=45,
+			plot_ref=f"{farmer}-P1",
+			region_code="ET04",
+			zone_code="ET04-Z01",
+			woreda_code="ET04-W01",
+			kebele_code="ET04-W01-K01",
 			purpose=f"{vtype} at {farmer}",
 			da_id=DA_ID,
 			user=da_user,
@@ -180,11 +185,8 @@ def _tasks() -> None:
 			tasks.complete_task(out["name"])
 
 
-# Region > Zone > Woreda > Kebele codes are FIXTURE_GEO (ET04-W01-K03 ...).
-# Names are placeholders until the administrative master is synced.
-# The demo geography is FIXTURE_GEO (one list, two readers: this seed and the tests' DA Registry).
-AREAS = [(code, level.capitalize(), parent, name) for code, level, parent, name in FIXTURE_GEO]
-# The same geography in the geo masters, which RBAC scopes and Kebele postings link to:
+# The demo geography (FIXTURE_GEO: one list, two readers, this seed and the tests' DA Registry)
+# in the geo masters, which RBAC scopes and Kebele postings link to:
 # level -> (doctype, parent link field). The Regions sit under DEMO_COUNTRY.
 DEMO_COUNTRY = ("ET", "Ethiopia")
 GEO_DOCTYPES = {
@@ -193,29 +195,6 @@ GEO_DOCTYPES = {
 	"woreda": ("DA Woreda", "zone"),
 	"kebele": ("DA Kebele", "woreda"),
 }
-# One demo boundary so the geofence check can be exercised: a box around Dambi Gobu.
-DEMO_BOUNDARY = {
-	"ET04-W01-K03": {
-		"type": "Polygon",
-		"coordinates": [[[37.50, 9.08], [37.62, 9.08], [37.62, 9.17], [37.50, 9.17], [37.50, 9.08]]],
-	}
-}
-
-
-def _areas() -> None:
-	for code, level, parent, name_en in AREAS:
-		if frappe.db.exists("DA Administrative Area", code):
-			continue
-		doc = frappe.new_doc("DA Administrative Area")
-		doc.code = code
-		doc.level = level
-		doc.parent_area = parent
-		doc.name_en = name_en
-		doc.source = "seed_demo"
-		if code in DEMO_BOUNDARY:
-			doc.boundary_geojson = json.dumps(DEMO_BOUNDARY[code])
-			doc.boundary_ref = "demo-box-v1"
-		doc.insert(ignore_permissions=True)
 
 
 def _assignments() -> None:
@@ -225,7 +204,7 @@ def _assignments() -> None:
 		effective_date=add_days(today(), -400),
 		reason="Seeded demo posting",
 		mode="Automatic",
-		da_location={"lat": 9.1236, "lng": 37.5671},  # inside the demo boundary
+		da_location={"lat": 9.1236, "lng": 37.5671},
 		client_op_id="seed-kas-1",
 		push_to_registry=False,  # demo data, seeded from the console without staff tokens
 	)
@@ -249,7 +228,6 @@ def run(force: str | int | bool = False) -> dict:
 	_geo_masters()  # before the grants: their scopes link to the geo masters
 	for email, first_name, role, grant in USERS:
 		_user(email, first_name, role, grant)
-	_areas()
 	_assignments()
 	_visits()
 	_tasks()
@@ -259,7 +237,6 @@ def run(force: str | int | bool = False) -> dict:
 		"visits": frappe.db.count("DA Visit", {"da_id": DA_ID}),
 		"tasks": frappe.db.count("DA Task", {"da_id": DA_ID}),
 		"notifications": frappe.db.count("DA Notification", {"user": "da.demo@da.local"}),
-		"areas": frappe.db.count("DA Administrative Area"),
 		"assignments": frappe.db.count("DA Kebele Assignment", {"da_id": DA_ID}),
 	}
 	print(f"seed_demo: {counts}")

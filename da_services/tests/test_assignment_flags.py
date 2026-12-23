@@ -16,6 +16,7 @@ from da_services.tests.fixtures import (
 	create_administrative_areas,
 	ensure_da_user,
 	insert_kebele_assignment,
+	schedule_fields,
 )
 
 
@@ -93,7 +94,7 @@ class TestAssignmentFlags(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
 				"physical_status": "Planned",
-				"scheduled_at": datetime.now() + timedelta(days=1),
+				**schedule_fields(datetime.now() + timedelta(days=1)),
 			}
 		)
 		spec_svc.set_visit_specializations(visit, ["Crop Production"])
@@ -117,7 +118,7 @@ class TestAssignmentFlags(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Livestock Survey",
 				"physical_status": "In progress",
-				"scheduled_at": datetime.now(),
+				**schedule_fields(datetime.now()),
 			}
 		)
 		spec_svc.set_visit_specializations(visit, ["Livestock"])
@@ -140,7 +141,7 @@ class TestAssignmentFlags(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Services",
 				"physical_status": "Planned",
-				"scheduled_at": datetime.now() + timedelta(days=1),
+				**schedule_fields(datetime.now() + timedelta(days=1)),
 			}
 		)
 		spec_svc.set_visit_specializations(visit, ["Crop Production", "Livestock"])
@@ -165,7 +166,7 @@ class TestAssignmentFlags(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
 				"physical_status": "Physical Visit Complete",  # Terminal status for testing
-				"scheduled_at": datetime.now() - timedelta(days=1),
+				**schedule_fields(datetime.now() - timedelta(days=1)),
 			}
 		)
 		spec_svc.set_visit_specializations(visit, ["Crop Production"])
@@ -189,7 +190,7 @@ class TestAssignmentFlags(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Livestock Survey",
 				"physical_status": "Missed",  # Terminal status for testing
-				"scheduled_at": datetime.now() - timedelta(days=1),
+				**schedule_fields(datetime.now() - timedelta(days=1)),
 			}
 		)
 		spec_svc.set_visit_specializations(visit, ["Livestock"])
@@ -231,7 +232,7 @@ class TestAssignmentFlags(IntegrationTestCase):
 					"farmer_name": "Test Farmer",
 					"visit_type": "Crop Survey",
 					"physical_status": "Planned",
-					"scheduled_at": datetime.now() + timedelta(days=1),
+					**schedule_fields(datetime.now() + timedelta(days=1)),
 				}
 			)
 			spec_svc.set_visit_specializations(visit, ["Crop Production"])
@@ -261,7 +262,7 @@ class TestAssignmentFlags(IntegrationTestCase):
 					"farmer_name": "Test Farmer",
 					"visit_type": "Crop Survey",
 					"physical_status": "Planned",
-					"scheduled_at": datetime.now() + timedelta(days=i + 1),
+					**schedule_fields(datetime.now() + timedelta(days=i + 1)),
 				}
 			)
 			spec_svc.set_visit_specializations(visit, ["Crop Production"])
@@ -285,7 +286,7 @@ class TestAssignmentFlags(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Services",
 				"physical_status": "Planned",
-				"scheduled_at": datetime.now() + timedelta(days=1),
+				**schedule_fields(datetime.now() + timedelta(days=1)),
 			}
 		)
 		spec_svc.set_visit_specializations(visit, ["Livestock", "Crop Production"])

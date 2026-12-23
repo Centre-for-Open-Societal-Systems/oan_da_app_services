@@ -43,11 +43,7 @@ Every `{id}` accepts the registry internal id or the Farmer-ID (`FR-…`).
 
 ### Register a farmer
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/farmers/registrations/documents` | Upload the identity document (multipart `file`); returns `document_id` |
-| POST | `/farmers` | Register the farmer (body validated by `FarmerRegistrationForm`); returns `submission_id`, `status: PENDING_APPROVAL`. A repeated `client_op_id` returns the first result (`DUPLICATE`) instead of a second record |
-| GET | `/farmers/registrations/{submission_id}` | Registration status in the registry (`DRAFT` / `PENDING_APPROVAL` / `APPROVED` / `REJECTED`), application reference |
+Farmer registration is not served by DA Services today: `POST /farmers`, `POST /farmers/registrations/documents`, `GET /farmers/registrations/{submission_id}` and the `/registries/farmer/intake-form` and `/registries/farmer/field-options` reads were removed. Registration is being rebuilt on `/registry_intake_form` (see `docs/registry-intake-form-integration.md`).
 
 ### Update (Farmer-ID now accepted)
 
@@ -56,13 +52,11 @@ Every `{id}` accepts the registry internal id or the Farmer-ID (`FR-…`).
 | PATCH | `/farmers/{id}` | Queue an update; sent to the registry as a change request |
 | GET | `/farmers/{id}/update-status` | Updates not yet in the registry |
 
-### Registration form data (for the frontend wizard)
+### Registry metadata
 
 | Method | Endpoint | Returns |
 |---|---|---|
 | GET | `/registries/farmer/registers` | Registers of the Farmer Registry (Farmer, Land, Crop, Livestock …) |
-| GET | `/registries/farmer/intake-form` | The intake form layout |
-| GET | `/registries/farmer/field-options` | Every dropdown's options `{register: {field: [{value, label}]}}`, from the registry's own code lists (cached 1 h) |
 
 ---
 
@@ -79,13 +73,6 @@ Staff API base: `farmer_registry_url` (dev: `https://staff-farmer.development.oa
 | `/change-requests/create_change_request` | `PATCH /farmers/{id}` (sync) | Send an update |
 | `/register-metadata/get_all_registers` | registers, id discovery | Register ids (Farmer register found by name) |
 | `/intake-form-metadata/get_all_intake_forms` | id discovery | Intake form id (form name containing "Farmer Ingestion") |
-| `/intake-form-metadata/render_intake_form` | intake form, field options, validation | Form layout, dropdown code lists, conditional "required" rules |
-| `/intake-form-data/save_intake_form_submission` | `POST /farmers` | Save each section into one draft |
-| `/intake-form-data/finalize_intake_form_submission` | `POST /farmers` | Send the draft for approval |
-| `/intake-form-data/get_intake_form_submission` | `GET /farmers/registrations/{id}` | Registration status |
-| `/intake-form-data/delete_intake_form_submission` | `POST /farmers` on failure | Remove the draft of a failed registration |
-| `/documents/upload_documents` | `POST /farmers/registrations/documents` | Store the identity document |
-| `/input-mechanism-data/ingest-data` | `POST /farmers` in `ingest` mode | Older path; returns 401 on dev since 26 Oct (ODK signature), use `intake` |
 
 Master Data base: `farmer_registry_master_data_url` (dev: `https://master-data.development.oanstaging.com`).
 
@@ -114,7 +101,6 @@ Each call sends `Authorization: Bearer` and the matching `X-CSRF-Token` header a
 
 **Search rows are incomplete.** They carry only the registry's list-view columns (names, gender, birth, education, location, photo). Phone and land area come from `get_subject_record`, the plot count from the Lands tab. These are cached per farmer for 10 minutes, so the first full list takes about 20 s for 25 farmers and later calls under 1 s.
 
-**Registration** (`farmer_registry_register_mode: "intake"`): every section is saved into one draft, then finalized. Rules read from the form: the membership section is always sent; "Others" income needs its text; Disabled = Yes needs type and severity; a co-op / union member needs its name. A failed save (4xx, 5xx or timeout) deletes the draft so no half record stays in the registry. Every attempt is a `DA Integration Event`. The Farmer-ID (`FR-…`) exists only after a supervisor approves, so pending farmers do not appear in `FR-` search.
 
 **Other details**
 - The list sends phone as `+251…`, the profile as `9…` (both from the registry).
@@ -130,7 +116,6 @@ Each call sends `Authorization: Bearer` and the matching `X-CSRF-Token` header a
   "farmer_registry_backend": "http",
   "farmer_registry_url": "https://staff-farmer.development.oanstaging.com",
   "farmer_registry_master_data_url": "https://master-data.development.oanstaging.com",
-  "farmer_registry_register_mode": "intake",
   "farmer_registry_keycloak": {
     "iam_base_url": "https://staff-iam.development.oanstaging.com",
     "kc_realm_url": "<staff realm URL>",

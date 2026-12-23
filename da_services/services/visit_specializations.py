@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import frappe
 
+from da_services.da_services.doctype.da_visit import da_visit as visit_doctype
 from da_services.integrations.da_registry.client import DANotFound, DARegistryUnavailable, get_client
 
 # Specialization constants (matching DA Registry values)
@@ -16,6 +17,12 @@ SPEC_LIVESTOCK = "Livestock"
 SPEC_NATURAL_RESOURCES = "Natural Resources"
 SPEC_SERVICES = "Services"
 SPEC_OTHER = "Other"
+
+
+class VisitSchedulingConflict(frappe.ValidationError):
+	"""An open visit already covers this plot and specialization."""
+
+	http_status_code = 409
 
 
 def derive_visit_specializations(visit_type: str, da_id: str) -> list[str]:
@@ -137,6 +144,61 @@ def get_visit_specializations(visit_name: str) -> list[str]:
 	)
 
 	return specializations or []
+
+
+def find_open_plot_conflict(
+	farmer_id: str, plot_ref: str, specializations: list[str], exclude: str | None = None
+) -> dict | None:
+	"""The open visit on this farmer's plot that already covers one of ``specializations``.
+
+	A trusted check across every DA's visits (not a user list), so it reads unscoped.
+	"""
+	if not farmer_id or not plot_ref or not specializations:
+		return None
+
+	Visit = frappe.qb.DocType("DA Visit")
+	Spec = frappe.qb.DocType("DA Visit Specialization")
+	open_on_plot = (
+		(Visit.farmer_id == farmer_id)
+		& (Visit.plot_ref == plot_ref)
+		& (Visit.physical_status.isin(list(visit_doctype.OPEN_STATES)))
+	)
+	if exclude:
+		open_on_plot &= Visit.name != exclude
+
+	# Lock parent rows alone: Postgres rejects FOR UPDATE on the nullable side of a LEFT JOIN.
+	frappe.qb.from_(Visit).select(Visit.name).where(open_on_plot).for_update().run()
+
+	rows = (
+		frappe.qb.from_(Visit)
+		.left_join(Spec)
+		.on((Spec.parent == Visit.name) & (Spec.parenttype == "DA Visit"))
+		.select(Visit.name, Visit.visit_type, Visit.physical_status, Spec.specialization)
+		.where(open_on_plot)
+		.run(as_dict=True)
+	)
+
+	wanted = set(specializations)
+	by_visit: dict[str, dict] = {}
+	for row in rows:
+		bucket = by_visit.setdefault(
+			row.name,
+			{"name": row.name, "visit_type": row.visit_type, "status": row.physical_status, "specs": set()},
+		)
+		if row.specialization:
+			bucket["specs"].add(row.specialization)
+
+	for visit in by_visit.values():
+		overlap = wanted & visit["specs"]
+		if overlap:
+			return {
+				"conflicting_visit_id": visit["name"],
+				"conflicting_visit_type": visit["visit_type"],
+				"conflicting_visit_status": visit["status"],
+				"blocked_specializations": sorted(overlap),
+				"plot_ref": plot_ref,
+			}
+	return None
 
 
 def set_visit_specializations(visit_doc, specializations: list[str]) -> None:

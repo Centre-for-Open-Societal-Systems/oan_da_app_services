@@ -39,7 +39,7 @@ Role is fixed as **`charts:read`**. JWKS is `{issuer}/protocol/openid-connect/ce
 | Param | Notes |
 |-------|--------|
 | `region`, `zone`, `woreda`, `kebele` | Empty / `all` = no filter |
-| `from`, `to` | Inclusive calendar days on `scheduled_at`. Both omitted → **current month** |
+| `from`, `to` | Inclusive calendar days on `scheduled_date`. Both omitted → **current month** |
 | `da_id`, `visit_type`, `status` | Optional equality filters (`status` → `physical_status`) |
 | `groupBy` | Omit → one KPI object. Else `visit_type` \| `woreda` \| `da_id` \| `month` |
 

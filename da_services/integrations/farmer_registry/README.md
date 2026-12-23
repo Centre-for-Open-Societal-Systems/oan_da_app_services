@@ -9,8 +9,8 @@ they ask `get_farmer_registry_client()` for a client and call its methods.
 client.py    interface + factory (mock | http)
 mock.py      in-memory fixtures — the default, used by tests and local dev
 http.py      live client over the OpenG2P Staff API
-schemas.py   Pydantic models: Farmer, FarmerListItem, Plot, FarmerRegistrationForm
-mapper.py    registry rows <-> our schemas, DA form -> ingest payload, DA-41 updates -> change requests
+schemas.py   Pydantic models: Farmer, FarmerListItem, Plot
+mapper.py    registry rows <-> our schemas, DA-41 updates -> change requests
 ```
 
 ## Backends
@@ -44,37 +44,18 @@ Responses come back as `{"response_header": {"response_status": "SUCCESS|ERROR",
 | `get_farmer_plots(id)` | `register-data/get_tab_records` (land tab) | Land Details rows -> `Plot`. |
 | `get_change_requests(id, tab, status)` | `change-requests/get_change_requests` | DA-272: `{subject_register_id, subject_record_id, tab_id}` per register tab (6 calls, or one with `tab`); rows carry `approval_status` PENDING / APPROVED / REJECTED. Backs `GET /farmers/{id}/change-requests`. |
 | `get_registers()` | `register-metadata/get_all_registers` | Every register with its id; cached 1 h. The Farmer `register_id` is taken from here when not configured. Backs `GET /registries/farmer/registers`. |
-| `get_intake_submission(id)` | `intake-form-data/get_intake_form_submission` | The submission with every saved section. Backs `GET /farmers/registrations/{submission_id}`, the only way to see a farmer before approval. |
-| `delete_intake_submission(id)` | `intake-form-data/delete_intake_form_submission` | Called when a section is rejected mid-registration, so the half-filled draft does not show up as a second farmer in the registry portal. The event's `last_error` says whether the draft was deleted. |
+| `get_intake_submission(id)` | `intake-form-data/get_intake_form_submission` | The submission with every saved section, the only way to see a farmer before approval. |
+| `delete_intake_submission(id)` | `intake-form-data/delete_intake_form_submission` | Deletes a draft submission, so a half-filled draft does not show up as a second farmer in the registry portal. Returns `False` when it is already gone. |
 | `get_intake_forms()` | `intake-form-metadata/get_all_intake_forms` | Forms of the Farmer register; the one whose mnemonic contains `farmer_registry_intake_form_contains` (default `Farmer Ingestion`) becomes the intake form id when not configured. |
 | `update_farmer(id, updates)` | `change-requests/create_change_request` | One change request per register section; approved by a Woreda officer. Only socio-economic fields are editable this way today (`income_source`, `education_level`, `marital_status`, `is_psnp_user`, `disabled`); other DA-41 fields are rejected as unsupported so the sync queue records a clear reason. The change request id is returned as `version`. |
 | `register_farmer(payload)` | `input-mechanism-data/ingest-data?data_model&register_id&intake_form_id` | Async: returns a `correlation_id`; the farmer lands in the Intake Form and gets an FR-id after Woreda approval. |
 | `get_ingest_status(correlation_id)` | `ingestion-data/search_in_ingestion_data` | Pipeline rows for a submission. |
 
-### Registration through the intake form (`farmer_registry_register_mode: "intake"`)
-
-Since the 26 Oct 2026 registry deploy, `ingest-data` on `FARMER_ODK_MODEL` needs
-an RS256 partner signature, so `STAFF_AUTHENTICATED` is rejected (401, surfaced
-as `SYS-ERR-001`). The intake mode registers the way the staff portal does
-(`intake.py`):
-
-1. The frontend uploads the identity document: `POST /farmers/registrations/documents`
-   -> registry `documents/upload_documents` -> `document_id`.
-2. `POST /farmers` with `identity_document_id`. The service reads the form layout
-   (`intake-form-metadata/render_intake_form` + `register-metadata/get_all_registers`),
-   the code lists (Master Data `attributes/get_attribute_values`) and checks the
-   kebele (Master Data `geo/*`); all cached.
-3. Each section is saved into one draft (`intake-form-data/save_intake_form_submission`,
-   Household first), then `finalize_intake_form_submission` sends it for approval.
-   The DA Integration Event keeps the registry `submission_id` from the first save.
-
-The intake form needs more than ingest: `grandfather_name` (registry last name),
-`gender`, `date_of_birth`, `marital_status`, `education_level`, `kebele` as a
-Master Data id (`ET04080101`) and `identity_document_id`. The farmer is the
-household head; `household.size` must equal 1 + `household.members`. Missing or
-unknown values are listed together in one 400. A registry validation message
-(e.g. a household rule) comes back as a 502 `FARMER_REGISTRY_REJECTED` with the
-section that failed.
+DA Services has no farmer registration route today: `POST /farmers`, its document
+upload and its status read were removed, and registration is being rebuilt on
+`/registry_intake_form`. The `register_farmer`, `get_ingest_status`,
+`upload_document` and intake-submission methods of the client are kept but no
+route calls them.
 
 Auth: a Keycloak **client-credentials** token (service account) cached per worker
 behind a lock, plus the double-submit CSRF pair (`X-CSRF-Token` header == cookie)
@@ -197,7 +178,8 @@ result = client.update_farmer("frm-internal-id", {"income_source": "LIVESTOCK"})
 
 ## Testing
 
-- `tests/test_farmer_registration.py` — mapper, registration form validation, idempotency (mock backend).
+- `tests/test_farmer_registration.py` — the mock client's `register_farmer` / `get_ingest_status`.
+- `tests/test_farmer_intake_registration.py` — the http client's intake calls against stubbed Staff API envelopes.
 - `tests/test_farmer_registry_http.py` — the http client against stubbed Staff API envelopes: envelope/auth/CSRF, read merging, search filters and pagination, plots, change requests, 4xx/5xx mapping, config validation.
 
 Run: `bench run-tests --app da_services`.

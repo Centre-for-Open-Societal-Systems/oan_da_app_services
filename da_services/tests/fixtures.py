@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 
 import frappe
+from frappe.utils import get_datetime
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 
@@ -32,8 +33,8 @@ def ensure_doctype_schema(*doctypes: str) -> None:
 		frappe.reload_doc("DA Services", "doctype", file_name, force=True)
 
 
-# Administrative area hierarchy for tests
-ADMINISTRATIVE_AREAS = [
+# Test geography (Region > Zone > Woreda > Kebele), created in the geo masters
+GEO_AREAS = [
 	("ET04", "Region", None, "Oromia"),
 	("ET04-Z01", "Zone", "ET04", "West Shewa"),
 	("ET04-W01", "Woreda", "ET04-Z01", "Bako Tibe"),
@@ -49,23 +50,11 @@ ADMINISTRATIVE_AREAS = [
 	("ET03-W02", "Woreda", "ET03-Z02", "Ankober"),
 	("ET03-W02-K01", "Kebele", "ET03-W02", "Ankober 01"),
 ]
+# Posting chain of DA-000001 (ET04 / ET04-W01) in the tests that grant it by code.
+ET04_W01_GEO = {"region": "ET04", "zone": "ET04-Z01", "woreda": "ET04-W01", "kebele": "ET04-W01-K03"}
 
 
-def ensure_administrative_area(code: str, level: str, parent: str | None, name_en: str):
-	"""Create one administrative area when it is not already in the master."""
-	if frappe.db.exists("DA Administrative Area", code):
-		return
-	doc = frappe.new_doc("DA Administrative Area")
-	doc.code = code
-	doc.level = level
-	doc.parent_area = parent
-	doc.name_en = name_en
-	doc.active = True
-	doc.insert(ignore_permissions=True, ignore_links=True)
-
-
-# Geo masters (DA Country / Region / Zone / Woreda / Kebele) with the same codes as the
-# administrative areas above, plus the extra Zones / Woredas that RBAC scopes in tests use.
+# Geo masters (DA Country / Region / Zone / Woreda / Kebele): GEO_AREAS above, plus the extra Zones / Woredas that RBAC scopes in tests use.
 # DA Kebele Assignment.kebele and DA RBAC Assignment scopes link to these masters.
 GEO_COUNTRY = ("ET", "Ethiopia")
 GEO_EXTRA = [
@@ -92,9 +81,7 @@ def ensure_geo_masters() -> None:
 	Idempotent; test_geo_master_sync empties these tables, so call it from setUp.
 	"""
 	rows = [(GEO_COUNTRY[0], "Country", None, GEO_COUNTRY[1])]
-	rows += [
-		(code, level, parent or GEO_COUNTRY[0], name) for code, level, parent, name in ADMINISTRATIVE_AREAS
-	]
+	rows += [(code, level, parent or GEO_COUNTRY[0], name) for code, level, parent, name in GEO_AREAS]
 	rows += GEO_EXTRA
 	order = list(GEO_LEVELS)
 	for code, level, parent, name_en in sorted(rows, key=lambda r: order.index(r[1])):
@@ -166,60 +153,50 @@ def kebele_chain(kebele: str) -> dict:
 
 
 def live_geo() -> dict:
-	"""Active master chain for this site (do not invent Admin Area / dummy codes).
+	"""The fixture geography as a master chain: a Kebele, a sibling Kebele in its Woreda and
+	a Kebele of another Region.
 
-	Seeds/reactivates the shared test masters first so callers stay green after
-	``test_geo_master_sync`` clears tables (or on a fresh CI site with no kebeles).
+	Seeds/reactivates the shared test masters first (``test_geo_master_sync`` clears the
+	tables; a fresh CI site has none) and always uses the fixture codes, never whatever
+	Kebele the site lists first: a site with real geo data has other rows.
 	"""
 	ensure_geo_masters()
-	rows = frappe.get_all(
-		"DA Kebele", filters={"is_active": 1}, fields=["name", "woreda"], order_by="name asc", limit=1
-	)
-	if not rows:
-		frappe.throw("ensure_geo_masters left no active DA Kebele for live_geo()")
-	row = rows[0]
-	primary = kebele_chain(row.name)
-	siblings = frappe.get_all(
-		"DA Kebele",
-		filters={"woreda": primary["woreda"], "is_active": 1, "name": ("!=", primary["kebele"])},
-		pluck="name",
-		order_by="name asc",
-		limit=1,
-	)
-	foreign = None
-	for other_region in frappe.get_all(
-		"DA Region", filters={"name": ("!=", primary["region"])}, pluck="name", order_by="name asc"
-	):
-		zones = frappe.get_all("DA Zone", filters={"region": other_region}, pluck="name", limit=1)
-		if not zones:
-			continue
-		woredas = frappe.get_all("DA Woreda", filters={"zone": zones[0]}, pluck="name", limit=1)
-		if not woredas:
-			continue
-		kebeles = frappe.get_all(
-			"DA Kebele", filters={"woreda": woredas[0], "is_active": 1}, pluck="name", limit=1
-		)
-		if kebeles:
-			foreign = kebele_chain(kebeles[0])
-			break
-	if foreign is None:
-		cand = frappe.get_all(
-			"DA Kebele",
-			filters={"is_active": 1, "woreda": ("!=", primary["woreda"])},
-			pluck="name",
-			order_by="name asc",
-			limit=1,
-		)
-		if not cand:
-			frappe.throw("ensure_geo_masters left no foreign DA Kebele for live_geo()")
-		foreign = kebele_chain(cand[0])
+	primary = kebele_chain("ET04-W01-K01")
+	foreign = kebele_chain("ET03-W02-K01")
 	return {
 		**primary,
-		"other_kebele": siblings[0] if siblings else primary["kebele"],
+		"other_kebele": "ET04-W01-K02",
 		"foreign_kebele": foreign["kebele"],
 		"foreign_woreda": foreign["woreda"],
 		"foreign_region": foreign["region"],
 	}
+
+
+def schedule_fields(scheduled) -> dict:
+	"""``scheduled_date`` / ``scheduled_time`` for a datetime or ``YYYY-MM-DD HH:MM[:SS]`` string."""
+	when = get_datetime(scheduled)
+	return {"scheduled_date": str(when.date()), "scheduled_time": when.strftime("%H:%M:%S")}
+
+
+def visit_plan_fields(scheduled, *, geo: dict | None = None, **overrides) -> dict:
+	"""The required ``plan_visit`` inputs for a test visit at ``scheduled`` (datetime or string).
+
+	Splits ``scheduled`` into ``scheduled_date`` / ``scheduled_time`` and sends the geo codes of
+	``geo`` (``live_geo()`` when omitted). ``overrides`` replace or add any plan field.
+	"""
+	geo = geo or live_geo()
+	fields = {
+		**schedule_fields(scheduled),
+		"visit_type": "Crop Survey",
+		"duration_min": 45,
+		"plot_ref": "PLOT-TEST-1",
+		"region_code": geo["region"],
+		"zone_code": geo["zone"],
+		"woreda_code": geo["woreda"],
+		"kebele_code": geo["kebele"],
+	}
+	fields.update(overrides)
+	return fields
 
 
 def stamp_visit_geo(name: str, geo: dict) -> None:
@@ -281,19 +258,10 @@ def ensure_kebele_assignment(da_id: str, kebele: str, *, mode: str = "Automatic"
 
 
 def create_administrative_areas():
-	"""Create DA Administrative Area records needed for tests.
+	"""Create the test geography (GEO_AREAS and GEO_EXTRA) in the geo masters.
 
-	This creates a minimal hierarchy of administrative areas:
-	- Regions: ET04 (Oromia), ET03 (Amhara)
-	- Zones: ET04-Z01, ET03-Z02
-	- Woredas: ET04-W01, ET03-W02
-	- Kebeles: Multiple kebeles under each woreda
-
-	All test files should call this in setUp() to ensure
-	administrative areas exist before creating assignments.
+	Test files call this in setUp so that assignments and scopes have valid Links.
 	"""
-	for code, level, parent, name_en in ADMINISTRATIVE_AREAS:
-		ensure_administrative_area(code, level, parent, name_en)
 	ensure_geo_masters()
 
 

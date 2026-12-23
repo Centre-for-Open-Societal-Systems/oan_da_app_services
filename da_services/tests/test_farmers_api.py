@@ -14,6 +14,7 @@ from da_services.tests.fixtures import (
 	create_administrative_areas,
 	ensure_da_user,
 	ensure_kebele_assignment,
+	schedule_fields,
 )
 
 # Test users
@@ -181,7 +182,7 @@ class TestFarmersAPI(IntegrationTestCase):
 				"farmer_name": "Test Farmer",
 				"visit_type": "Crop Survey",
 				"physical_status": initial_status,
-				"scheduled_at": now_datetime(),
+				**schedule_fields(now_datetime()),
 				"region": "ET04",
 				"woreda": "ET04-W01",
 				"kebele": "ET04-W01-K01",
@@ -259,19 +260,15 @@ class TestFarmersAPI(IntegrationTestCase):
 		bad = get_farmer_change_requests(self.farmer1_id, status="maybe")
 		self.assertEqual((bad["status"], bad["code"]), ("error", "VALIDATION_ERROR"))
 
-	def test_registries_registers_and_intake_form(self):
+	def test_registries_registers(self):
 		frappe.set_user(DA1)
 
-		from da_services.api.v1.registries import get_intake_form, list_registers
+		from da_services.api.v1.registries import list_registers
 
 		registers = list_registers("farmer")["data"]
 		self.assertEqual(registers["registry"], "farmer")
 		self.assertIn("Farmer", [r["register_mnemonic"] for r in registers["registers"]])
 		self.assertEqual(registers["total"], len(registers["registers"]))
-
-		layout = get_intake_form("farmer")["data"]
-		self.assertEqual(layout["form_id"], "mock-intake-form")
-		self.assertEqual(layout["sections"][0]["register_mnemonic"], "Household")
 
 		unknown = list_registers("passport")
 		self.assertEqual((unknown["status"], unknown["code"]), ("error", "NOT_FOUND"))

@@ -4,23 +4,26 @@ POST /api/v1/da-services/visits                      plan a visit (201)
 GET  /api/v1/da-services/visits?date|from&to&status&farmer_id&da_id&limit&start
 GET  /api/v1/da-services/visits/summary?date|from_date&to_date&status&farmer_id&da_id&…
 GET  /api/v1/da-services/visits/<visit_id>           one visit + status timeline
-POST /api/v1/da-services/visits/<visit_id>/reschedule {scheduled_at | date+time, reason}
+POST /api/v1/da-services/visits/<visit_id>/reschedule {scheduled_date, scheduled_time, reason}
 POST /api/v1/da-services/visits/<visit_id>/cancel     {reason}
 
 DA-44 (outcome and activity report):
 
 POST /api/v1/da-services/visits/<visit_id>/start       {arrived_at, gps {lat, lng, accuracy_m}, farmer_present, client_op_id}
 POST /api/v1/da-services/visits/<visit_id>/submit      {purpose, farmer_response, observed, advice_given,
-                                                        inputs_actions, next_action {type, note, date},
+                                                        inputs_actions, next_action {type, note, date, time},
                                                         advisory_qa[], client_op_id}
+                                                        -> visit + follow_up_skipped (plot conflict or null)
 POST /api/v1/da-services/visits/<visit_id>/attachments multipart: file + kind, lat, lng, captured_at, content_hash
 GET  /api/v1/da-services/visits/<visit_id>/attachments list evidence (id, name, file s3://, view_url)
 GET  /api/v1/da-services/visits/<visit_id>/attachments/<attachment_name>/view[?download=1]
 GET  /api/v1/da-services/reports/activity?week=2026-W42[&da_id=]
 
 The plan body accepts either a single visit object, or a list under `visits`
-(1-5 items) for batch plan on the same route. Each item accepts either
-`scheduled_at` or the form's separate `date` + `time`. `user` is the DA User Link
+(1-5 items) for batch plan on the same route. Each item requires `scheduled_date` +
+`scheduled_time`, `visit_type`, `duration_min`, `plot_ref` and the four geo codes
+(`region_code`, `zone_code`, `woreda_code`, `kebele_code`). An open visit on the same
+farmer plot covering the same specialization is a 409 conflict. `user` is the DA User Link
 (required from the frontend on each item, or once on the envelope). `notify_farmer_sms`
 is required (true/false). When true, `farmer_mobile` is required; SMS is queued after
 commit via ``oan_messaging_service`` and never blocks this request. `location` comes
@@ -31,8 +34,9 @@ List mode returns `{ created[], failed[], summary }` with partial success: failu
 echo the exact item payload plus the error so the DA can correct and resubmit.
 
 Datetimes: every `*_at` value is site-local time (System Settings time zone, Africa/Addis_Ababa
-in production) serialised as ISO 8601 without an offset, the Frappe convention; `date` and
-`time` in the plan form are read the same way. Clients must not apply a UTC offset.
+in production) serialised as ISO 8601 without an offset, the Frappe convention;
+`scheduled_date` (YYYY-MM-DD) and `scheduled_time` (HH:MM:SS) are read the same way.
+Clients must not apply a UTC offset.
 
 Access and row visibility come from DA Visit DocType permissions, User Permissions,
 via Frappe DocType Role permissions + User Permissions (``frappe.get_list`` /
@@ -46,7 +50,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime
+from frappe.utils import cint
 from oan_auth_service.api.utils import handle_api_errors, success_response
 from werkzeug.wrappers import Response
 
@@ -60,15 +64,19 @@ _INLINE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "applic
 PLAN_FIELDS = (
 	"farmer_id",
 	"farmer_name",
-	"scheduled_at",
-	"date",
-	"time",
+	"scheduled_date",
+	"scheduled_time",
 	"visit_type",
 	"purpose",
 	"duration_min",
 	"priority",
 	"priority_reason",
 	"plot_ref",
+	"plot_name",
+	"region_code",
+	"zone_code",
+	"woreda_code",
+	"kebele_code",
 	"location",
 	"notify_farmer_sms",
 	"farmer_mobile",
@@ -102,15 +110,6 @@ def _body(kwargs: dict, *names: str) -> dict:
 			except ValueError:
 				frappe.throw(_("{0} must be JSON.").format(key), frappe.ValidationError)
 	return out
-
-
-def _scheduled_at(b: dict):
-	"""`scheduled_at`, or the plan form's `date` + `time`."""
-	if b.get("scheduled_at"):
-		return get_datetime(b["scheduled_at"])
-	if b.get("date"):
-		return get_datetime(f"{b['date']} {b.get('time') or '09:00'}")
-	return None
 
 
 def _truthy(v) -> bool:
@@ -173,13 +172,19 @@ def plan(**kwargs):
 	out = svc.plan_visit(
 		farmer_id=(b.get("farmer_id") or "").strip(),
 		farmer_name=(b.get("farmer_name") or "").strip(),
-		scheduled_at=_scheduled_at(b),
-		visit_type=b.get("visit_type") or "Crop Survey",
+		scheduled_date=b.get("scheduled_date"),
+		scheduled_time=b.get("scheduled_time"),
+		visit_type=b.get("visit_type"),
 		purpose=b.get("purpose"),
-		duration_min=int(b.get("duration_min") or 45),
-		priority=b.get("priority") or "Medium",
+		duration_min=b.get("duration_min"),
+		priority=b.get("priority"),
 		priority_reason=b.get("priority_reason"),
 		plot_ref=b.get("plot_ref"),
+		plot_name=b.get("plot_name"),
+		region_code=b.get("region_code"),
+		zone_code=b.get("zone_code"),
+		woreda_code=b.get("woreda_code"),
+		kebele_code=b.get("kebele_code"),
 		location=b.get("location") or None,
 		notify_farmer_sms=require_bool(b.get("notify_farmer_sms"), "notify_farmer_sms"),
 		farmer_mobile=(b.get("farmer_mobile") or "").strip() or None,
@@ -282,11 +287,13 @@ def get_visit(visit_id: str):
 @frappe.whitelist(methods=["POST"])
 @handle_api_errors
 def reschedule(visit_id: str, **kwargs):
-	b = _body(kwargs, "scheduled_at", "date", "time", "reason")
-	when = _scheduled_at(b)
-	if not when:
-		frappe.throw(_("scheduled_at (or date + time) is required."), frappe.ValidationError)
-	out = svc.reschedule_visit(visit_id, scheduled_at=when, reason=b.get("reason"))
+	b = _body(kwargs, "scheduled_date", "scheduled_time", "reason")
+	out = svc.reschedule_visit(
+		visit_id,
+		scheduled_date=b.get("scheduled_date"),
+		scheduled_time=b.get("scheduled_time"),
+		reason=b.get("reason"),
+	)
 	return success_response(data=out, message="Visit rescheduled")
 
 

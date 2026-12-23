@@ -5,7 +5,9 @@ Workflow, while the document is in a state with a transition: ``reference_doctyp
 ``reference_name``, its ``workflow_state`` and the roles that may act on it. The list is read
 with ``frappe.get_list``, so Frappe's own rules apply: DocPerm read (Desk User) and the
 Workflow Action permission query (only Open actions whose permitted roles the caller holds;
-Administrator sees all). Any doctype a Workflow is applied to shows up. Only the Workflow
+Administrator sees all). A non-Administrator asking for ``Completed`` or every status also
+gets the Completed actions they completed themselves (``completed_by``), which Frappe's
+query cannot return; those are read with an explicit scope (``_own_rows``). Any doctype a Workflow is applied to shows up. Only the Workflow
 Action's own fields are returned, with ``owner_full_name``: the full name of its ``owner``
 (the user whose save created it).
 
@@ -25,6 +27,10 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.model.workflow import WorkflowStateError, apply_workflow, get_transitions, get_workflow_name
+from frappe.query_builder import Order
+from frappe.query_builder.functions import Count
+
+from da_services.utils.permissions import require_permission
 
 DOCTYPE = "Workflow Action"
 # update_action -> the workflow action it applies (matched to the transitions, ignoring case)
@@ -55,17 +61,42 @@ def list_workflow_actions(
 	limit: int = 50,
 	start: int = 0,
 ) -> dict:
-	"""The Workflow Actions the caller may read, newest first: ``{"items": [...], "total": int}``."""
+	"""The Workflow Actions the caller may read, newest first: ``{"items": [...], "total": int}``.
+
+	``status`` None means every status. For a non-Administrator, Completed rows are the ones
+	they completed themselves (see ``_own_rows``).
+	"""
+	if status and status not in STATUSES:
+		frappe.throw(f"status must be one of {', '.join(STATUSES)}.", frappe.ValidationError)
+
+	user = frappe.session.user
+	if user == "Administrator" or status == "Open":
+		rows, total = _permitted_rows(status, reference_doctypes, workflow_states, limit, start)
+	else:
+		rows, total = _own_rows(user, status, reference_doctypes, workflow_states, limit, start)
+	owners = _full_names({row.owner for row in rows})
+	items = [
+		{
+			**row,
+			"owner_full_name": owners.get(row.owner) or row.owner,
+			"creation": _text(row.creation),
+			"modified": _text(row.modified),
+		}
+		for row in rows
+	]
+	return {"items": items, "total": total}
+
+
+def _permitted_rows(status, reference_doctypes, workflow_states, limit, start) -> tuple[list, int]:
+	"""``frappe.get_list``: DocPerm read plus Frappe's Workflow Action permission query (for a
+	non-Administrator, only Open rows whose permitted roles they hold)."""
 	filters: dict = {}
 	if status:
-		if status not in STATUSES:
-			frappe.throw(f"status must be one of {', '.join(STATUSES)}.", frappe.ValidationError)
 		filters["status"] = status
 	if reference_doctypes:
 		filters["reference_doctype"] = ("in", reference_doctypes)
 	if workflow_states:
 		filters["workflow_state"] = ("in", workflow_states)
-
 	rows = frappe.get_list(
 		DOCTYPE,
 		filters=filters,
@@ -79,17 +110,46 @@ def list_workflow_actions(
 	total = frappe.get_list(DOCTYPE, filters=filters, fields=[{"COUNT": "*", "as": "total"}], order_by="")[
 		0
 	].total
-	owners = _full_names({row.owner for row in rows})
-	items = [
-		{
-			**row,
-			"owner_full_name": owners.get(row.owner) or row.owner,
-			"creation": _text(row.creation),
-			"modified": _text(row.modified),
-		}
-		for row in rows
-	]
-	return {"items": items, "total": total}
+	return rows, total
+
+
+def _own_rows(user, status, reference_doctypes, workflow_states, limit, start) -> tuple[list, int]:
+	"""A non-Administrator asking for Completed or every status.
+
+	Frappe's permission query on Workflow Action keeps only Open rows, and cannot be widened,
+	so this reads the table with ``frappe.qb``, with the scope written out: the Open rows
+	Frappe would give (a permitted role is one of the caller's) and the Completed rows the
+	caller completed (``completed_by``). DocPerm read on Workflow Action is still required.
+	"""
+	require_permission(DOCTYPE, "read", user=user)
+	action = frappe.qb.DocType(DOCTYPE)
+	permitted = frappe.qb.DocType("Workflow Action Permitted Role")
+
+	completed_by_me = (action.status == "Completed") & (action.completed_by == user)
+	if status == "Completed":
+		scope = completed_by_me
+	else:
+		open_for_my_roles = (action.status == "Open") & action.name.isin(
+			frappe.qb.from_(permitted)
+			.select(permitted.parent)
+			.where(permitted.role.isin(frappe.get_roles(user)))
+		)
+		scope = open_for_my_roles | completed_by_me
+	if reference_doctypes:
+		scope &= action.reference_doctype.isin(reference_doctypes)
+	if workflow_states:
+		scope &= action.workflow_state.isin(workflow_states)
+
+	rows = (
+		frappe.qb.from_(action)
+		.select(*(action[field] for field in FIELDS))
+		.where(scope)
+		.orderby(action.creation, order=Order.desc)
+		.limit(limit)
+		.offset(start)
+	).run(as_dict=True)
+	total = frappe.qb.from_(action).select(Count("*")).where(scope).run()[0][0]
+	return rows, int(total or 0)
 
 
 def _full_names(users: set[str]) -> dict[str, str]:
