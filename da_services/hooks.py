@@ -201,6 +201,9 @@ scheduler_events = {
 		# DA Kebele / DA Hierarchy farmer_count from the Farmer Registry (as GET /farmers counts):
 		# one long-queue job per Woreda, then the full roll-up; same Master Data Sync account.
 		"da_services.services.hierarchy_farmer_count.sync_farmer_counts_scheduled",
+		# DA Hierarchy nodes from the DA Registry (fields, status, parent from reports_to): one
+		# long-queue job per 500 Users, at most 10 at a time, then one relink; same account.
+		"da_services.services.hierarchy_rebuild.sync_hierarchy_scheduled",
 		# DA Kebele grievance_count from the Grievance Service (calendar-month totals),
 		# logged in with the same Master Data Sync account.
 		"da_services.services.hierarchy_grievance_count.sync_grievance_counts_scheduled",

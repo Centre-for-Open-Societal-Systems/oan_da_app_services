@@ -304,6 +304,14 @@ class TestHierarchySync(IntegrationTestCase):
 		self.assertEqual(node.is_group, 0)
 		self.assertEqual(self._perms(user), {user})  # only themselves
 
+	def test_the_title_is_the_full_name_and_designation(self):
+		user = self._user(1)
+		node = sync.HIERARCHY
+		self._sync(user, position=_position())
+		self.assertEqual(frappe.db.get_value(node, user, "title"), f"{TAG}1 - {TEST_POSITION}")
+		self._sync(user)  # no position: the full name alone
+		self.assertEqual(frappe.db.get_value(node, user, "title"), f"{TAG}1")
+
 	def test_the_node_gets_the_da_record_fields(self):
 		"""Fayda ID, Mobile Number and Specialisation (the code), for the DA's My Teams list."""
 		user = self._user(1)
@@ -464,6 +472,42 @@ class TestHierarchySync(IntegrationTestCase):
 		self.assertGreaterEqual(out["unresolved"], 1)
 		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, da, "parent_da_hierarchy"), boss)
 		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, lost, "parent_da_hierarchy"), "All DA Hierarchy")
+		self.assertEqual(self._perms(boss), {boss, da})
+
+	def test_the_tree_button_queues_the_rebuild_through_run_doc_method(self):
+		"""Desk calls run_doc_method on the root (session auth), never a da_services.* path."""
+		from frappe.handler import run_doc_method
+
+		from da_services.services import hierarchy_rebuild
+
+		frappe.local.request = frappe._dict(method="POST")  # is_valid_http_method reads it
+		self.addCleanup(lambda: setattr(frappe.local, "request", None))
+		args = {"dt": sync.HIERARCHY, "dn": "All DA Hierarchy", "method": "rebuild_from_registry"}
+		with patch.object(hierarchy_rebuild, "enqueue", return_value=True) as enqueue:
+			run_doc_method(**args)
+		enqueue.assert_called_once_with()
+		self.assertEqual(frappe.response.get("message"), {"queued": True})
+
+		user = self._user(1)  # no System Manager / OAN Administrator role
+		frappe.set_user(user)
+		with patch.object(hierarchy_rebuild, "enqueue", return_value=True) as enqueue:
+			self.assertRaises(frappe.PermissionError, run_doc_method, **args)
+		enqueue.assert_not_called()
+
+	def test_add_child_from_the_tree_uses_frappe_add_node(self):
+		"""The tree's "Add Child" posts to frappe.desk.treeview.add_node (session auth)."""
+		from frappe.desk.treeview import add_node
+
+		boss = self._user(2, username=f"{TAG}boss")
+		self._sync(boss)
+		frappe.db.set_value(sync.HIERARCHY, boss, "is_group", 1)
+		da = self._user(1)
+		frappe.local.form_dict = frappe._dict(
+			doctype=sync.HIERARCHY, parent=boss, is_root="false", is_group=0, user=da
+		)
+		self.addCleanup(lambda: setattr(frappe.local, "form_dict", frappe._dict()))
+		add_node()
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, da, "parent_da_hierarchy"), boss)
 		self.assertEqual(self._perms(boss), {boss, da})
 
 	def test_deleting_a_node_removes_the_permissions(self):

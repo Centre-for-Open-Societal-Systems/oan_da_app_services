@@ -9,6 +9,7 @@
   "full_name",
   "da_id",
   "designation",
+  "title",
   "status",
   "farmer_count",
   "sec_location",
@@ -108,6 +109,14 @@
    "label": "Designation",
    "link_filters": "[[\"DA Position\",\"is_active\",\"=\",1]]",
    "options": "DA Position"
+  },
+  {
+   "description": "Full name and designation, kept on every save: the node's title in Desk.",
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Title",
+   "read_only": 1
   },
   {
    "default": "Active",
@@ -212,7 +221,7 @@
  "index_web_pages_for_search": 1,
  "is_tree": 1,
  "links": [],
- "modified": "2026-12-23 12:00:00.000000",
+ "modified": "2026-12-23 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Hierarchy",
@@ -239,11 +248,11 @@
  ],
  "row_format": "Dynamic",
  "rows_threshold_for_grid_search": 20,
- "search_fields": "full_name",
+ "search_fields": "full_name,designation",
  "show_title_field_in_link": 1,
  "sort_field": "creation",
  "sort_order": "DESC",
  "states": [],
- "title_field": "full_name",
+ "title_field": "title",
  "track_changes": 1
 }

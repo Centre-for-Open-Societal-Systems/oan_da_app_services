@@ -748,11 +748,15 @@ saved without a parent is placed under the root. A node can only sit under a gro
 | `is_group` | Check | may have nodes under it |
 | `full_name`, `da_id` | Data | fetched from `user.full_name` / `user.username` |
 | `designation` | Link DA Position | |
+| `title` | Data (hidden) | the node's `title_field`: `<full_name> - <designation>`, set on every save (either part left out when empty); `after_migrate` fills it on older nodes |
 | `status` | Select Active / Inactive | from the DA Registry record's `record_status` at each login sync: `ACTIVE` is Active, `INACTIVE` / `ARCHIVED` Inactive, none leaves it as it is; the root is always Active |
 | `country`, `region`, `zone`, `woreda`, `kebele` | Link geo masters | the node's area; an Effective DA Kebele Assignment moves it (5.13) |
 | `fayda_id`, `mobile_number`, `specialisation` | Data | |
 | `reports_to` | Data | the boss's DA-ID from the DA Registry record (`reports_to`) |
 | `farmer_count` | Int | DA Kebele farmer counts summed for the node's location (`services/hierarchy_farmer_count.py`) |
+
+User's `title_field` is `username` (the DA-ID), set by a Property Setter in `setup/install.py`
+(`after_install` / `after_migrate`).
 
 **People scope.** The tree is what restricts which users someone may see, through Frappe
 User Permissions on `User`: `services/hierarchy_user_permissions.py` gives each user with a
@@ -767,12 +771,20 @@ everyone above its old and new parent) and daily. See `docs/rbac.md`.
 `username` is `reports_to`. When that User does not exist yet (the DA logged in before their
 boss), the node goes under the root with `reports_to` kept; the boss's own login sync then
 moves every node whose `reports_to` is the boss's DA-ID under the boss
-(`adopt_waiting_reports`), unless that node is above the boss. "Rebuild from DA Registry" on
-the DA Hierarchy tree (System Manager / OAN Administrator), and the patch
-`rebuild_da_hierarchy_from_registry` once after migrate, queue `services/hierarchy_rebuild.py`:
-every DA's record is read again, then each node is moved under the boss its `reports_to` names
-and the nested set and User Permissions are rebuilt. A `reports_to` with no User yet is logged
-and left in place.
+(`adopt_waiting_reports`), unless that node is above the boss.
+
+**Daily registry sync** (`services/hierarchy_rebuild.py`, Scheduled Job Type
+`hierarchy_rebuild.sync_hierarchy_scheduled`, `daily_long`; the tree's "Rebuild from DA
+Registry" button, System Manager / OAN Administrator, runs the same). Sized for some 200,000
+nodes:
+
+| Step | Job | What it does |
+|---|---|---|
+| 1 | dispatcher (`run_hierarchy_sync`) | Signs the Master Data Sync account in once (tokens shared through `frappe.cache`, 25 min); splits the Users with a DA Registry ID into chunks of 500 by name; starts 10 chunk jobs |
+| 2 | chunk (`run_chunk`, long queue, 60 min) | Reads each User's record (`get_subject_record`, 8 at a time, one shared token; an expired token is replaced once and the refused reads retried); writes only the node fields that changed (`designation`, area, DA Record fields, `reports_to`, `status`, `title`) with no document save; resyncs the User Permissions of a user whose status changed; makes the node of a User that has none. A record that cannot be read is counted and named in one Error Log per chunk. Queues the next chunk, so at most 10 run at a time |
+| 3 | finish (`finish_run`, after the last chunk) | Moves each node whose `reports_to` names another boss, recomputes `lft` / `rgt` in memory and writes only the nodes that changed (not Frappe's `rebuild_tree`, two queries per node), and resyncs the User Permissions of the moved users and the users above their old and new boss. A `reports_to` with no User yet is logged and left in place |
+
+RBAC and Kebele assignments are left to the login sync.
 
 **Inactive nodes.** An Inactive node keeps its place, so the people under it stay under it.
 Its user gets a User Permission on `User` for themselves only, and their own team is empty

@@ -8,11 +8,15 @@ deploy and must never duplicate or clobber operator changes.
 import frappe
 from frappe.core.doctype.user import user as user_module
 
+from da_services.da_services.doctype.da_hierarchy.da_hierarchy import set_missing_titles
 from da_services.integrations.da_registry import client as da_registry
 from da_services.services import constants as C
 from da_services.services.constants import NOT_ASSIGNED_KEBELE
 from da_services.services.da_registry_config import DEFAULT_SECTION_SEED
 from da_services.tests.da_registry_mock import MockDARegistryClient
+
+# User's title_field (Property Setter): the DA-ID.
+USER_TITLE_FIELD = "username"
 
 # (role name, desk_access). The DA works from the mobile app and the v1 API, so Desk is
 # off for that role; widening it later is a one-line change but should be a deliberate
@@ -58,12 +62,28 @@ def after_install():
 	seed_roles()
 	seed_not_assigned_kebele()
 	seed_portal_menu()
+	set_user_title_field()
 
 
 def after_migrate():
 	seed_roles()
 	seed_not_assigned_kebele()
 	seed_portal_menu()
+	set_user_title_field()
+	set_missing_titles()
+
+
+def set_user_title_field():
+	"""User's title is its username (the DA-ID): a Property Setter, written only when it differs."""
+	from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+	current = frappe.db.get_value(
+		"Property Setter",
+		{"doc_type": "User", "doctype_or_field": "DocType", "property": "title_field"},
+		"value",
+	)
+	if current != USER_TITLE_FIELD:
+		make_property_setter("User", None, "title_field", USER_TITLE_FIELD, "Data", for_doctype=True)
 
 
 def seed_portal_menu():
