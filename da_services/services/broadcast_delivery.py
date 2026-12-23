@@ -62,14 +62,14 @@ def team_agents(area: dict[str, str]) -> list[dict]:
 	"""The Development Agents the session user sees in ``area`` ({level: code}; empty is every area).
 
 	The rows of POST /da-agents: ``frappe.get_list`` applies DocPerm and User Permissions, the root
-	is left out, and the designation is an active Development Agent position.
+	is left out, the designation is an active Development Agent position, and the node is Active.
 	"""
 	positions = da_service.development_agent_positions()
 	if not positions:  # "in" with no values: nobody is a Development Agent
 		return []
 	return frappe.get_list(
 		da_service.HIERARCHY,
-		filters={"name": ("!=", ROOT), "designation": ("in", positions), **area},
+		filters={"name": ("!=", ROOT), "designation": ("in", positions), "status": "Active", **area},
 		fields=["user", "da_id", "mobile_number"],
 		order_by="full_name asc, name asc",
 		limit=0,

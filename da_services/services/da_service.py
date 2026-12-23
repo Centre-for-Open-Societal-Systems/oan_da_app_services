@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.utils import get_time, getdate
 
-from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
+from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ACTIVE, INACTIVE, ROOT
 from da_services.integrations.da_registry.client import get_client
 from da_services.integrations.da_registry.schemas import DAReference
 from da_services.services import constants as C
@@ -233,7 +233,7 @@ def team_root(user: str) -> tuple[str, dict | None]:
 	- someone with nobody under them (a DA): their boss's node (the boss's reports, them included)
 	- a DA with no boss (placed straight under the root): their own node, so just them, never the
 	  whole tree
-	- no node: none
+	- no node, or an Inactive node: none
 	"""
 	if not user or user == "Guest":
 		return TEAM_NONE, None
@@ -241,9 +241,9 @@ def team_root(user: str) -> tuple[str, dict | None]:
 		return TEAM_ALL, frappe.db.get_value(HIERARCHY, ROOT, _NODE_FIELDS, as_dict=True)
 
 	node = frappe.db.get_value(
-		HIERARCHY, {"user": user}, [*_NODE_FIELDS, "parent_da_hierarchy"], as_dict=True
+		HIERARCHY, {"user": user}, [*_NODE_FIELDS, "parent_da_hierarchy", "status"], as_dict=True
 	)
-	if not node:
+	if not node or node.status == INACTIVE:
 		return TEAM_NONE, None
 	if node.rgt - node.lft > 1:  # nested set: someone sits under this node
 		return TEAM_REPORTS, node
@@ -254,11 +254,11 @@ def team_root(user: str) -> tuple[str, dict | None]:
 
 
 def _team_nodes(root: dict) -> list[dict]:
-	"""Every user node under ``root`` (not ``root`` itself), top of the tree first."""
+	"""Every user node under ``root`` (not ``root`` itself), with its status, top of the tree first."""
 	return frappe.get_all(
 		HIERARCHY,
 		filters={"lft": (">", root.lft), "rgt": ("<", root.rgt), "user": ("is", "set")},
-		fields=[*_NODE_FIELDS, "parent_da_hierarchy"],
+		fields=[*_NODE_FIELDS, "parent_da_hierarchy", "status"],
 		order_by="lft asc",
 	)
 
@@ -467,7 +467,7 @@ def list_hierarchy_da_geo(
 	positions = development_agent_positions()
 	if not positions:
 		return []
-	filters: dict = {"name": ("!=", ROOT), "designation": ("in", positions)}
+	filters: dict = {"name": ("!=", ROOT), "designation": ("in", positions), "status": ACTIVE}
 	for field, value in (
 		("region", region),
 		("zone", zone),
@@ -508,8 +508,8 @@ def list_hierarchy_da_geo(
 def _hierarchy_das(filters: dict) -> list[DAReference]:
 	"""The DA nodes of the DA Hierarchy matching ``filters``, as DAReference rows for _query.
 
-	A DA node has a user and a designation whose DA Position has Is Development Agent ticked;
-	with no such position nobody is listed. Where the node sits in the tree (people under it
+	A DA node is Active, has a user and a designation whose DA Position has Is Development
+	Agent ticked; with no such position nobody is listed. Where the node sits in the tree (people under it
 	or not) does not matter.
 
 	DA-ID is the node user's ``username`` (empty without one); Fayda ID, Specialisation (a
@@ -523,7 +523,7 @@ def _hierarchy_das(filters: dict) -> list[DAReference]:
 		return []
 	nodes = frappe.get_all(
 		HIERARCHY,
-		filters={**filters, "user": ("is", "set"), "designation": ("in", positions)},
+		filters={**filters, "user": ("is", "set"), "designation": ("in", positions), "status": ACTIVE},
 		fields=[*_NODE_FIELDS, *_DA_RECORD_FIELDS],
 		order_by="lft asc",
 		limit_page_length=0,
@@ -575,7 +575,8 @@ def my_team_tree(user: str | None = None) -> dict:
 	"""The signed-in user's team as a tree: team_root() and everyone under it, by reporting line.
 
 	Each node: {name, user, full_name, designation, region, zone, woreda, kebele, is_group,
-	da_id, reports: [...]}; da_id is the user's DA-ID when they have one.
+	da_id, reports: [...]}; da_id is the user's DA-ID when they have one. An Inactive node is
+	left out, and the people under it hang from its nearest Active node above.
 
 	Returns:
 	    {"team": "all" | "reports" | "peers" | "self" | "none", "tree": {node} | None}
@@ -589,12 +590,17 @@ def my_team_tree(user: str | None = None) -> dict:
 
 	# Step 2: Its subtree, top first, and the DA-IDs of its users
 	nodes = _team_nodes(root)
-	da_ids = _da_ids_of([n.user for n in nodes] + ([root.user] if root.user else []))
+	active = [n for n in nodes if n.status != INACTIVE]
+	da_ids = _da_ids_of([n.user for n in active] + ([root.user] if root.user else []))
 
 	# Step 3: Hang every node under its parent
 	tree = {**_node_summary(root), "da_id": da_ids.get(root.user), "reports": []}
 	by_name = {root.name: tree}
 	for n in nodes:  # lft order: a parent always comes before its children
+		if n.status == INACTIVE:
+			# Not shown: whoever is under it goes to the node it would have hung from.
+			by_name[n.name] = by_name.get(n.parent_da_hierarchy)
+			continue
 		item = {**_node_summary(n), "da_id": da_ids.get(n.user), "reports": []}
 		by_name[n.name] = item
 		parent = by_name.get(n.parent_da_hierarchy)

@@ -15,6 +15,33 @@ frappe.treeview_settings["DA Hierarchy"] = {
 			},
 			condition: 'frappe.boot.user.can_create.indexOf("DA Hierarchy") !== -1',
 		},
+		{
+			// Re-read every DA's record and put each node under the boss its Reports To names.
+			label: __("Rebuild from DA Registry"),
+			action: function () {
+				frappe.confirm(
+					__(
+						"Re-read every DA's record from the DA Registry and move each node under the boss it reports to? This runs in the background."
+					),
+					() =>
+						frappe
+							.call({
+								method: "da_services.services.hierarchy_rebuild.enqueue_rebuild",
+								type: "POST",
+							})
+							.then((r) =>
+								frappe.show_alert({
+									message: r.message && r.message.queued
+										? __("Rebuild queued. Refresh the tree when it has run.")
+										: __("A rebuild is already queued."),
+									indicator: "blue",
+								})
+							)
+				);
+			},
+			condition: () =>
+				frappe.user.has_role("System Manager") || frappe.user.has_role("OAN Administrator"),
+		},
 	],
 	onload: function (treeview) {
 		treeview.make_tree();

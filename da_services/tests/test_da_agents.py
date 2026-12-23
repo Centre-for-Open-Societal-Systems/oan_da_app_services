@@ -81,6 +81,18 @@ class TestDAAgents(IntegrationTestCase):
 		self.assertEqual(out["status"], "success", out)
 		return frappe._dict(agents=out["data"], total=out["meta"]["total"], meta=out["meta"])
 
+	def test_status_filter_hides_inactive_nodes_by_default(self):
+		both = [SPEC_A, SPEC_B]
+		frappe.db.set_value("DA Hierarchy", USERS[1], "status", "Inactive")
+		self.assertEqual([a["user"] for a in self._list(specialisation=both)["agents"]], [USERS[0], USERS[2]])
+		self.assertEqual(
+			[a["user"] for a in self._list(specialisation=both, status="Inactive")["agents"]], [USERS[1]]
+		)
+		data = self._list(specialisation=both, status="all")
+		self.assertEqual(([a["user"] for a in data["agents"]], data["total"]), (list(USERS), 3))
+		self.assertEqual([a["status"] for a in data["agents"]], ["Active", "Inactive", "Active"])
+		self.assertEqual(self._call(status="Gone")["code"], "VALIDATION_ERROR")
+
 	def test_multi_value_filters_search_and_pages(self):
 		both = [SPEC_A, SPEC_B]
 		data = self._list(specialisation=both)

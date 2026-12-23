@@ -6,6 +6,10 @@
 Laid out like ERPNext's Department: one root record, "All DA Hierarchy", that has no user and
 is the only node without a parent; every other node is a user, and one saved without a
 parent is placed under the root.
+
+Status (Active / Inactive) comes from the DA Registry record. An Inactive node keeps its place,
+so the people under it stay under it; team lists leave it out and its user sees only themselves
+(services/hierarchy_user_permissions.py).
 """
 
 import frappe
@@ -16,6 +20,8 @@ from da_services.services import hierarchy_user_permissions
 
 # Not "DA Hierarchy": Frappe refuses a name equal to its doctype (naming.validate_name).
 ROOT = "All DA Hierarchy"
+ACTIVE = "Active"
+INACTIVE = "Inactive"
 
 
 class DAHierarchy(NestedSet):
@@ -43,6 +49,7 @@ class DAHierarchy(NestedSet):
 			frappe.throw(_("{0} is the root: it has no user and no parent.").format(frappe.bold(ROOT)))
 		self.is_group = 1
 		self.full_name = ROOT
+		self.status = ACTIVE
 
 	def validate_parent_is_group(self):
 		"""A node can only sit under a group: NestedSet checks the node itself, not its parent,

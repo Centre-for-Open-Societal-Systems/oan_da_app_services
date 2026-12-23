@@ -5,6 +5,10 @@ own User and for the User of every node under theirs (the tree's ``lft`` / ``rgt
 manager sees their whole team, and a DA with no reports only themselves. A user with no
 node gets none. Only ``User`` is restricted: the node's geography and designation are not.
 
+An Inactive node's user gets a permission for their own User only: not none, which would
+leave ``User`` unrestricted for them. The users above still have the Inactive user and
+everyone under them, so their past records stay visible.
+
 The permissions are kept in step when a DA Hierarchy node is saved or deleted (for the
 node's user and everyone above it, whose team changed) and by a daily job for all. This
 module owns every User Permission on ``User``: one that is not wanted is removed.
@@ -18,13 +22,18 @@ from da_services.utils.user_permission_sync import reconcile, sync_each, users_w
 
 HIERARCHY = "DA Hierarchy"
 ALLOW = "User"
+# DA Hierarchy's status (da_hierarchy.INACTIVE: that module imports this one).
+INACTIVE = "Inactive"
 
 
 def wanted_permissions(user: str) -> set[tuple[str, str]]:
-	"""``(User, u)`` for ``user`` and the user of every node under theirs."""
-	node = frappe.db.get_value(HIERARCHY, {"user": user}, ["lft", "rgt"], as_dict=True)
+	"""``(User, u)`` for ``user`` and the user of every node under theirs; only ``user``
+	when their node is Inactive."""
+	node = frappe.db.get_value(HIERARCHY, {"user": user}, ["lft", "rgt", "status"], as_dict=True)
 	if not node:
 		return set()
+	if node.status == INACTIVE:
+		return {(ALLOW, user)}
 	users = frappe.get_all(
 		HIERARCHY,
 		filters={"lft": (">=", node.lft), "rgt": ("<=", node.rgt), "user": ("is", "set")},
