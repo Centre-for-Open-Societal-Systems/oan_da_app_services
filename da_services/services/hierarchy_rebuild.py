@@ -10,7 +10,8 @@ before that:
 - ``relink_from_reports_to``: moves each node whose Reports To names a User other than its
   current parent's, rebuilds the nested set once, and resyncs the hierarchy User Permissions.
 - ``enqueue_rebuild``: the DA Hierarchy tree's "Rebuild from DA Registry" button (System
-  Manager / OAN Administrator), and the patch that runs it once after migrate.
+  Manager / OAN Administrator), through DA Hierarchy's ``rebuild_from_registry`` controller
+  method. Nothing runs it on migrate.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ JOB_TIMEOUT_SECONDS = 2 * 60 * 60
 REBUILD_ROLES = ("System Manager", C.ROLE_ADMIN)
 
 
-@frappe.whitelist(methods=["POST"])
 def enqueue_rebuild() -> dict:
 	"""Queue ``rebuild_from_registry`` (one at a time). System Manager / OAN Administrator."""
 	frappe.only_for(REBUILD_ROLES)

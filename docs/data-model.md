@@ -768,8 +768,7 @@ everyone above its old and new parent) and daily. See `docs/rbac.md`.
 boss), the node goes under the root with `reports_to` kept; the boss's own login sync then
 moves every node whose `reports_to` is the boss's DA-ID under the boss
 (`adopt_waiting_reports`), unless that node is above the boss. "Rebuild from DA Registry" on
-the DA Hierarchy tree (System Manager / OAN Administrator), and the patch
-`rebuild_da_hierarchy_from_registry` once after migrate, queue `services/hierarchy_rebuild.py`:
+the DA Hierarchy tree (System Manager / OAN Administrator) queues `services/hierarchy_rebuild.py`:
 every DA's record is read again, then each node is moved under the boss its `reports_to` names
 and the nested set and User Permissions are rebuilt. A `reports_to` with no User yet is logged
 and left in place.

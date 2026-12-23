@@ -71,19 +71,20 @@ class DAHierarchy(NestedSet):
 	def after_delete(self):
 		hierarchy_user_permissions.sync_for_change(self.user, [self.parent_da_hierarchy])
 
+	@frappe.whitelist(methods=["POST"])
+	def rebuild_from_registry(self) -> dict:
+		"""The tree's "Rebuild from DA Registry": queue services/hierarchy_rebuild.py.
+
+		Called with ``run_doc_method`` on the root, so Desk's session authenticates it: every
+		``/api/method/da_services.*`` path takes a JWT only (oan_auth_service middleware).
+		"""
+		from da_services.services import hierarchy_rebuild  # it imports this module
+
+		return hierarchy_rebuild.enqueue_rebuild()
+
 
 def on_doctype_update():
 	frappe.db.add_index("DA Hierarchy", ["lft", "rgt"])
-
-
-@frappe.whitelist()
-def add_node():
-	"""The tree's "Add Child". Pins the doctype, which otherwise comes from the request."""
-	from frappe.desk.treeview import make_tree_args
-
-	args = make_tree_args(**frappe.form_dict)
-	args.doctype = "DA Hierarchy"
-	frappe.get_doc(args).insert()
 
 
 def ensure_root():
