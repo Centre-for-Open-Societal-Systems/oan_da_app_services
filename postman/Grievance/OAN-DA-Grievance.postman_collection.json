@@ -33,6 +33,8 @@
     { "key": "from_date", "value": "" },
     { "key": "to_date", "value": "" },
     { "key": "search", "value": "" },
+    { "key": "sort_by", "value": "" },
+    { "key": "sort_order", "value": "" },
     { "key": "subject", "value": "Canal not cleaned" },
     { "key": "description", "value": "The irrigation canal has not been maintained this season." },
     { "key": "priority", "value": "Medium" },
@@ -167,7 +169,7 @@
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
             "url": "{{base_url}}/v1/da-services/grievances",
-            "description": "Upstream payload as sent: data.items + data.pagination. Sends page, page_size, status, category, location, from_date, to_date, search, and farmer_id only when the variable is not empty. Query params are added in the prerequest script."
+            "description": "Upstream payload as sent: data.items + data.pagination. Sends page, page_size, status, category, location, from_date, to_date, search, farmer_id, sort_by, and sort_order only when the variable is not empty. Query params are added in the prerequest script. sort_by / sort_order are forwarded to the Grievance Service as sent."
           },
           "event": [
             {
@@ -175,7 +177,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "['page', 'page_size', 'status', 'category', 'location', 'from_date', 'to_date', 'search', 'farmer_id'].forEach(function (key) {",
+                  "['page', 'page_size', 'status', 'category', 'location', 'from_date', 'to_date', 'search', 'farmer_id', 'sort_by', 'sort_order'].forEach(function (key) {",
                   "    const value = pm.variables.get(key);",
                   "    if (value) pm.request.url.query.upsert({ key: key, value: String(value) });",
                   "});"
@@ -195,6 +197,54 @@
                   "pm.test('List payload shape', function () {",
                   "    pm.expect(data.items).to.be.an('array');",
                   "    pm.expect(data.pagination.total_count).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List grievances sorted (escalated asc)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/v1/da-services/grievances?page=1&page_size=20&sort_by=escalated&sort_order=asc",
+              "host": ["{{base_url}}"],
+              "path": ["v1", "da-services", "grievances"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "page_size", "value": "20" },
+                { "key": "sort_by", "value": "escalated" },
+                { "key": "sort_order", "value": "asc" }
+              ]
+            },
+            "description": "Grievance Service ordering: escalated asc, then creation desc. Non-escalated rows come first, newest first, so a newly raised grievance is the first row."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Sorted list returns 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const items = ((pm.response.json() || {}).data || {}).items || [];",
+                  "const escalated = items.map(function (row) { return Boolean(Number(row.escalated)); });",
+                  "pm.test('Non-escalated rows come before escalated rows', function () {",
+                  "    const firstEscalated = escalated.indexOf(true);",
+                  "    if (firstEscalated === -1) return;",
+                  "    pm.expect(escalated.slice(firstEscalated).every(Boolean), 'escalated after first escalated row').to.be.true;",
+                  "});",
+                  "pm.test('submitted_on is descending within each escalated group', function () {",
+                  "    for (let i = 1; i < items.length; i++) {",
+                  "        if (escalated[i] !== escalated[i - 1]) continue;",
+                  "        const prev = items[i - 1].submitted_on || items[i - 1].creation;",
+                  "        const cur = items[i].submitted_on || items[i].creation;",
+                  "        if (!prev || !cur) continue;",
+                  "        pm.expect(new Date(prev).getTime(), items[i].ticket_number).to.be.at.least(new Date(cur).getTime());",
+                  "    }",
                   "});"
                 ]
               }

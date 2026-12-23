@@ -351,7 +351,7 @@ description (≥10), attachments[]`; offline → "QUEUED — case ID assigned on
 | Element | API | Source |
 |---|---|---|
 | Form options | `GET /grievances/options` → upstream types include `is_sensitive` (boolean) as sent; FE uses it for PIN-critical success UI | Grievance Service |
-| List + stats + facets | `GET /grievances?…&farmer_id=` → upstream `{items, pagination}` as sent (each row carries `farmer_id`, null when not filed with one) | Grievance Service via adapter; DA Grievance Link for raised_by / farmer link |
+| List + stats + facets | `GET /grievances?…&farmer_id=&sort_by=&sort_order=` → upstream `{items, pagination}` as sent (each row carries `farmer_id`, null when not filed with one). `sort_by` / `sort_order` forwarded as sent; the Grievance Service accepts `sort_by` `creation` (default), `modified`, `ticket_number`, `status`, `sla_due_date`, `service_category`, `grievance_type`, `escalated` and `sort_order` `asc`/`desc` (default `desc`), and silently falls back to the default for anything else. Escalated grievances stay first unless `sort_by=escalated`; `sort_by=escalated&sort_order=asc` puts a newly raised grievance on top | Grievance Service via adapter (does the sorting); DA Grievance Link for raised_by / farmer link |
 | Detail + thread + SLA | `GET /grievances/{ticket_id}` → upstream timeline envelope as sent, incl. `submitter {name, submitter_type, farmer_id, is_anonymous}` | Grievance Service |
 | Raise | `POST /grievances` JSON **or** multipart with the same fields (`submitter_type` required, `farmer_id` + farmer's name as `submitter_name` when raised for a farmer; optional `contact_mobile`, `contact_email`) + optional `files`/`file` (JPG/PNG/PDF/MP3; `client_op_id` required with files, reused on retry) → upstream `data` as sent (201); sensitive types may include `status_pin` (show ticket + PIN like the portal; no pre-submit OTP; guest view is Grievance Service SMS/email, not DA) | Grievance Service via adapter; ours: local Settings limits (default 10 files/request, 10 MB/file) |
 | Upload evidence (after filing) | `POST /grievances/{ticket_id}/attachments` multipart `files`, `document_type` → upstream rows as sent `[{attachment, file_name, mime_type, size_bytes, document_type, scan_status, scanned_at, creation, timeline_entry}]` | Grievance Service; ours: same local Settings limits |
@@ -521,7 +521,7 @@ application → Credit service (**no contract**); Plot boundary → Land Registr
 
 ### 2.18 Profile (`/profile`)
 
-Coded fields of a DA record (`salutation`, `gender`, `marital_status`, `education_tier`, `specialisation`, `position`, `qualifications[].education_level`, `family_members[].relationship`) are Master Data codes in every answer below and in `GET /me`, `GET /agents` and `GET /agents/my-team`. The screen reads each list with `GET /get_master_data?data_type=attribute&field_name=<LIST>`, caches it for a day and shows the code when a list cannot be read (`docs/da-registry-integration.md`, Codes and labels).
+Coded fields of a DA record (`salutation`, `gender`, `marital_status`, `education_tier`, `specialisation`, `position`, `qualifications[].education_level`, `family_members[].relationship`) are Master Data codes in every answer below and in `GET /me`, `GET /agents`, `GET /agents/my-team` and `GET /experts`. The screen reads each list with `GET /get_master_data?data_type=attribute&field_name=<LIST>`, caches it for a day and shows the code when a list cannot be read (`docs/da-registry-integration.md`, Codes and labels).
 
 `AGENT_PROFILE {name, role, agentId, location, email, phone, joinedOn, status}`; `AGENT_STATS {yearsOfService,
 serviceSince, kebelesAssigned, kebeles, certifications, certificationsPending}`; `LEARNING_SUMMARY {completed,
@@ -711,13 +711,13 @@ permission or an out-of-scope Link → 403.
 | 3 | `GET /master/regions|zones|woredas|kebeles`, `GET /master/reference-values` | forms, filters | Pushkar |
 | 4 | `GET /dashboard/summary` (role-aware), `GET /dashboard/today`, `GET /dashboard/geography-breakdown?level=` | DA + Supervisor + Admin dashboard | Nikky / DA-373 |
 | 5 | `GET /farmers`, `GET /farmers/{id}`, `/plots`, `/crops`, `/documents`, `/check-duplicate`, `GET /farmers/priority` | farmers, planner | Nikky (Farmer Registry adapter) |
-| 6 | `POST /farmers` (removed; registration is being rebuilt on `/registry_intake_form`) | register farmer | Nikky |
+| 6 | `POST /farmers` | register farmer | Nikky |
 | 7 | `GET/POST /farmers/{id}/advisory-notes`, `POST /farmers/{id}/change-requests`, `GET /farmers/{id}/consents`, `POST .../withdraw` | farmer profile | Nikky |
 | 8 | `GET /farmers/{id}/credit-applications`, `GET …/credit-applications/{application_id}/full-profile`, `GET …/leads/{lead_id}/credit-info` (POST credit + service-payments later) | services Credit tile | DA-345 A2C pass-through list + full-profile + lead credit-info; POST still later |
 | 9 | `GET /visits`, `GET /visits/{id}`, `POST /visits`, `/reschedule`, `/start`, `/submit`, `/attachments`, `GET .../attachments`, `GET .../attachments/{id}/view` | visits | Nikky |
 | 10 | `GET /tasks`, `POST /tasks/{id}/done` | dashboard tasks | Nikky |
 | 11 | `GET /reports/activity`, `/export` | outcome page | Nikky |
-| 12 | `GET /assignments` (region/zone/woreda/kebele multi-select), `POST /assignments` | assignments (§2.20) | Nikky |
+| 12 | `GET /assignments` (region/zone/woreda/kebele multi-select), `POST /assignments`, `GET /assignments/coverage` | assignments (§2.20) | Nikky |
 | 13 | `GET /beneficiaries/segments`, `GET /beneficiaries`, `POST /beneficiaries/link`, `POST /beneficiaries/{id}/remove` | beneficiaries | Nikky |
 | 14 | Grievances (list, detail, raise, sync-status, retry) | grievances | Pushkar (ticket written) |
 | 15 | `GET /my-team` | my teams | Nikky |

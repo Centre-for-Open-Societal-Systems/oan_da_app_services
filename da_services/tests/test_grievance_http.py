@@ -246,6 +246,7 @@ class TestHttpClient(unittest.TestCase):
 		self.assertNotIn("complainant_id", list_call.kwargs["params"])
 		self.assertEqual(list_call.kwargs["params"]["farmer_id"], "FRM-000123")
 		self.assertEqual(list_call.kwargs["params"]["sort_order"], "desc")
+		self.assertNotIn("sort_by", list_call.kwargs["params"])
 
 		detail = client.get_grievance(ticket)
 		self.assertEqual(detail["ticket_number"], ticket)

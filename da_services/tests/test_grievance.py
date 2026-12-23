@@ -150,6 +150,22 @@ class TestGrievanceAPI(IntegrationTestCase):
 		self.assertEqual(body["data"]["pagination"]["total_count"], 0)
 		self.assertEqual(self.client.list_grievances.call_args.kwargs["farmer_id"], "FRM-000123")
 
+	def test_list_forwards_sort_by_and_sort_order(self):
+		self.client.list_grievances.return_value = {"items": [], "pagination": {}}
+		res = self._request("/api/v1/da-services/grievances?sort_by=status&sort_order=asc", user=DA_USER)
+		self.assertEqual(res.status_code, 200)
+		kwargs = self.client.list_grievances.call_args.kwargs
+		self.assertEqual(kwargs["sort_by"], "status")
+		self.assertEqual(kwargs["sort_order"], "asc")
+
+	def test_list_without_sort_keeps_the_upstream_default(self):
+		self.client.list_grievances.return_value = {"items": [], "pagination": {}}
+		res = self._request("/api/v1/da-services/grievances", user=DA_USER)
+		self.assertEqual(res.status_code, 200)
+		kwargs = self.client.list_grievances.call_args.kwargs
+		self.assertNotIn("sort_by", kwargs)
+		self.assertNotIn("sort_order", kwargs)
+
 	def test_get_grievance_detail(self):
 		self.client.get_grievance.return_value = _detail()
 		res = self._request("/api/v1/da-services/grievances/GRV-000001", user=SUPERVISOR)
