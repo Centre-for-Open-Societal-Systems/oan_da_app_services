@@ -31,6 +31,28 @@ A successful submit returns HTTP 201 with the upstream response `data` as sent. 
 
 List returns the upstream `data` exactly (`{items, pagination}`). Requests send `page`, `page_size`, and `sort_order=desc`. Optional filters are `status`, `category`, `location`, `from_date`, `to_date`, `search`, and `farmer_id` (exact match, STG-530; `farmer_id` on each row is null when the grievance was filed without one or the submitter is hidden). Row visibility is decided upstream from the FE bearer; DA Services does not narrow by role or geography.
 
+#### Sorting
+
+The FE picks the order with the Grievance Service's own `sort_by` and `sort_order`. DA Services forwards both as sent, without checking them; the Grievance Service owns the allowed values and does the ordering, and DA Services never reorders rows.
+
+Values the Grievance Service accepts (for reference; the Grievance Service is the source):
+
+| `sort_by` | Label |
+|---|---|
+| `creation` | Date submitted (default) |
+| `modified` | Last updated |
+| `ticket_number` | Ticket number |
+| `status` | Status |
+| `sla_due_date` | SLA due date |
+| `service_category` | Category |
+| `grievance_type` | Grievance type |
+| `escalated` | Escalated or not |
+
+- `sort_order` is `asc` or `desc` (default `desc`).
+- The Grievance Service matches `sort_by` exactly (lowercase). An unknown `sort_by` is not an error: it sorts by `creation`. `sort_order` is case-insensitive; anything other than `asc` is treated as `desc`. Send the values exactly as listed.
+- Blank or absent means the default. With neither sent, the upstream call is unchanged: `sort_order=desc` and no `sort_by`.
+- The Grievance Service always lists escalated grievances first (`escalated desc`, then `sort_by`), unless `sort_by=escalated`. So with the default order a newly raised grievance can land on page 2 or 3; `sort_by=escalated&sort_order=asc` lists non-escalated grievances first, newest first, which puts a newly raised grievance on top.
+
 Options merges two upstream payloads as sent: public `GET /v1/submitters/options` (categories, types, submitter types, channels) plus `statuses`, `departments`, `submission_channels`, and `officers` from `GET /v1/grievances/options`. No category tree is built and no field is renamed. The DA route forwards `service_category`, `category`, `department`, `administrative_area`, `search_country`, `country`, and `include_phone_extensions`.
 
 Summary returns the upstream `data` object unchanged: `cards` of `status`, `label`, `order`, `is_open`, `is_terminal`, and `count`. An HTTP error, or a `200` body whose `status` is `error`, is not returned as a summary.
