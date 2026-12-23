@@ -304,6 +304,14 @@ class TestHierarchySync(IntegrationTestCase):
 		self.assertEqual(node.is_group, 0)
 		self.assertEqual(self._perms(user), {user})  # only themselves
 
+	def test_the_title_is_the_full_name_and_designation(self):
+		user = self._user(1)
+		node = sync.HIERARCHY
+		self._sync(user, position=_position())
+		self.assertEqual(frappe.db.get_value(node, user, "title"), f"{TAG}1 - {TEST_POSITION}")
+		self._sync(user)  # no position: the full name alone
+		self.assertEqual(frappe.db.get_value(node, user, "title"), f"{TAG}1")
+
 	def test_the_node_gets_the_da_record_fields(self):
 		"""Fayda ID, Mobile Number and Specialisation (the code), for the DA's My Teams list."""
 		user = self._user(1)

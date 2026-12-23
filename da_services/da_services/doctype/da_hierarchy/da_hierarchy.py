@@ -43,6 +43,7 @@ class DAHierarchy(NestedSet):
 			if not self.parent_da_hierarchy:
 				self.parent_da_hierarchy = ROOT
 			self.validate_parent_is_group()
+		self.title = node_title(self.full_name, self.designation) or self.name
 
 	def validate_root(self):
 		if self.user or self.parent_da_hierarchy:
@@ -85,6 +86,27 @@ class DAHierarchy(NestedSet):
 
 def on_doctype_update():
 	frappe.db.add_index("DA Hierarchy", ["lft", "rgt"])
+
+
+def node_title(full_name: str | None, designation: str | None) -> str:
+	"""The node's title: "<full name> - <designation>", either part left out when empty."""
+	return " - ".join(part for part in (full_name, designation) if part)
+
+
+def set_missing_titles():
+	"""Fill ``title`` on nodes saved before it existed (after_migrate; none left: no writes)."""
+	for row in frappe.get_all(
+		"DA Hierarchy",
+		filters={"title": ("is", "not set")},
+		fields=["name", "full_name", "designation"],
+	):
+		frappe.db.set_value(
+			"DA Hierarchy",
+			row.name,
+			"title",
+			node_title(row.full_name, row.designation) or row.name,
+			update_modified=False,
+		)
 
 
 def ensure_root():
