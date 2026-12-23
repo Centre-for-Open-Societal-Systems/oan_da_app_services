@@ -73,6 +73,11 @@ def sync_for_change(user: str | None, parents: list[str | None]) -> None:
 		sync_user_permissions(u)
 
 
+def sync_users(users) -> None:
+	"""Resync ``users`` (those whose team changed), committing each; a failure is logged."""
+	sync_each(users, sync_user_permissions, "DA Hierarchy user permission sync")
+
+
 def sync_all_user_permissions() -> None:
 	"""Daily: every user with a node, and every user still holding a User permission."""
 	users = set(frappe.get_all(HIERARCHY, filters={"user": ("is", "set")}, pluck="user"))

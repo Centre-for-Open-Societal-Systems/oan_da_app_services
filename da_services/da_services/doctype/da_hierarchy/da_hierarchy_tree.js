@@ -4,7 +4,8 @@
 frappe.treeview_settings["DA Hierarchy"] = {
 	// Like Department: the tree starts at the one root record, "All DA Hierarchy".
 	ignore_fields: ["parent_da_hierarchy"],
-	add_tree_node: "da_services.da_services.doctype.da_hierarchy.da_hierarchy.add_node",
+	// "Add Child" uses Frappe's frappe.desk.treeview.add_node (the default): Desk's session is
+	// accepted there, while every da_services.* method path needs a JWT (oan_auth_service).
 	root_label: "All DA Hierarchy",
 	get_tree_root: true,
 	menu_items: [
@@ -26,8 +27,14 @@ frappe.treeview_settings["DA Hierarchy"] = {
 					() =>
 						frappe
 							.call({
-								method: "da_services.services.hierarchy_rebuild.enqueue_rebuild",
-								type: "POST",
+								// run_doc_method on the root: Desk's session is accepted there,
+								// while a da_services.* method path needs a JWT.
+								method: "run_doc_method",
+								args: {
+									dt: "DA Hierarchy",
+									dn: "All DA Hierarchy",
+									method: "rebuild_from_registry",
+								},
 							})
 							.then((r) =>
 								frappe.show_alert({
