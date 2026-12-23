@@ -16,9 +16,12 @@ whichever field changed:
      when DA Position has no such code), country not set, and the parent from
      ``reports_to`` (the User whose ``username`` it is), and the DA Record fields: Fayda ID
      from ``foundational_id`` and Specialisation (a DA_SPECIALISATION code) from
-     ``specialisation``. A boss with no node yet gets a group node under the root. Saving the
-     node updates the hierarchy User Permissions on ``User``
-     (services/hierarchy_user_permissions.py);
+     ``specialisation``, and Reports To (the boss's DA-ID) from ``reports_to``. A boss with no
+     node yet gets a group node under the root; a boss with no User yet leaves the node under
+     the root, and the boss's own sync later moves it under them (every node whose Reports To
+     is their DA-ID). Status from ``record_status``: ``ACTIVE`` is Active, any other value
+     Inactive, and none leaves it as it is. Saving the node updates the hierarchy User
+     Permissions on ``User`` (services/hierarchy_user_permissions.py);
    - a **DA RBAC Assignment**: role Development Agent, active, scope from ``region_code``
      / ``zone_code`` / ``woreda_code``, effective today. Skipped when the record has no
      ``region_code``;
@@ -42,7 +45,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, today
 
-from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
+from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ACTIVE, INACTIVE, ROOT, ensure_root
 from da_services.da_services.doctype.da_kebele_assignment.da_kebele_assignment import LIVE_STATES
 from da_services.services import constants as C
 from da_services.services import utils
@@ -282,7 +285,11 @@ def _ensure_hierarchy(user: str, record: dict) -> str:
 	if values["designation"] and not frappe.db.exists("DA Position", values["designation"]):
 		values["designation"] = None
 	values.update(_da_record_values(record))
-	values["parent_da_hierarchy"] = _boss_node(user, _code(record, "reports_to")) or ROOT
+	values["reports_to"] = _code(record, "reports_to")
+	values["parent_da_hierarchy"] = _boss_node(user, values["reports_to"]) or ROOT
+	status = _node_status(record)
+	if status:
+		values["status"] = status
 	if frappe.db.exists(HIERARCHY, {"user": user}):
 		doc = frappe.get_doc(HIERARCHY, {"user": user})
 		doc.update(values)
@@ -291,7 +298,45 @@ def _ensure_hierarchy(user: str, record: dict) -> str:
 	# A group when anyone reports to the user; a group stays one.
 	doc.is_group = 1 if doc.is_group or _has_reports(user) else 0
 	doc.save(ignore_permissions=True)
+	adopt_waiting_reports(doc.name)
 	return doc.name
+
+
+def _node_status(record: dict) -> str | None:
+	"""Active / Inactive from ``record_status`` (ACTIVE, INACTIVE, ARCHIVED); None without one."""
+	value = (_code(record, "record_status") or "").upper()
+	if not value:
+		return None
+	return ACTIVE if value == "ACTIVE" else INACTIVE
+
+
+def adopt_waiting_reports(node: str) -> list[str]:
+	"""Move under ``node`` every node whose Reports To is its user's DA-ID and that sits
+	elsewhere, as when a DA logged in before their boss had a User. Returns the moved nodes.
+
+	A node above ``node`` is left where it is: moving it under ``node`` would make a loop.
+	"""
+	row = frappe.db.get_value(HIERARCHY, node, ["user", "lft", "rgt", "is_group"], as_dict=True)
+	da_id = row and frappe.db.get_value("User", row.user, "username")
+	if not da_id:
+		return []
+	waiting = frappe.get_all(
+		HIERARCHY,
+		filters={"reports_to": da_id, "parent_da_hierarchy": ("!=", node), "name": ("!=", node)},
+		fields=["name", "lft", "rgt"],
+	)
+	waiting = [w for w in waiting if not (w.lft < row.lft and w.rgt > row.rgt)]
+	if not waiting:
+		return []
+	if not row.is_group:
+		boss = frappe.get_doc(HIERARCHY, node)
+		boss.is_group = 1
+		boss.save(ignore_permissions=True)
+	for w in waiting:
+		child = frappe.get_doc(HIERARCHY, w.name)
+		child.parent_da_hierarchy = node
+		child.save(ignore_permissions=True)
+	return [w.name for w in waiting]
 
 
 def _da_record_values(record: dict) -> dict:

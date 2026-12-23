@@ -73,7 +73,9 @@ Frappe then restricts every DocType with a Link field to `User` (`DA Hierarchy.u
 manager sees their whole team, a DA only themselves, and moving a node in the tree moves
 its subtree's visibility. The sync runs for the node's user and every user above its old
 and new parent when a node is saved or deleted, and daily. A user with no node has no User
-Permission on `User` and is not restricted by person. `owner` is not a Link field, so a
+Permission on `User` and is not restricted by person. A user whose node is Inactive (from the
+DA Registry record's `record_status`) has a User Permission for themselves only; the users above
+them keep seeing them and their reports. `owner` is not a Link field, so a
 domain that scopes by owner (Knowledge Base drafts) checks it against these User
 Permissions itself.
 

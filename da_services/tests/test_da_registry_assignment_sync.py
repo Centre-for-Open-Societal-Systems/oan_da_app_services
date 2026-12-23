@@ -393,6 +393,79 @@ class TestHierarchySync(IntegrationTestCase):
 		self.assertNotIn(sync.HIERARCHY, allows)
 		self.assertNotIn("DA Country", allows)
 
+	def test_a_da_who_logs_in_before_their_boss_moves_under_the_boss_later(self):
+		da = self._user(1)
+		self._sync(da, reports_to=f"{TAG}boss")  # the boss has no User yet
+		node = frappe.get_doc(sync.HIERARCHY, da)
+		self.assertEqual((node.parent_da_hierarchy, node.reports_to), ("All DA Hierarchy", f"{TAG}boss"))
+
+		boss = self._user(2, username=f"{TAG}boss")
+		self._sync(boss)  # the boss's own login sync
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, da, "parent_da_hierarchy"), boss)
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, boss, "is_group"), 1)
+		self.assertEqual(self._perms(boss), {boss, da})
+		self.assertEqual(self._perms(da), {da})
+
+	def test_a_boss_is_never_moved_under_their_own_report(self):
+		boss = self._user(2, username=f"{TAG}boss")
+		da = self._user(1, username=f"{TAG}da")
+		self._sync(da, reports_to=f"{TAG}boss")
+		self._sync(boss, reports_to=f"{TAG}da")  # a loop in the registry
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, da, "parent_da_hierarchy"), boss)
+		self.assertNotEqual(frappe.db.get_value(sync.HIERARCHY, boss, "parent_da_hierarchy"), da)
+
+	def test_status_comes_from_record_status(self):
+		user = self._user(1)
+		self.assertEqual(
+			frappe.db.get_value(sync.HIERARCHY, self._sync(user)["hierarchy"], "status"), "Active"
+		)
+		self._sync(user, record_status="INACTIVE")
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, user, "status"), "Inactive")
+		self._sync(user)  # no record_status: left as it is
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, user, "status"), "Inactive")
+		self._sync(user, record_status="ACTIVE")
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, user, "status"), "Active")
+		self._sync(user, record_status="ARCHIVED")
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, user, "status"), "Inactive")
+
+	def test_an_inactive_node_stays_in_place_and_is_hidden_from_the_team(self):
+		from da_services.services import da_service
+
+		top = self._user(3, username=f"{TAG}top")
+		mid = self._user(2, username=f"{TAG}mid")
+		da = self._user(1)
+		self._sync(mid, reports_to=f"{TAG}top", record_status="INACTIVE")
+		self._sync(da, reports_to=f"{TAG}mid")
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, da, "parent_da_hierarchy"), mid)
+		# The bosses above still see the Inactive user and their reports; they see only themselves.
+		self.assertEqual(self._perms(top), {top, mid, da})
+		self.assertEqual(self._perms(mid), {mid})
+		self.assertEqual(da_service.team_root(mid), (da_service.TEAM_NONE, None))
+		# The tree leaves the Inactive node out and hangs its report from the node above.
+		tree = da_service.my_team_tree(top)["tree"]
+		self.assertEqual([r["user"] for r in tree["reports"]], [da])
+
+	def test_relink_moves_nodes_under_the_boss_their_reports_to_names(self):
+		from frappe.utils.nestedset import rebuild_tree
+
+		from da_services.services import hierarchy_rebuild
+
+		boss = self._user(2, username=f"{TAG}boss")
+		da = self._user(1)
+		lost = self._user(3)
+		self._sync(da, reports_to=f"{TAG}boss")
+		self._sync(lost, reports_to=f"{TAG}nobody")
+		# As a node made before Reports To was kept: under the root, its boss's group left behind.
+		frappe.db.set_value(sync.HIERARCHY, da, "parent_da_hierarchy", "All DA Hierarchy")
+		rebuild_tree(sync.HIERARCHY)
+		with patch.object(frappe.db, "commit"):  # sync_each commits per user; keep the test's rollback
+			out = hierarchy_rebuild.relink_from_reports_to()
+		self.assertGreaterEqual(out["moved"], 1)
+		self.assertGreaterEqual(out["unresolved"], 1)
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, da, "parent_da_hierarchy"), boss)
+		self.assertEqual(frappe.db.get_value(sync.HIERARCHY, lost, "parent_da_hierarchy"), "All DA Hierarchy")
+		self.assertEqual(self._perms(boss), {boss, da})
+
 	def test_deleting_a_node_removes_the_permissions(self):
 		boss = self._user(2, username=f"{TAG}boss")
 		da = self._user(1)

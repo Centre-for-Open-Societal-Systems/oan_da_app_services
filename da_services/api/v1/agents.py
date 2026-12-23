@@ -370,7 +370,11 @@ DA_AGENT_FIELDS = (
 	"farmer_count",
 	"parent_da_hierarchy",
 	"is_group",
+	"status",
+	"reports_to",
 )
+# /da-agents ``status``: one node status, or "all" for both. Default Active.
+DA_AGENT_STATUSES = ("Active", "Inactive", "all")
 
 
 def _filter_values(field: str, value) -> list[str]:
@@ -404,6 +408,7 @@ def list_da_agents(**kwargs):
 	        "user": [...],
 	        "da_id": [...],
 	        "search": "abebe",
+	        "status": "Active",
 	        "limit": 20,
 	        "start": 0,
 	        "include_attendance": true,
@@ -412,6 +417,8 @@ def list_da_agents(**kwargs):
 	- region, zone, woreda, kebele, specialisation, user, da_id: a list of values (a single
 	  string is one value), matched exactly
 	- search: part of the DA-ID or full name
+	- status: ``Active`` (default), ``Inactive``, or ``all`` for both; a node's status comes from
+	  its DA Registry record
 	- limit: page size (default 50, at most 500); start: offset (default 0)
 	- include_attendance: true adds ``check_in`` / ``check_out`` to each row: the first Punch In
 	  and last Punch Out of today on DA Attendance Punch, joined on the row's ``user``
@@ -422,9 +429,18 @@ def list_da_agents(**kwargs):
 	"""
 	from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT
 
-	body = request_fields(kwargs, *DA_AGENT_FILTERS, "search", "limit", "start", "include_attendance")
+	body = request_fields(
+		kwargs, *DA_AGENT_FILTERS, "search", "status", "limit", "start", "include_attendance"
+	)
 	positions = da_service.development_agent_positions()
 	filters: dict = {"name": ("!=", ROOT), "designation": ("in", positions)}
+	status = body.get("status") or "Active"
+	if status not in DA_AGENT_STATUSES:
+		frappe.throw(
+			_("status must be one of {0}.").format(", ".join(DA_AGENT_STATUSES)), frappe.ValidationError
+		)
+	if status != "all":
+		filters["status"] = status
 	for field in DA_AGENT_FILTERS:
 		values = _filter_values(field, body.get(field))
 		if values:
