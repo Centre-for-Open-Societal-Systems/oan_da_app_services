@@ -294,7 +294,7 @@ class TestMe(_Base):
 
 
 class TestRbacAdminApi(_Base):
-	def test_admin_creates_lists_updates_and_revokes(self):
+	def test_admin_creates_updates_and_revokes(self):
 		frappe.set_user(ADMIN)
 		created = rbac_api.create_assignment(
 			user=PLAIN, role=C.ROLE_EXECUTIVE, region_scope="ET03", notes="regional view"
@@ -302,10 +302,6 @@ class TestRbacAdminApi(_Base):
 		self.assertEqual(created["status"], "success", created)
 		name = created["data"]["name"]
 		self.assertEqual(created["data"]["assigned_by"], ADMIN)
-
-		listed = rbac_api.list_assignments(user=PLAIN)
-		self.assertEqual(listed["data"][0]["name"], name)
-		self.assertEqual(listed["meta"]["count"], 1)
 
 		updated = rbac_api.update_assignment(name, notes="updated")
 		self.assertEqual(updated["data"]["notes"], "updated")
@@ -324,7 +320,7 @@ class TestRbacAdminApi(_Base):
 	def test_supervisor_reads_but_cannot_administer_assignments(self):
 		# DA RBAC Assignment gives Supervisor read only (Role Permission Manager).
 		frappe.set_user(SUP)
-		self.assertEqual(rbac_api.list_assignments()["status"], "success")
+		self.assertTrue(frappe.has_permission("DA RBAC Assignment", "read", user=SUP))
 		out = rbac_api.create_assignment(
 			user=PLAIN, role=C.ROLE_SUPERVISOR, region_scope="ET04", woreda_scope="ET04-W01"
 		)

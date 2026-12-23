@@ -12,9 +12,6 @@ GET /api/v1/da-services/farmers/{id}/permissions
 GET /api/v1/da-services/farmers/{id}/plots
 GET /api/v1/da-services/farmers/{id}/photo          (signed link, read fresh)
 GET /api/v1/da-services/farmers/{id}/change-requests   (DA-272)
-POST /api/v1/da-services/farmers
-POST /api/v1/da-services/farmers/registrations/documents
-GET /api/v1/da-services/farmers/registrations/{submission_id}   (DA-272)
 
 DA-39: Adds pending action state (system-derived chip) to farmer list.
 
@@ -33,7 +30,6 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_time
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
-from pydantic import ValidationError as PydanticValidationError
 from werkzeug.wrappers import Response
 
 from da_services.api.router import route
@@ -45,7 +41,6 @@ from da_services.integrations.farmer_registry.client import (
 	FarmerRegistryClientError,
 	FarmerRegistryServerError,
 )
-from da_services.integrations.farmer_registry.schemas import FarmerRegistrationForm
 from da_services.services import constants as C
 from da_services.services import farmers
 from da_services.services import visits as visit_svc
@@ -536,186 +531,3 @@ def get_farmer_photo(farmer_id: str):
 
 	photo = get_farmer_registry_client().get_farmer_photo(farmer_id) or {}
 	return success_response(data={"photo_url": photo.get("url"), "document_id": photo.get("document_id")})
-
-
-@route("/farmers", methods=("POST",), summary="Register a new farmer")
-@frappe.whitelist()
-@handle_api_errors
-def register_farmer():
-	"""Register a new farmer in the Farmer Registry.
-
-	Site config farmer_registry_register_mode picks the registry path:
-	"ingest" (default, one async ingest-data call, returns correlation_id) or
-	"intake" (the staff intake form: each section saved into one draft, then
-	finalized for approval; returns submission_id).
-
-	Allowed roles: Development Agent, Supervisor, Admin (Executive is read-only).
-
-	Request body (JSON):
-	    {
-	        "first_name": "Abebe",            // required
-	        "father_name": "Kebede",
-	        "grandfather_name": "Tesfaye",    // registry last name; required for intake
-	        "gender": "male",                 // required for intake
-	        "date_of_birth": "1985-04-12",    // required for intake
-	        "phone": "0911234567",
-	        "kebele": "ET04080101",           // intake: Master Data kebele id; ingest: numeric P-code
-	        "national_id": "1234567890123456",  // Fayda FAN (16) or FIN (12)
-	        "fayda_rid": "<29 digits>",
-	        "location": "9.0300 38.7400 2350 5",
-	        "marital_status": "married",      // required for intake
-	        "education_level": "primary",     // required for intake
-	        "income_sources": ["crop", "livestock"],
-	        "disabled": false,
-	        "household": {                    // the farmer is the head and counts in size
-	            "size": 2, "other_land_owner": false,
-	            "members": [{"first_name": "Almaz", "grandfather_name": "Tesfaye", "gender": "female",
-	                         "date_of_birth": "1990-01-01", "relationship": "spouse"}]
-	        },
-	        "identity_document_id": "<from POST /farmers/registrations/documents>",  // required for intake
-	        "identity_document_type": "fayda",
-	        "lands": [{"ownership": "owner", "area_hectare": 1.5}],
-	        "crops": [{"name": "teff", "planted_date": "2026-07-01"}],
-	        "livestock": [{"animal": "cattle", "count": 3}],
-	        "da_id": "DA-ID-001",
-	        "client_op_id": "<uuid>"          // optional idempotency key
-	    }
-
-	The body is validated against FarmerRegistrationForm (400 on bad input);
-	in intake mode, missing required fields and unknown codes are listed in
-	one 400. With client_op_id, resending the same request returns the
-	original event (status "DUPLICATE", duplicate: true) instead of
-	registering twice.
-
-	Returns:
-	    {
-	        "success": true,
-	        "data": {
-	            "correlation_id": "...",   // ingest
-	            "submission_id": "...",    // intake
-	            "event_id": "DA-INT-00123",
-	            "status": "SUCCESS" | "PENDING_APPROVAL",
-	            "message_id": "da-svc-...",
-	            "duplicate": false
-	        }
-	    }
-
-	If the registry answers but does not accept the submission, the response is
-	a 502 error (code FARMER_REGISTRY_REJECTED) carrying the event_id, the
-	registry's status and error code, and for intake the section that failed;
-	the registry's own message (e.g. a household rule) is in "message".
-	"""
-
-	# Parse JSON body (silent=True avoids a 500 on malformed JSON)
-	request_data = frappe.request.get_json(silent=True) if frappe.request else None
-	if not request_data and frappe.form_dict:
-		framework_keys = {"cmd", "_", "sid"}
-		request_data = {k: v for k, v in frappe.form_dict.items() if k not in framework_keys}
-
-	if not request_data:
-		frappe.throw(_("Request body is required and must be valid JSON."), frappe.ValidationError)
-
-	# Validate at the boundary: types, ranges and formats are checked here so the
-	# service and mapper only ever see a well-formed form.
-	try:
-		form = FarmerRegistrationForm(**request_data)
-	except PydanticValidationError as e:
-		problems = "; ".join(
-			f"{'.'.join(str(p) for p in err['loc']) or 'body'}: {err['msg']}" for err in e.errors()
-		)
-		frappe.throw(_("Invalid registration form: {0}").format(problems), frappe.ValidationError)
-
-	result = farmers.register_farmer(form.model_dump(mode="json", exclude_none=True))
-
-	# The registry answered but did not accept the submission (e.g. SYS-ERR-001):
-	# nothing was registered, so this must not read as a success to the DA.
-	if not result.get("success") and not result.get("duplicate"):
-		frappe.response["http_status_code"] = 502
-		return error_response(
-			_("Farmer Registry did not accept the registration: {0}").format(
-				result.get("error_message") or result.get("status") or _("unknown error")
-			),
-			"FARMER_REGISTRY_REJECTED",
-			details={
-				"event_id": result.get("event_id"),
-				"message_id": result.get("message_id"),
-				"submission_id": result.get("submission_id"),
-				"failed_section": result.get("failed_section"),
-				"registry_status": result.get("status"),
-				"registry_error_code": result.get("error_code"),
-			},
-		)
-
-	return success_response(
-		message=_("Registration already submitted.")
-		if result.get("duplicate")
-		else _("Farmer submitted for registration."),
-		data={
-			"correlation_id": result.get("correlation_id"),
-			"submission_id": result.get("submission_id"),
-			"event_id": result.get("event_id"),
-			"status": result.get("status"),
-			"message_id": result.get("message_id"),
-			"duplicate": bool(result.get("duplicate")),
-		},
-	)
-
-
-@route(
-	"/farmers/registrations/<submission_id>",
-	methods=("GET",),
-	summary="Read a farmer registration back from the registry",
-)
-@frappe.whitelist()
-@handle_api_errors
-def get_registration(submission_id: str):
-	"""Everything the registry holds for one registration (DA-272).
-
-	Use the ``submission_id`` returned by POST /farmers. Until registry staff
-	approve it the farmer exists only here, not in /farmers or /profile.
-
-	Returns:
-	    {"submission_id", "application_reference", "record_name",
-	     "status": DRAFT | PENDING_APPROVAL | APPROVED | REJECTED,
-	     "draft_status", "approval_status", "finalized_at", "approved_by", "approved_at",
-	     "sections": [{"section_id", "section_register_id", "is_list", "records": [...], "documents": [...]}],
-	     "event": {"event_id", "status", "last_error", "submitted_by", "submitted_at"} | null}
-
-	Admin reads any submission; other roles only ones made through DA
-	Services, and a DA only their own. 404 when unknown.
-	"""
-	if not submission_id:
-		frappe.throw(_("submission_id is required."), frappe.ValidationError)
-	try:
-		data = farmers.get_registration(submission_id)
-	except FarmerRegistryClientError as exc:
-		frappe.throw(str(exc), frappe.ValidationError)
-	except FarmerRegistryServerError:
-		frappe.response["http_status_code"] = 503
-		return error_response(str(_REGISTRY_UNAVAILABLE), "SERVICE_UNAVAILABLE")
-	return success_response(data=data)
-
-
-@route(
-	"/farmers/registrations/documents",
-	methods=("POST",),
-	status=201,
-	summary="Upload a farmer identity document for registration",
-)
-@frappe.whitelist(methods=["POST"])
-@handle_api_errors
-def upload_registration_document(**kwargs):
-	"""Upload the farmer's identity document to the Farmer Registry.
-
-	multipart/form-data with field "file" (PDF, JPEG or PNG, up to 5 MB).
-	Returns {"document_id", "file_name", "size"}; send document_id as
-	identity_document_id in POST /farmers. Needed for intake-mode registration.
-	"""
-	request = getattr(frappe.local, "request", None)
-	upload = request.files.get("file") if request is not None and request.files else None
-	if upload is None:
-		frappe.throw(_("file is required (multipart/form-data)."), frappe.ValidationError)
-	out = farmers.upload_registration_document(
-		upload.read(), upload.filename, upload.mimetype or upload.content_type
-	)
-	return success_response(data=out, message=_("Document uploaded."))

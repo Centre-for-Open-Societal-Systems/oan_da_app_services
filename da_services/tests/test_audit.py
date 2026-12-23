@@ -77,7 +77,7 @@ class TestAudit(IntegrationTestCase):
 
 		frappe.set_user(NO_ROLE)
 		with self.assertRaises(frappe.PermissionError):
-			rbac_service.list_assignments()
+			rbac_service.create_assignment(NO_ROLE, C.ROLE_DA)
 		frappe.set_user("Administrator")
 		denied = _events(action=audit.ACCESS_DENIED, decision="denied")
 		self.assertEqual(denied[0].reason, "missing permission")
@@ -110,7 +110,7 @@ class TestAudit(IntegrationTestCase):
 
 			frappe.set_user(NO_ROLE)  # no role permission on DA RBAC Assignment
 			with self.assertRaises(frappe.PermissionError):
-				rbac_service.list_assignments()
+				rbac_service.create_assignment(NO_ROLE, C.ROLE_DA)
 			frappe.set_user("Administrator")
 			self.assertEqual(_events(action=audit.ACCESS_DENIED), [])  # queued, not written
 			self.assertEqual(len(frappe.local.da_audit_pending), 1)

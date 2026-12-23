@@ -1,7 +1,6 @@
 """v1 agent assignments (docs/api-da-screens.md 1.1, 2.2; DA-37, DA-38).
 
 GET  /api/v1/da-services/assignments?region=&zone=&woreda=&kebele=&limit=&start=
-GET  /api/v1/da-services/assignments/coverage?woreda=
 POST /api/v1/da-services/assignments  {user, kebele, region, zone, woreda, effective_date, reason, client_op_id}
 
 A Supervisor lists and assigns within their Woreda; an Executive reads their Region.
@@ -14,26 +13,12 @@ import json
 import frappe
 from frappe import _
 from frappe.utils import getdate
-from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
+from oan_auth_service.api.utils import handle_api_errors, success_response
 
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields
-from da_services.integrations.da_registry.client import DARegistryContractPending, DARegistryUnavailable
-from da_services.services import assignments as svc
-from da_services.services import constants as C
 from da_services.services.hierarchy_farmer_count import farmers_by_location
 from da_services.utils.permissions import require_permission
-
-_REGISTRY_DOWN = (DARegistryUnavailable, DARegistryContractPending)
-
-
-def _registry_unavailable(exc: Exception):
-	"""503, not 400/500: the caller did nothing wrong and may retry."""
-	frappe.response["http_status_code"] = 503
-	return error_response(
-		_("The DA Registry is unavailable ({0}). Try again shortly.").format(exc.__class__.__name__),
-		"SERVICE_UNAVAILABLE",
-	)
 
 
 def _multi(value) -> list[str]:
@@ -138,18 +123,6 @@ def list_assignments(**kwargs):
 	names = _full_names({r.user for r in rows} | {r.owner for r in rows})
 	data = [_to_row(r, names, n) for r, n in zip(rows, farmers_by_location(rows), strict=True)]
 	return success_response(data=data, meta={"total": total})
-
-
-@route("/assignments/coverage", methods=("GET",), summary="Kebele coverage for a Woreda")
-@frappe.whitelist()
-@handle_api_errors
-def coverage(**kwargs):
-	require_permission("DA Kebele Assignment", "read")
-	q = request_fields(kwargs, "woreda")
-	try:
-		return success_response(data=svc.coverage(woreda=q.get("woreda")))
-	except _REGISTRY_DOWN as exc:
-		return _registry_unavailable(exc)
 
 
 @route("/assignments", methods=("POST",), status=201, summary="Assign or reassign a DA to a Kebele")

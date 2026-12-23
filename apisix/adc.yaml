@@ -426,7 +426,6 @@ services:
     - /v1/da-services/approvals
     - /v1/da-services/approvals/:reference_doctype/:reference_name
     - /v1/da-services/assignments
-    - /v1/da-services/assignments/coverage
     - /v1/da-services/attendance-punches
     - /v1/da-services/attendance-punches/today
     - /v1/da-services/beneficiary-segments
@@ -436,7 +435,6 @@ services:
     - /v1/da-services/dashboard/summary
     - /v1/da-services/dashboard/today
     - /v1/da-services/documents/:document_id
-    - /v1/da-services/experts
     - /v1/da-services/farmer-assignments
     - /v1/da-services/farmer-beneficiaries
     - /v1/da-services/farmer-links
@@ -460,7 +458,6 @@ services:
     - /v1/da-services/farmers/:farmer_id/visits
     - /v1/da-services/farmers/:internal_id/details
     - /v1/da-services/farmers/:internal_id/land_details
-    - /v1/da-services/farmers/registrations/:submission_id
     - /v1/da-services/gatherings
     - /v1/da-services/gatherings/:gathering_id
     - /v1/da-services/get_all_intake_forms
@@ -486,10 +483,6 @@ services:
     - /v1/da-services/profile/change-requests/:request_id/file
     - /v1/da-services/profile/documents/:document_id
     - /v1/da-services/profile/my_profile
-    - /v1/da-services/rbac-assignments
-    - /v1/da-services/rbac-assignments/:assignment_id
-    - /v1/da-services/registries/:registry/field-options
-    - /v1/da-services/registries/:registry/intake-form
     - /v1/da-services/registries/:registry/registers
     - /v1/da-services/registry_intake_form
     - /v1/da-services/reports/activity
@@ -572,12 +565,10 @@ services:
     - /v1/da-services/farmer-assignments
     - /v1/da-services/farmer-beneficiaries
     - /v1/da-services/farmer-links
-    - /v1/da-services/farmers
     - /v1/da-services/farmers/:farmer_id/crops
     - /v1/da-services/farmers/:farmer_id/crops/:submission_id/finalize
     - /v1/da-services/farmers/:farmer_id/livestock
     - /v1/da-services/farmers/:farmer_id/livestock/:submission_id/finalize
-    - /v1/da-services/farmers/registrations/documents
     - /v1/da-services/farmers/updates/:event_id/retry
     - /v1/da-services/gatherings
     - /v1/da-services/gatherings/:gathering_id/cancel

@@ -69,11 +69,6 @@ Every `{id}` takes the registry id or the Farmer-ID (`FR-…`).
 | Visit history | GET | `/farmers/{id}/visits` |
 | Advisory tab | GET | `/farmers/{id}/advisory` |
 | Change requests | GET | `/farmers/{id}/change-requests?status=&tab=` |
-| Register wizard, dropdowns | GET | `/registries/farmer/field-options` |
-| Register wizard, form layout | GET | `/registries/farmer/intake-form` |
-| Register wizard, ID document | POST | `/farmers/registrations/documents` (multipart `file`) |
-| Register wizard, submit | POST | `/farmers` |
-| Registration status | GET | `/farmers/registrations/{submission_id}` |
 | Edit farmer | PATCH | `/farmers/{id}` |
 | Pending edits | GET | `/farmers/{id}/update-status` |
 
@@ -119,12 +114,7 @@ Saved responses for each of these are in the Postman collection.
 
 ## Register a farmer
 
-1. Load the dropdowns from `field-options` (`{register: {field: [{value, label}]}}`). Send `value` and show `label`.
-2. Set `kebele` in the body to a Master Data kebele id (for example `ET04080101`). DA Services has no location-cascade route.
-3. Upload the ID document. The response's `document_id` goes into the body as `identity_document_id`.
-4. `POST /farmers`. The body is in the collection. Use a new `client_op_id` per registration: a repeat returns the first result (`DUPLICATE`) and does not create a second record.
-
-The response has `submission_id` and `status: PENDING_APPROVAL`. A `400` names the missing fields in `details`. The farmer gets a Farmer-ID and appears in the list only after a supervisor approves in the registry.
+Farmer registration is not served by DA Services today: `POST /farmers`, `POST /farmers/registrations/documents`, `GET /farmers/registrations/{submission_id}` and the `/registries/farmer/intake-form` and `/registries/farmer/field-options` reads were removed. Registration is being rebuilt on `/registry_intake_form` (see `docs/registry-intake-form-integration.md`).
 
 ## Known gaps
 

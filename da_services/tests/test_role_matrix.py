@@ -91,7 +91,6 @@ class TestRoleMatrix(IntegrationTestCase):
 
 	def test_da_cannot_manage_rbac_or_see_other_das(self):
 		self._as(C.ROLE_DA)
-		self._denied(rbac_api.list_assignments())
 		self._denied(rbac_api.create_assignment(user=OTHER_DA, role=C.ROLE_DA, da_id="DA-000009"))
 		self.assertEqual(get_da_reference("DA-000002").woreda, "ET04-W01")  # same Woreda grant
 		self.assertFalse(frappe.has_permission("DA RBAC Assignment", "create", user=USERS[C.ROLE_DA]))
@@ -125,7 +124,7 @@ class TestRoleMatrix(IntegrationTestCase):
 
 	def test_comms_officer_never_touches_da_identity_or_approvals(self):
 		self._as(C.ROLE_COMMS)
-		self._denied(rbac_api.list_assignments())
+		self._denied(rbac_api.create_assignment(user=OTHER_DA, role=C.ROLE_DA, da_id="DA-000009"))
 		self.assertFalse(frappe.has_permission("DA RBAC Assignment", "read", user=USERS[C.ROLE_COMMS]))
 		menu = me_api.get_me()["data"]["menu"]
 		for forbidden in ("/agents", "/approvals", "/assignments", "/farmers"):
@@ -148,7 +147,7 @@ class TestRoleMatrix(IntegrationTestCase):
 		frappe.set_user("Guest")
 		with self.assertRaises(frappe.PermissionError):  # Frappe's whitelist: not allow_guest
 			frappe.is_whitelisted(me_api.get_me)
-		self._denied(rbac_api.list_assignments())
+		self._denied(rbac_api.create_assignment(user=OTHER_DA, role=C.ROLE_DA, da_id="DA-000009"))
 
 	# --- Zone scope --------------------------------------------------------------
 

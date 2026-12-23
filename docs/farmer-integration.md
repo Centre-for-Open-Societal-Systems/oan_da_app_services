@@ -42,7 +42,6 @@ Prefix: `/api/v1/da-services`
 | Route | Staff call |
 | --- | --- |
 | `GET /farmers` | Search the register |
-| `POST /farmers` | Ingest |
 | `GET /farmers/{id}/profile` | Subject record |
 | `GET /farmers/{id}/plots` | Land tab records |
 | `PATCH /farmers/{id}` | Change request |

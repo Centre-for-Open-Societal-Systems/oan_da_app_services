@@ -1,4 +1,4 @@
-"""Agent ↔ Kebele assignment: master areas, geofence, list, coverage, assign (DA-37, DA-38)."""
+"""Agent ↔ Kebele assignment: master areas, geofence, list, assign (DA-37, DA-38)."""
 
 import json
 import unittest
@@ -126,25 +126,6 @@ class TestAssignments(IntegrationTestCase):
 			frappe.db.delete(dt)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 		MockDARegistryClient.reset()
-
-	# -- list / me / coverage ------------------------------------------------------------
-
-	def test_coverage_states(self):
-		frappe.set_user(SUP)
-		out = api.coverage(woreda="ET04-W01")
-		self.assertEqual(out["status"], "success", out)
-		cov = {k["kebele"]: k for k in out["data"]["kebeles"]}
-		self.assertEqual(cov["ET04-W01-K03"]["coverage"], "Full")  # DA-000001 active
-		self.assertEqual(cov["ET04-W01-K07"]["coverage"], "Agent on leave")  # DA-000002
-		self.assertEqual(cov["ET04-W01-K01"]["coverage"], "Uncovered")
-		self.assertEqual(cov["ET04-W01-K03"]["farmers"], 128)
-		self.assertIsNone(cov["ET04-W01-K03"]["households"])
-		# Every active DA Kebele of the Woreda is a tile; all but the two posted are uncovered.
-		kebeles = frappe.db.count("DA Kebele", {"woreda": "ET04-W01", "is_active": 1})
-		self.assertEqual(
-			out["data"]["summary"],
-			{"kebeles": kebeles, "full": 1, "uncovered": kebeles - 2, "flagged": 0, "agent_on_leave": 1},
-		)
 
 	# -- assign (service, used by seed_demo) ------------------------------------------------
 

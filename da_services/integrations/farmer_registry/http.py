@@ -17,7 +17,7 @@ Staff API endpoints used:
     input-mechanism-data/ingest-data        -> register_farmer
     ingestion-data/search_in_ingestion_data -> get_ingest_status
 
-Intake form registration (farmer_registry_register_mode = "intake"):
+Intake form registration:
     intake-form-metadata/render_intake_form             -> render_intake_form
     register-metadata/get_all_registers                 -> get_registers
     documents/upload_documents                          -> upload_document (multipart)
@@ -826,8 +826,8 @@ class HTTPFarmerRegistryClient(FarmerRegistryClient):
 		"""Register a new farmer via the Staff API ingest-data endpoint.
 
 		POST /input-mechanism-data/ingest-data?data_model&register_id&intake_form_id
-		Body is the ingest envelope (header + message.payload) built by
-		mapper.da_form_to_ingest_payload(). Async: returns a correlation_id.
+		Body is the ingest envelope (header + message.payload). Async: returns a
+		correlation_id.
 		"""
 		if not isinstance(payload, dict) or not payload.get("message"):
 			raise FarmerRegistryError("Invalid ingest payload: missing 'message'")
