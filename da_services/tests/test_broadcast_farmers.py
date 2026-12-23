@@ -85,6 +85,8 @@ class TestBroadcastFarmers(IntegrationTestCase):
 
 	def _queue_sms(self, **message):
 		self.sms.append(message)
+		if message.get("channel") == "Telegram":  # by phone: one entry per phone; f1 has no linked chat
+			return [None if p.endswith("201") else f"ZZ-TG-{i}" for i, p in enumerate(message["recipient"])]
 		return f"ZZ-MSG-{len(self.sms)}"
 
 	def _broadcast(self, **kw):
@@ -227,11 +229,72 @@ class TestBroadcastFarmers(IntegrationTestCase):
 		self.assertEqual(scoped.call_args.args[0]["woreda_code"], {"eq": WOREDA})
 		self.assertEqual(users, [frappe.db.get_value("DA Broadcast", name, "owner")])
 
-	def test_farmers_are_reached_by_sms_only(self):
-		for channels in (None, ["in_app"], ["in_app", "sms"]):
+	def test_farmers_are_reached_by_sms_or_telegram(self):
+		for channels in (None, ["in_app"], ["in_app", "sms"], ["in_app", "telegram"]):
 			with self.assertRaises(frappe.ValidationError, msg=channels):
 				self._broadcast(woreda=WOREDA, channels=channels)
 		self.enqueue.assert_not_called()
+		for channels in (["telegram"], ["sms", "telegram"]):
+			self.assertEqual(self._broadcast(woreda=WOREDA, channels=channels)["delivery_status"], "Queued")
+
+	def test_sms_and_telegram_go_out_together(self):
+		name = self._broadcast(woreda=WOREDA, channels=["sms", "telegram"])["broadcast_id"]
+		self._run_jobs(name, registry=FakeRegistry(FARMERS))
+		sms = [m for m in self.sms if m.get("channel") != "Telegram"]
+		telegram = [m for m in self.sms if m.get("channel") == "Telegram"]
+		self.assertEqual([m["recipient"] for m in sms], ["+251911000201", "+251911000203"])
+		self.assertEqual(
+			[(m["recipient"], m["by"], m["text"], m["source_reference"]) for m in telegram],
+			[(["+251911000201", "+251911000203"], "phone", "Seeds.", f"{name}:telegram")],
+		)
+		log = self._log(name)
+		self.assertEqual(
+			{k: (r.status, r.telegram_status, r.telegram_message) for k, r in log.items()},
+			{
+				"f1": ("Queued", "Not sent", None),
+				"f2": ("Not sent", "Not sent", None),
+				"f3": ("Queued", "Queued", "ZZ-TG-1"),
+			},
+		)
+		self.assertEqual(frappe.db.get_value("DA Broadcast", name, "delivery_status"), "Completed")
+
+		# A resumed job queues neither again.
+		frappe.db.set_value("DA Broadcast", name, "delivery_status", "Sending")
+		job.queue_broadcast_sms(name)
+		self.assertEqual(len(self.sms), 3)
+
+	def test_telegram_alone_stamps_the_rows_it_queued(self):
+		name = self._broadcast(woreda=WOREDA, channels=["telegram"])["broadcast_id"]
+		self._run_jobs(name, registry=FakeRegistry(FARMERS))
+		log = self._log(name)
+		self.assertEqual({k: r.status for k, r in log.items()}, {"f1": "", "f2": "", "f3": ""})
+		self.assertEqual((log["f3"].telegram_status, log["f1"].telegram_status), ("Queued", "Not sent"))
+		self.assertIsNotNone(log["f3"].sent_time)
+		self.assertIsNone(log["f1"].sent_date)
+		self.assertTrue(all(m["channel"] == "Telegram" for m in self.sms))
+
+	def test_telegram_status_is_copied_to_the_log(self):
+		name = self._broadcast(woreda=WOREDA, channels=["telegram"])["broadcast_id"]
+		self._run_jobs(name, registry=FakeRegistry(FARMERS))
+		message = frappe.get_doc(
+			{
+				"doctype": "OAN Message",
+				"channel": "Telegram",
+				"recipient": "100200300",
+				"text": "x",
+				"purpose": "broadcast",
+				"status": "Failed",
+				"source_reference": f"{name}:telegram",
+				"reference_doctype": "DA Broadcast",
+				"reference_name": name,
+				"event": svc.BROADCAST_SENT,
+			}
+		).insert(ignore_permissions=True, ignore_links=True)
+		frappe.db.set_value(
+			job.FARMER_LOG, {"broadcast": name, "farmer_id": "f3"}, "telegram_message", message.name
+		)
+		job.sync_sms_status()
+		self.assertEqual(self._log(name)["f3"].telegram_status, "Failed")
 
 	def test_sms_status_is_copied_to_the_log(self):
 		name = self._broadcast(woreda=WOREDA)["broadcast_id"]

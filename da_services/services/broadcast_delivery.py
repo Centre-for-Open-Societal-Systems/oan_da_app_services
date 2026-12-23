@@ -5,7 +5,12 @@
    /da-agents query) or a DA Broadcast Farmer Log row for farmers (the GET /farmers search).
    Agents get their In-App notification here. Then it sets ``logs_ready``.
 2. ``queue_broadcast_sms`` runs once ``logs_ready`` is set. It queues one SMS for each log row with
-   a phone number and keeps the OAN Message on the row.
+   a phone number and keeps the OAN Message on the row (``oan_message``), then, for a broadcast with
+   Telegram, one Telegram message to the chat linked to each phone (``queue_telegram``; the OAN
+   Message goes in ``telegram_message``, and a phone with no linked chat is Not sent).
+
+A log row keeps the SMS (or In-App) state in ``status`` and the Telegram state in
+``telegram_status``; each is empty when the broadcast did not use that channel.
 
 Both can run again after a failure: a farmer already logged is skipped, and so is a row that has its
 OAN Message. The farmer search uses the Master Data Sync account, as a job has no caller tokens.
@@ -30,6 +35,8 @@ JOB_TIMEOUT_SECONDS = 4 * 60 * 60
 # An unfinished send is taken up again for this long; an older message may be out of date.
 RESUME_HOURS = 6
 PHONE = "primary_phone_number"
+# Phones per queue_sms call for Telegram: OAN Messaging looks up their linked chats together.
+TELEGRAM_BATCH = 200
 
 
 class SyncAccountRegistry:
@@ -112,7 +119,7 @@ def build_recipient_logs(broadcast_name: str, registry: SyncAccountRegistry | No
 				"logs_ready": 1,
 				"logs_ready_at": now_datetime(),
 				"recipients": recipients,
-				"delivery_status": "Queued" if broadcast.sms else "Completed",
+				"delivery_status": "Queued" if _sends_messages(broadcast) else "Completed",
 			}
 		)
 	except Exception:
@@ -120,8 +127,18 @@ def build_recipient_logs(broadcast_name: str, registry: SyncAccountRegistry | No
 		raise
 	finally:
 		frappe.set_user(job_user)
-	if broadcast.sms:
+	if _sends_messages(broadcast):
 		enqueue_job("queue_broadcast_sms", broadcast.name)
+
+
+def _sends_messages(broadcast) -> bool:
+	"""True when the broadcast goes out through OAN Messaging (SMS or Telegram), not only In-App."""
+	return bool(broadcast.sms or broadcast.telegram)
+
+
+def _first_status(phone: str | None) -> str:
+	"""The first state of a message to ``phone``: Queued when there is one to send to."""
+	return "Queued" if phone else "Not sent"
 
 
 def _build_delivery_log(broadcast) -> int:
@@ -129,6 +146,8 @@ def _build_delivery_log(broadcast) -> int:
 	agents = team_agents(broadcast.area_filter())
 	now = now_datetime()
 	for agent in agents:
+		# In-App reaches the agent at once; else the SMS decides; else (Telegram only) none.
+		status = "Sent" if broadcast.in_app else _first_status(agent.mobile_number) if broadcast.sms else None
 		if broadcast.in_app:
 			notifications.notify(
 				agent.user,
@@ -147,7 +166,8 @@ def _build_delivery_log(broadcast) -> int:
 				"user": agent.user,
 				"da_id": agent.da_id,
 				"phone": agent.mobile_number,
-				"status": "Sent" if broadcast.in_app else "Queued" if agent.mobile_number else "Not sent",
+				"status": status,
+				"telegram_status": _first_status(agent.mobile_number) if broadcast.telegram else None,
 				"sent_date": now.date() if broadcast.in_app else None,
 				"sent_time": now.time() if broadcast.in_app else None,
 			},
@@ -272,7 +292,8 @@ def _log_farmer(broadcast, row: dict, registry: SyncAccountRegistry) -> None:
 			"reg_id": row.get("functional_record_id"),
 			"farmer_name": farmer_name(row),
 			"phone": phone,
-			"status": status,
+			"status": status if broadcast.sms else None,
+			"telegram_status": status if broadcast.telegram else None,
 			**area_of(broadcast, row),
 		}
 	).insert(ignore_permissions=True)  # no role has create: only this job writes the log
@@ -282,9 +303,10 @@ def _log_farmer(broadcast, row: dict, registry: SyncAccountRegistry) -> None:
 
 
 def queue_broadcast_sms(broadcast_name: str) -> None:
-	"""Background job: queue the SMS of every log row that has a phone number and no OAN Message yet."""
+	"""Background job: queue the SMS, then the Telegram message, of every log row that has a phone
+	number and no OAN Message for that channel yet. (The name is kept for the queued jobs.)"""
 	broadcast = frappe.get_doc(BROADCAST, broadcast_name)
-	if not (broadcast.sms and broadcast.logs_ready) or broadcast.delivery_status == "Completed":
+	if not (_sends_messages(broadcast) and broadcast.logs_ready) or broadcast.delivery_status == "Completed":
 		return
 	broadcast.db_set("delivery_status", "Sending", commit=True)
 	if broadcast.recipient_group == "Farmers":
@@ -292,18 +314,30 @@ def queue_broadcast_sms(broadcast_name: str) -> None:
 	else:
 		log, parent = AGENT_LOG, {"parenttype": BROADCAST, "parent": broadcast.name}
 	try:
-		for row in frappe.get_all(
-			log,
-			filters={
-				**parent,
-				"phone": ("is", "set"),
-				"oan_message": ("is", "not set"),
-				"status": ("in", ("Queued", "Sent")),
-			},
-			fields=["name", "phone"],
-			order_by="name asc",
-		):
-			_queue_row(broadcast, log, row)
+		if broadcast.sms:
+			for row in frappe.get_all(
+				log,
+				filters={
+					**parent,
+					"phone": ("is", "set"),
+					"oan_message": ("is", "not set"),
+					"status": ("in", ("Queued", "Sent")),
+				},
+				fields=["name", "phone"],
+				order_by="name asc",
+			):
+				_queue_row(broadcast, log, row)
+		if broadcast.telegram:
+			queue_telegram(
+				log,
+				parent,
+				notifications.sms_text(broadcast.title, broadcast.body),
+				reference_doctype=BROADCAST,
+				reference_name=broadcast.name,
+				event=notifications.BROADCAST_SENT,
+				# The In-App or SMS time stays the row's; a Telegram-only row takes the Telegram one.
+				sent_fields=() if broadcast.in_app or broadcast.sms else ("sent_date", "sent_time"),
+			)
 	except Exception:
 		_mark_failed(broadcast)
 		raise
@@ -327,6 +361,62 @@ def _queue_row(broadcast, log: str, row) -> None:
 	frappe.db.set_value(log, row.name, values)
 	# With the OAN Message, so a restart does not send this SMS again.
 	frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+
+
+def queue_telegram(
+	log: str,
+	filters: dict,
+	text: str,
+	*,
+	reference_doctype: str,
+	reference_name: str,
+	event: str,
+	language: str | None = None,
+	sent_fields: tuple[str, ...] = (),
+) -> None:
+	"""Queue a Telegram message for each row of ``log`` matching ``filters`` that has a phone, is
+	Queued for Telegram and has no Telegram OAN Message yet.
+
+	OAN Messaging messages the chat linked to each phone (``by="phone"``); a phone with no linked
+	chat gets nothing and its row becomes Not sent. The phones go ``TELEGRAM_BATCH`` at a time, so
+	their chats are looked up together, and each batch is committed with its OAN Messages, so a
+	restart does not send them again. ``sent_fields`` (sent_on, sent_date, sent_time) are set on a
+	row whose message was queued.
+	"""
+	rows = frappe.get_all(
+		log,
+		filters={
+			**filters,
+			"phone": ("is", "set"),
+			"telegram_message": ("is", "not set"),
+			"telegram_status": "Queued",
+		},
+		fields=["name", "phone"],
+		order_by="name asc",
+	)
+	for batch in create_batch(rows, TELEGRAM_BATCH):
+		messages = queue_sms(
+			recipient=[row.phone for row in batch],
+			text=text,
+			channel="Telegram",
+			by="phone",
+			purpose="broadcast",
+			# One per call; each row keeps its own message in telegram_message.
+			source_reference=f"{reference_name}:telegram",
+			reference_doctype=reference_doctype,
+			reference_name=reference_name,
+			event=event,
+			language=language,
+		) or [None] * len(batch)
+		now = now_datetime()
+		sent = {
+			field: {"sent_on": now, "sent_date": now.date(), "sent_time": now.time()}[field]
+			for field in sent_fields
+		}
+		for row, message in zip(batch, messages, strict=True):
+			values = {"telegram_message": message, **sent} if message else {"telegram_status": "Not sent"}
+			frappe.db.set_value(log, row.name, values)
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 
 # ---------------------------------------------------------------- failures and SMS states
@@ -385,3 +475,32 @@ def sync_sms_status() -> None:
 					continue
 				if row.status != message.status:
 					frappe.db.set_value(log, row.name, "status", message.status)
+	sync_telegram_status(BROADCAST, notifications.BROADCAST_SENT, (AGENT_LOG, FARMER_LOG))
+
+
+def sync_telegram_status(reference_doctype: str, event: str, logs: tuple[str, ...]) -> None:
+	"""Copy the Telegram states OAN Messaging recorded in the last day to ``telegram_status`` of the
+	rows of ``logs``. Telegram reports no delivery: a sent message stays Sent."""
+	messages = dict(
+		frappe.get_all(
+			"OAN Message",
+			filters={
+				"reference_doctype": reference_doctype,
+				"event": event,
+				"channel": "Telegram",
+				"status": ("!=", "Queued"),
+				"modified": (">=", add_to_date(now_datetime(), days=-1)),
+			},
+			fields=["name", "status"],
+			as_list=True,
+		)
+	)
+	for batch in create_batch(list(messages), 1000):
+		for log in logs:
+			for row in frappe.get_all(
+				log,
+				filters={"telegram_message": ("in", batch)},
+				fields=["name", "telegram_status", "telegram_message"],
+			):
+				if row.telegram_status != messages[row.telegram_message]:
+					frappe.db.set_value(log, row.name, "telegram_status", messages[row.telegram_message])
