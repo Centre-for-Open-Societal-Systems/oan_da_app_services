@@ -228,15 +228,16 @@ def plan_visit(
 	``da_id`` is optional (DocType ``fetch_from: user.username`` when present). Body ``da_id`` is
 	legacy/envelope only. ``farmer_name`` is an FE snapshot (required DocType field); no registry lookup.
 	``notify_farmer_sms`` must be an explicit bool from the API; ``farmer_mobile`` is required when true.
-	An open visit on the same farmer plot covering the same specialization raises
-	``VisitSchedulingConflict`` (HTTP 409).
+	``plot_ref`` is optional. An open visit covering the same specialization raises
+	``VisitSchedulingConflict`` (HTTP 409): without ``plot_ref`` any open visit of the
+	farmer conflicts; with it, one on the same plot or one with no plot.
 	"""
 	if not farmer_id:
 		frappe.throw(_("farmer_id is required."), frappe.ValidationError)
 	farmer_name = (farmer_name or "").strip()
 	if not farmer_name:
 		frappe.throw(_("farmer_name is required."), frappe.ValidationError)
-	plot_ref = require_text(plot_ref, "plot_ref")
+	plot_ref = (plot_ref or "").strip() or None
 	visit_type = require_text(visit_type, "visit_type")
 	scheduled_date = require_text(scheduled_date, "scheduled_date")
 	scheduled_time = require_text(scheduled_time, "scheduled_time")
@@ -277,12 +278,18 @@ def plan_visit(
 	# if not registry_da:
 	# 	frappe.throw(_("user has no DA Registry ID."), frappe.ValidationError)
 	new_specializations = spec_svc.derive_visit_specializations(visit_type, "")
-	conflict = spec_svc.find_open_plot_conflict(farmer_id, plot_ref, new_specializations)
+	conflict = spec_svc.find_open_visit_conflict(farmer_id, plot_ref, new_specializations)
 	if conflict:
+		where = (
+			_("farmer {0} on plot {1}").format(farmer_id, conflict["plot_ref"])
+			if conflict["plot_ref"]
+			else _("farmer {0}").format(farmer_id)
+		)
 		frappe.throw(
-			_("A {0} visit is already planned for plot {1} ({2}).").format(
+			_("A {0} visit ({1}) is already open for {2} ({3}).").format(
 				conflict["conflicting_visit_type"],
-				plot_ref,
+				conflict["conflicting_visit_id"],
+				where,
 				", ".join(conflict["blocked_specializations"]),
 			),
 			spec_svc.VisitSchedulingConflict,

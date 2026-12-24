@@ -146,35 +146,46 @@ def get_visit_specializations(visit_name: str) -> list[str]:
 	return specializations or []
 
 
-def find_open_plot_conflict(
-	farmer_id: str, plot_ref: str, specializations: list[str], exclude: str | None = None
+def find_open_visit_conflict(
+	farmer_id: str,
+	plot_ref: str | None,
+	specializations: list[str],
+	exclude: str | None = None,
 ) -> dict | None:
-	"""The open visit on this farmer's plot that already covers one of ``specializations``.
+	"""The open visit that already covers one of ``specializations`` for this farmer.
 
+	Checked on the farmer first, then on the plot (``plot_ref`` is optional):
+
+	- no ``plot_ref``: farmer level, so any open visit of the farmer conflicts;
+	- with ``plot_ref``: farmer + plot, so an open visit on the same plot conflicts, and so
+	  does an open visit with no plot (it covers the whole farmer). Other plots do not.
+
+	``plot_ref`` in the result is the conflicting visit's plot, or None.
 	A trusted check across every DA's visits (not a user list), so it reads unscoped.
 	"""
-	if not farmer_id or not plot_ref or not specializations:
+	if not farmer_id or not specializations:
 		return None
 
 	Visit = frappe.qb.DocType("DA Visit")
 	Spec = frappe.qb.DocType("DA Visit Specialization")
-	open_on_plot = (
-		(Visit.farmer_id == farmer_id)
-		& (Visit.plot_ref == plot_ref)
-		& (Visit.physical_status.isin(list(visit_doctype.OPEN_STATES)))
+	open_for_farmer = (Visit.farmer_id == farmer_id) & (
+		Visit.physical_status.isin(list(visit_doctype.OPEN_STATES))
 	)
+	plot_ref = (plot_ref or "").strip() or None
+	if plot_ref:
+		open_for_farmer &= (Visit.plot_ref == plot_ref) | Visit.plot_ref.isnull() | (Visit.plot_ref == "")
 	if exclude:
-		open_on_plot &= Visit.name != exclude
+		open_for_farmer &= Visit.name != exclude
 
 	# Lock parent rows alone: Postgres rejects FOR UPDATE on the nullable side of a LEFT JOIN.
-	frappe.qb.from_(Visit).select(Visit.name).where(open_on_plot).for_update().run()
+	frappe.qb.from_(Visit).select(Visit.name).where(open_for_farmer).for_update().run()
 
 	rows = (
 		frappe.qb.from_(Visit)
 		.left_join(Spec)
 		.on((Spec.parent == Visit.name) & (Spec.parenttype == "DA Visit"))
-		.select(Visit.name, Visit.visit_type, Visit.physical_status, Spec.specialization)
-		.where(open_on_plot)
+		.select(Visit.name, Visit.visit_type, Visit.physical_status, Visit.plot_ref, Spec.specialization)
+		.where(open_for_farmer)
 		.run(as_dict=True)
 	)
 
@@ -183,7 +194,13 @@ def find_open_plot_conflict(
 	for row in rows:
 		bucket = by_visit.setdefault(
 			row.name,
-			{"name": row.name, "visit_type": row.visit_type, "status": row.physical_status, "specs": set()},
+			{
+				"name": row.name,
+				"visit_type": row.visit_type,
+				"status": row.physical_status,
+				"plot_ref": row.plot_ref or None,
+				"specs": set(),
+			},
 		)
 		if row.specialization:
 			bucket["specs"].add(row.specialization)
@@ -196,7 +213,7 @@ def find_open_plot_conflict(
 				"conflicting_visit_type": visit["visit_type"],
 				"conflicting_visit_status": visit["status"],
 				"blocked_specializations": sorted(overlap),
-				"plot_ref": plot_ref,
+				"plot_ref": visit["plot_ref"],
 			}
 	return None
 

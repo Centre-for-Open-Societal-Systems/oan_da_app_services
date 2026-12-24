@@ -1,4 +1,4 @@
-"""Plot + specialization visit scheduling conflicts (DA-211 Phase 5)."""
+"""Visit scheduling conflicts (DA-211 Phase 5): farmer + specialization first, then the plot when one is given."""
 
 from __future__ import annotations
 
@@ -25,7 +25,10 @@ PLOT_C = "PLOT-BLOCK-C"
 
 
 class TestScheduleBlocking(IntegrationTestCase):
-	"""An open visit blocks another one on the same farmer plot covering the same specialization."""
+	"""An open visit blocks another one for the same farmer covering the same specialization.
+
+	Without a plot the check is farmer-wide; with a plot, only the same plot or a plot-less visit blocks.
+	"""
 
 	def setUp(self):
 		self.da_crop = "DA-BLOCK-CROP"
@@ -99,18 +102,20 @@ class TestScheduleBlocking(IntegrationTestCase):
 		visit.insert(ignore_permissions=True, ignore_links=True)
 		return visit
 
-	# -- plot rules ------------------------------------------------------------------
+	# -- farmer rules ----------------------------------------------------------------
 
-	def test_first_visit_on_a_plot_is_allowed(self):
+	def test_first_visit_for_a_farmer_is_allowed(self):
 		result = self._plan()
 		self.assertEqual((result["visit_type"], result["plot_ref"]), ("Crop Survey", PLOT_A))
 
-	def test_same_plot_same_specialization_is_a_conflict(self):
-		self._plan(PLOT_A)
+	def test_same_farmer_same_specialization_is_a_conflict(self):
+		first = self._plan(PLOT_A)
 		with self.assertRaises(spec_svc.VisitSchedulingConflict) as cm:
 			self._plan(PLOT_A, days=2)
 		message = str(cm.exception)
+		self.assertIn(self.farmer_id, message)
 		self.assertIn(PLOT_A, message)
+		self.assertIn(first["name"], message)
 		self.assertIn("Crop Production", message)
 		self.assertEqual(cm.exception.http_status_code, 409)
 
@@ -118,21 +123,43 @@ class TestScheduleBlocking(IntegrationTestCase):
 		self._plan(PLOT_A)
 		self.assertEqual(self._plan(PLOT_B, days=2)["plot_ref"], PLOT_B)
 
-	def test_same_plot_other_specialization_is_allowed(self):
-		self._plan(PLOT_A, "Crop Survey")
-		result = self._plan(PLOT_A, "Livestock Survey", days=2, user=self.user_livestock)
-		self.assertEqual(result["visit_type"], "Livestock Survey")
-
 	def test_open_visits_on_two_plots_do_not_block_a_third(self):
 		self._plan(PLOT_A)
 		self._plan(PLOT_B, days=2)
 		self.assertEqual(self._plan(PLOT_C, days=3)["plot_ref"], PLOT_C)
 
-	def test_plot_ref_is_required(self):
-		with self.assertRaises(frappe.ValidationError) as cm:
-			self._plan(plot_ref="")
-		self.assertNotIsInstance(cm.exception, spec_svc.VisitSchedulingConflict)
-		self.assertIn("plot_ref", str(cm.exception))
+	def test_same_farmer_other_specialization_is_allowed(self):
+		self._plan(PLOT_A, "Crop Survey")
+		result = self._plan(PLOT_B, "Livestock Survey", days=2, user=self.user_livestock)
+		self.assertEqual(result["visit_type"], "Livestock Survey")
+
+	def test_plot_ref_is_optional(self):
+		for plot_ref in (None, "", "  "):
+			with self.subTest(plot_ref=repr(plot_ref)):
+				cleanup_test_rows(farmer_ids=(self.farmer_id,))
+				result = self._plan(plot_ref=plot_ref)
+				self.assertIsNone(result["plot_ref"])
+				self.assertIsNone(frappe.db.get_value("DA Visit", result["name"], "plot_ref"))
+
+	def test_without_plot_any_open_visit_of_the_farmer_conflicts(self):
+		first = self._plan(PLOT_A)
+		with self.assertRaises(spec_svc.VisitSchedulingConflict) as cm:
+			self._plan(plot_ref=None, days=2)
+		self.assertIn(first["name"], str(cm.exception))
+		self.assertIn(PLOT_A, str(cm.exception))
+
+	def test_open_visit_without_plot_blocks_every_plot_of_the_farmer(self):
+		first = self._plan(plot_ref=None)
+		for days, plot_ref in ((2, None), (3, PLOT_C)):
+			with self.subTest(plot_ref=plot_ref):
+				with self.assertRaises(spec_svc.VisitSchedulingConflict) as cm:
+					self._plan(plot_ref, days=days)
+				self.assertIn(first["name"], str(cm.exception))
+
+	def test_without_plot_other_specialization_is_allowed(self):
+		self._plan(PLOT_A, "Crop Survey")
+		result = self._plan(None, "Livestock Survey", days=2, user=self.user_livestock)
+		self.assertEqual((result["visit_type"], result["plot_ref"]), ("Livestock Survey", None))
 
 	# -- statuses --------------------------------------------------------------------
 
@@ -208,7 +235,7 @@ class TestScheduleBlocking(IntegrationTestCase):
 		)
 		self.assertEqual(out["summary"]["failed"], 1)
 		self.assertEqual(out["failed"][0]["code"], "conflict")
-		self.assertIn(PLOT_A, out["failed"][0]["error"])
+		self.assertIn(self.farmer_id, out["failed"][0]["error"])
 
 	def test_follow_up_conflict_keeps_task_and_skips_visit(self):
 		parent = self._plan(PLOT_A, "Services", days=0)
@@ -232,7 +259,24 @@ class TestScheduleBlocking(IntegrationTestCase):
 		)
 		self.assertTrue(frappe.db.exists("DA Visit", blocker.name))
 
-	def test_follow_up_on_free_plot_is_created_with_specializations(self):
+	def test_follow_up_ignores_open_visits_on_other_plots(self):
+		parent = self._plan(PLOT_A, "Services", days=0)
+		other = self._insert_visit("Planned", ["Services"], plot_ref=PLOT_B)
+		out = svc.submit_outcome(
+			parent["name"],
+			observed="ok",
+			next_action={
+				"type": "Follow-up visit",
+				"note": "Recheck",
+				"date": add_days(today(), 7),
+				"time": "10:00",
+			},
+		)
+		self.assertIsNone(out["follow_up_skipped"])
+		self.assertNotEqual(out["follow_up_visit"], other.name)
+		self.assertEqual(frappe.db.get_value("DA Visit", out["follow_up_visit"], "plot_ref"), PLOT_A)
+
+	def test_follow_up_without_open_conflict_is_created_with_specializations(self):
 		parent = self._plan(PLOT_A, "Services", days=0)
 		out = svc.submit_outcome(
 			parent["name"],

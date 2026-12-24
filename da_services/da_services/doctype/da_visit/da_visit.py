@@ -190,7 +190,7 @@ class DAVisit(Document):
 	) -> dict | None:
 		"""Close the physical visit and create the follow-up the DA asked for.
 
-		Returns the plot conflict when the follow-up visit was skipped, else None.
+		Returns the open-visit conflict when the follow-up visit was skipped, else None.
 		"""
 		if self.physical_status not in (IN_PROGRESS, PLANNED, CONFIRMED):
 			frappe.throw(_("Visit {0} is already closed ({1}).").format(self.name, self.physical_status))
@@ -272,21 +272,22 @@ class DAVisit(Document):
 		return None
 
 	def _create_follow_up_visit(self) -> dict | None:
-		"""Planned Follow-up on the same plot; skipped (Task kept) when an open visit covers it.
+		"""Planned Follow-up for the same farmer; skipped (Task kept) when an open visit covers it.
 
 		Returns the conflict when skipped, else None.
 		"""
 		specializations = spec_svc.derive_visit_specializations("Follow-up", "")
-		conflict = spec_svc.find_open_plot_conflict(
+		conflict = spec_svc.find_open_visit_conflict(
 			self.farmer_id, self.plot_ref, specializations, exclude=self.name
 		)
 		if conflict:
 			frappe.log_error(
-				title="Follow-up visit skipped: plot conflict",
-				message=_("Visit {0}: open visit {1} already covers plot {2} ({3}).").format(
+				title="Follow-up visit skipped: open visit conflict",
+				message=_("Visit {0}: open visit {1} already covers farmer {2}, plot {3} ({4}).").format(
 					self.name,
 					conflict["conflicting_visit_id"],
-					self.plot_ref,
+					self.farmer_id,
+					conflict["plot_ref"] or "-",
 					", ".join(conflict["blocked_specializations"]),
 				),
 				reference_doctype="DA Visit",

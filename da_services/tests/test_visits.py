@@ -682,12 +682,11 @@ class TestDAVisit(IntegrationTestCase):
 		)
 		self.assertEqual(batch["created"][0]["plot_name"], "Batch field")
 
-	def test_plan_requires_visit_type_plot_and_positive_duration(self):
+	def test_plan_requires_visit_type_and_positive_duration(self):
 		frappe.set_user(DA1)
 		for overrides in (
 			{"visit_type": None},
 			{"visit_type": "  "},
-			{"plot_ref": None},
 			{"duration_min": None},
 			{"duration_min": 0},
 			{"duration_min": -5},

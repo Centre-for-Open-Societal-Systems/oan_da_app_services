@@ -13,7 +13,7 @@ POST /api/v1/da-services/visits/<visit_id>/start       {arrived_at, gps {lat, ln
 POST /api/v1/da-services/visits/<visit_id>/submit      {purpose, farmer_response, observed, advice_given,
                                                         inputs_actions, next_action {type, note, date, time},
                                                         advisory_qa[], client_op_id}
-                                                        -> visit + follow_up_skipped (plot conflict or null)
+                                                        -> visit + follow_up_skipped (open-visit conflict or null)
 POST /api/v1/da-services/visits/<visit_id>/attachments multipart: file + kind, lat, lng, captured_at, content_hash
 GET  /api/v1/da-services/visits/<visit_id>/attachments list evidence (id, name, file s3://, view_url)
 GET  /api/v1/da-services/visits/<visit_id>/attachments/<attachment_name>/view[?download=1]
@@ -21,9 +21,11 @@ GET  /api/v1/da-services/reports/activity?week=2026-W42[&da_id=]
 
 The plan body accepts either a single visit object, or a list under `visits`
 (1-5 items) for batch plan on the same route. Each item requires `scheduled_date` +
-`scheduled_time`, `visit_type`, `duration_min`, `plot_ref` and the four geo codes
-(`region_code`, `zone_code`, `woreda_code`, `kebele_code`). An open visit on the same
-farmer plot covering the same specialization is a 409 conflict. `user` is the DA User Link
+`scheduled_time`, `visit_type`, `duration_min` and the four geo codes
+(`region_code`, `zone_code`, `woreda_code`, `kebele_code`); `plot_ref` is optional.
+An open visit covering the same specialization is a 409 conflict, checked on the
+farmer first, then the plot: without `plot_ref` any open visit of the farmer conflicts;
+with `plot_ref`, an open visit on the same plot or one with no plot conflicts. `user` is the DA User Link
 (required from the frontend on each item, or once on the envelope). `notify_farmer_sms`
 is required (true/false). When true, `farmer_mobile` is required; SMS is queued after
 commit via ``oan_messaging_service`` and never blocks this request. `location` comes
