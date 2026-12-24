@@ -44,6 +44,7 @@ ASSIGNMENT_FIELDS = [
 	"mode",
 	"effective_date",
 	"reason",
+	"is_system_generated",
 	"assigned_by",
 	"region",
 	"zone",
