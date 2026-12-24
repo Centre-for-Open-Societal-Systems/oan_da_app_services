@@ -12,7 +12,9 @@
   "status",
   "sent_date",
   "sent_time",
-  "oan_message"
+  "oan_message",
+  "telegram_status",
+  "telegram_message"
  ],
  "fields": [
   {
@@ -42,8 +44,9 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status",
-   "options": "Queued\nSent\nDelivered\nFailed\nUnknown\nNot sent",
-   "read_only": 1
+   "options": "\nQueued\nSent\nDelivered\nFailed\nUnknown\nNot sent",
+   "read_only": 1,
+   "description": "The SMS state, copied from its OAN Message (Sent when it went In-App). Empty when the send had no SMS."
   },
   {
    "fieldname": "sent_date",
@@ -66,12 +69,29 @@
    "label": "OAN Message",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "telegram_status",
+   "fieldtype": "Select",
+   "label": "Telegram Status",
+   "options": "\nQueued\nSent\nFailed\nUnknown\nNot sent",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "The Telegram state, copied from its OAN Message. Not sent: no phone, or no Telegram chat linked to it. Empty when the send had no Telegram."
+  },
+  {
+   "fieldname": "telegram_message",
+   "fieldtype": "Data",
+   "label": "Telegram OAN Message",
+   "read_only": 1,
+   "search_index": 1,
+   "description": "The OAN Message row of the Telegram message."
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-16 23:30:00.000000",
+ "modified": "2026-12-23 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Broadcast Delivery Log",
