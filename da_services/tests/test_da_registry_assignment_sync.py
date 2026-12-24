@@ -156,6 +156,42 @@ class TestUserHook(IntegrationTestCase):
 		self.assertEqual(kebele.reason, sync.API_NOTE)
 		self.assertEqual(kebele.da_id, DA_ID)
 
+	def test_the_kebele_assignment_is_approved_at_once_under_a_workflow(self):
+		"""The DA Registry approved the DA: their assignment does not wait in the approvals inbox."""
+		from frappe.model.workflow import get_workflow, get_workflow_name
+
+		if not get_workflow_name(sync.KEBELE_ASSIGNMENT):
+			self.skipTest("no active Workflow on DA Kebele Assignment on this site")
+		workflow = get_workflow(sync.KEBELE_ASSIGNMENT)
+		first = workflow.states[0].state
+		approve = next(
+			(t for t in workflow.transitions if t.state == first and (t.action or "").lower() == "approve"),
+			None,
+		)
+		if not approve:
+			self.skipTest("the Workflow on DA Kebele Assignment has no Approve from its first state")
+		with patch(FETCH, return_value=RECORD):
+			user = self._user().name
+		[kebele] = self._kebele(user)
+		state = frappe.db.get_value(sync.KEBELE_ASSIGNMENT, kebele.name, workflow.workflow_state_field)
+		self.assertEqual((state, kebele.state), (approve.next_state, "Effective"))
+		self.assertFalse(
+			frappe.db.exists(
+				"Workflow Action",
+				{
+					"reference_doctype": sync.KEBELE_ASSIGNMENT,
+					"reference_name": kebele.name,
+					"status": "Open",
+				},
+			)
+		)
+		remarks = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": sync.KEBELE_ASSIGNMENT, "reference_name": kebele.name},
+			pluck="content",
+		)
+		self.assertIn(sync.AUTO_APPROVE_REMARK, remarks)
+
 	def test_after_insert_syncs_and_on_update_of_the_same_insert_skips(self):
 		doc = frappe.new_doc("User")
 		doc.update({"email": _email(9), "first_name": f"{TAG}9", "da_registry_id": DA_ID})
