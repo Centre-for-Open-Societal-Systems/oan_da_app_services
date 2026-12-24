@@ -27,7 +27,9 @@ whichever field changed:
      ``region_code``;
    - a **DA Kebele Assignment** when the record has a ``kebele_code``: state Effective,
      mode Automatic, effective today. Inserting it supersedes the DA's earlier live
-     Kebele assignments (see DA Kebele Assignment).
+     Kebele assignments (see DA Kebele Assignment). When a Workflow is active on DA Kebele
+     Assignment it is approved at once (``workflow_actions.auto_approve``): the DA Registry
+     approved the DA before they were onboarded, so it does not wait in the approvals inbox.
 
 An assignment that already says the same thing is not created again. An earlier active
 Development Agent RBAC assignment this sync created for the User, with a different scope,
@@ -50,8 +52,10 @@ from da_services.da_services.doctype.da_kebele_assignment.da_kebele_assignment i
 from da_services.services import constants as C
 from da_services.services import utils
 from da_services.services.kebele_user_permissions import sync_user_permissions
+from da_services.services.workflow_actions import auto_approve
 
 API_NOTE = "it is created from api"
+AUTO_APPROVE_REMARK = "Approved automatically: the DA Registry approved this DA before onboarding."
 GET_SUBJECT_RECORD = "/register-data/get_subject_record"
 RBAC = "DA RBAC Assignment"
 KEBELE_ASSIGNMENT = "DA Kebele Assignment"
@@ -246,6 +250,7 @@ def _ensure_kebele_assignment(user: str, record: dict) -> str | None:
 	)
 	doc.flags.skip_registry_push = True  # it comes from the registry record: nothing to send back
 	doc.insert(ignore_permissions=True)
+	auto_approve(doc, AUTO_APPROVE_REMARK)  # no-op without an active Workflow
 	_supersede_other_da_ids(user, doc.name)
 	return doc.name
 

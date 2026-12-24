@@ -20,15 +20,26 @@ document (an approver often only reads it). A remark is added to the document's 
 
 Product side effects on Approve (for example DA Profile Change Request registry sync) live
 on that DocType's ``before_save``, not in this service.
+
+``auto_approve`` moves a document along its Approve transition with no approver, for a record
+another system has already approved (a DA Kebele Assignment from the DA Registry onboarding).
 """
 
 from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.model.workflow import WorkflowStateError, apply_workflow, get_transitions, get_workflow_name
+from frappe.model.workflow import (
+	WorkflowStateError,
+	apply_workflow,
+	get_transitions,
+	get_workflow,
+	get_workflow_name,
+)
 from frappe.query_builder import Order
 from frappe.query_builder.functions import Count
+from frappe.utils import cint, now_datetime
+from frappe.workflow.doctype.workflow_action.workflow_action import process_workflow_actions
 
 from da_services.utils.permissions import require_permission
 
@@ -341,6 +352,71 @@ def apply_bulk_action(
 		"failed": failed,
 		"summary": {"total": len(seen), "succeeded": len(succeeded), "failed": len(failed)},
 	}
+
+
+# ---------------------------------------------------------------- approved elsewhere
+
+# Who completes the Workflow Action of an automatic approval: the system, not a person.
+AUTO_APPROVER = "Administrator"
+
+
+def auto_approve(doc, remark: str) -> str | None:
+	"""Approve ``doc`` directly, whoever the caller is: for a record another system approved.
+
+	When the doctype has an active Workflow and the document's current state has an Approve
+	transition, the state becomes that transition's next state (and the state's Update Field
+	is set), with no role check and no save: the record itself does not change, so none of its
+	hooks run again. Its Open Workflow Actions are completed by ``AUTO_APPROVER``, the change is
+	on its timeline (a Workflow comment with the new state and ``remark``), and actions are
+	opened for the new state if it has transitions of its own.
+
+	Returns the new state, or None when there is nothing to do: no active Workflow, no Approve
+	transition from the current state, or one that would submit or cancel (that needs a real
+	save); the document then waits in the approvals inbox as usual.
+	"""
+	if not get_workflow_name(doc.doctype):
+		return None
+	workflow = get_workflow(doc.doctype)
+	field = workflow.workflow_state_field
+	current = doc.get(field) or workflow.states[0].state
+	transition = next(
+		(
+			t
+			for t in workflow.transitions
+			if t.state == current and (t.action or "").lower() == UPDATE_ACTIONS["approve"].lower()
+		),
+		None,
+	)
+	if not transition:
+		return None
+	state = next(s for s in workflow.states if s.state == transition.next_state)
+	if cint(state.doc_status) != cint(doc.docstatus):
+		return None
+	values = {field: state.state}
+	if state.update_field:
+		values[state.update_field] = state.update_value
+	doc.db_set(values)
+	_complete_open_actions(doc)
+	doc.add_comment("Workflow", _(state.state))
+	doc.add_comment("Comment", text=remark)
+	process_workflow_actions(doc, "on_update")  # actions for the new state's transitions, if any
+	return state.state
+
+
+def _complete_open_actions(doc) -> None:
+	action = frappe.qb.DocType(DOCTYPE)
+	(
+		frappe.qb.update(action)
+		.set(action.status, "Completed")
+		.set(action.completed_by, AUTO_APPROVER)
+		.set(action.modified, now_datetime())
+		.set(action.modified_by, AUTO_APPROVER)
+		.where(
+			(action.reference_doctype == doc.doctype)
+			& (action.reference_name == doc.name)
+			& (action.status == "Open")
+		)
+	).run()
 
 
 def _workflow_action(update_action: str) -> str:

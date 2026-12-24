@@ -402,3 +402,42 @@ class TestApprovalActions(IntegrationTestCase):
 			self.assertEqual(
 				api.apply_bulk_action(update_action="approve", documents=too_many)["code"], "VALIDATION_ERROR"
 			)
+
+	# -- auto_approve: approved by another system ---------------------------------------------
+
+	def _actions(self, name, **filters):
+		return frappe.get_all(
+			"Workflow Action",
+			filters={"reference_doctype": "Note", "reference_name": name, **filters},
+			fields=["status", "completed_by", "workflow_state"],
+		)
+
+	def test_auto_approve_moves_the_state_without_an_approver(self):
+		note = self.notes[0]
+		self.assertEqual(self._state(note), PENDING)
+		self.assertTrue(self._actions(note, status="Open"))
+		# Whoever runs it (here a session with no approving role) the record is approved.
+		with as_user("Guest"):
+			state = svc.auto_approve(frappe.get_doc("Note", note), "zztest remark auto")
+		self.assertEqual((state, self._state(note)), (APPROVED, APPROVED))
+		self.assertEqual(self._actions(note, status="Open"), [])
+		self.assertEqual(
+			{(a.status, a.completed_by) for a in self._actions(note)}, {("Completed", svc.AUTO_APPROVER)}
+		)
+		self.assertEqual(self._remarks(note), ["zztest remark auto"])
+		history = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Note", "reference_name": note, "comment_type": "Workflow"},
+			pluck="content",
+		)
+		self.assertEqual(history, [APPROVED])
+		# The other documents are untouched.
+		self.assertEqual(self._state(self.notes[1]), PENDING)
+
+	def test_auto_approve_does_nothing_without_an_approve_transition_or_a_workflow(self):
+		note = self.notes[0]
+		svc.auto_approve(frappe.get_doc("Note", note), "zztest remark first")
+		# Approved has no Approve transition of its own.
+		self.assertIsNone(svc.auto_approve(frappe.get_doc("Note", note), "zztest remark again"))
+		self.assertEqual(self._remarks(note), ["zztest remark first"])
+		self.assertIsNone(svc.auto_approve(frappe.new_doc("ToDo"), "zztest remark todo"))
