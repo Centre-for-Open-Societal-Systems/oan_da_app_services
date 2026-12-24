@@ -26,8 +26,10 @@ whichever field changed:
      / ``zone_code`` / ``woreda_code``, effective today. Skipped when the record has no
      ``region_code``;
    - a **DA Kebele Assignment** when the record has a ``kebele_code``: state Effective,
-     mode Automatic, effective today. Inserting it supersedes the DA's earlier live
-     Kebele assignments (see DA Kebele Assignment).
+     mode Automatic, effective today, ``is_system_generated`` set (the DA Registry approved
+     the DA before onboarding: a Workflow whose Approve / Reject transitions have the
+     condition ``not doc.is_system_generated`` asks no one to approve it). Inserting it
+     supersedes the DA's earlier live Kebele assignments (see DA Kebele Assignment).
 
 An assignment that already says the same thing is not created again. An earlier active
 Development Agent RBAC assignment this sync created for the User, with a different scope,
@@ -242,6 +244,7 @@ def _ensure_kebele_assignment(user: str, record: dict) -> str | None:
 			"mode": "Automatic",
 			"effective_date": today(),
 			"reason": API_NOTE,
+			"is_system_generated": 1,
 		}
 	)
 	doc.flags.skip_registry_push = True  # it comes from the registry record: nothing to send back

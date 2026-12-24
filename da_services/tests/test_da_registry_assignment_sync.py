@@ -130,7 +130,16 @@ class TestUserHook(IntegrationTestCase):
 		return frappe.get_all(
 			sync.KEBELE_ASSIGNMENT,
 			filters={"user": user, **filters},
-			fields=["name", "kebele", "state", "mode", "effective_date", "reason", "da_id"],
+			fields=[
+				"name",
+				"kebele",
+				"state",
+				"mode",
+				"effective_date",
+				"reason",
+				"da_id",
+				"is_system_generated",
+			],
 			order_by="creation asc",
 		)
 
@@ -155,6 +164,37 @@ class TestUserHook(IntegrationTestCase):
 		self.assertEqual(str(kebele.effective_date), today())
 		self.assertEqual(kebele.reason, sync.API_NOTE)
 		self.assertEqual(kebele.da_id, DA_ID)
+		self.assertEqual(kebele.is_system_generated, 1)
+
+	def test_a_system_generated_assignment_asks_no_one_to_approve(self):
+		"""The Workflow condition ``not doc.is_system_generated`` holds for a manual assignment only."""
+		from frappe.model.workflow import get_workflow_name, is_transition_condition_satisfied
+
+		condition = frappe._dict(condition="not doc.is_system_generated")
+		self.assertTrue(is_transition_condition_satisfied(condition, frappe.new_doc(sync.KEBELE_ASSIGNMENT)))
+
+		workflow = get_workflow_name(sync.KEBELE_ASSIGNMENT)
+		if workflow:  # the site's Workflow, with the condition on its transitions for this test
+			transitions = frappe.get_all(
+				"Workflow Transition", filters={"parent": workflow}, fields=["name", "condition"]
+			)
+			for t in transitions:
+				frappe.db.set_value("Workflow Transition", t.name, "condition", condition.condition)
+				self.addCleanup(frappe.db.set_value, "Workflow Transition", t.name, "condition", t.condition)
+			frappe.clear_cache(doctype=sync.KEBELE_ASSIGNMENT)
+			self.addCleanup(frappe.clear_cache, doctype=sync.KEBELE_ASSIGNMENT)
+		with patch(FETCH, return_value=RECORD):
+			user = self._user().name
+		[kebele] = self._kebele(user)
+		doc = frappe.get_doc(sync.KEBELE_ASSIGNMENT, kebele.name)
+		self.assertFalse(is_transition_condition_satisfied(condition, doc))
+		if workflow:
+			self.assertFalse(
+				frappe.db.exists(
+					"Workflow Action",
+					{"reference_doctype": sync.KEBELE_ASSIGNMENT, "reference_name": kebele.name},
+				)
+			)
 
 	def test_after_insert_syncs_and_on_update_of_the_same_insert_skips(self):
 		doc = frappe.new_doc("User")

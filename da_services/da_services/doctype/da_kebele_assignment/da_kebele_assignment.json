@@ -15,6 +15,7 @@
   "col_main",
   "effective_date",
   "reason",
+  "is_system_generated",
   "assigned_by",
   "sec_scope",
   "region",
@@ -92,6 +93,15 @@
    "fieldname": "reason",
    "fieldtype": "Small Text",
    "label": "Reason"
+  },
+  {
+   "default": "0",
+   "description": "Set by the DA Registry sync: the DA was approved in the DA Registry before onboarding. A Workflow on this DocType can give its Approve / Reject transitions the condition `not doc.is_system_generated`, so a system-generated assignment is sent to no one for approval.",
+   "fieldname": "is_system_generated",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "System Generated",
+   "read_only": 1
   },
   {
    "fieldname": "assigned_by",
@@ -238,7 +248,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-24 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Kebele Assignment",
