@@ -419,7 +419,7 @@ class TestVisitAPI(IntegrationTestCase):
 		failed = data["failed"][0]
 		self.assertEqual(failed["status"], "failed")
 		self.assertEqual(failed["code"], "conflict")
-		self.assertIn("already planned for plot", failed["error"])
+		self.assertIn("is already open for farmer FRM-000501", failed["error"])
 		self.assertEqual(failed["request"], failing_item)
 		self.assertEqual(frappe.db.count("DA Visit", {"da_id": ("in", self.DA_IDS)}), 2)
 
