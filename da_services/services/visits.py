@@ -256,6 +256,14 @@ def plan_visit(
 	user = (user or "").strip()
 	if not user:
 		frappe.throw(_("user is required."), frappe.ValidationError)
+	# A DA gets a User here at their first DA app sign-in; another app can name them before that.
+	if not frappe.db.exists("User", user):
+		frappe.throw(
+			_(
+				"This Development Agent has not signed in to the DA app yet. Ask them to sign in once, then schedule the visit."
+			),
+			frappe.ValidationError,
+		)
 	# ``da_id`` kept for API/batch envelope compatibility; optional on the row.
 
 	farmer_mobile = (farmer_mobile or "").strip() or None
