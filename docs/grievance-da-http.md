@@ -102,6 +102,7 @@ Request-side translation is unchanged (DA inbound names are mapped once, here):
 | `desired_outcome` | `desired_outcome` |
 | `is_anonymous` | `0` unless the request sets it |
 | `consent_given` | `1` unless the request sets it to false |
+| `skip_duplicate_check` | Optional, for voice filings. `1`, `true`, `yes` or `on` sends `1`; absent or false omits the field. The Grievance Service honours it only when the filing includes at least one `audio/*` attachment and otherwise ignores it; DA Services forwards the flag either way |
 | multipart `files` / `file` | Optional create-time evidence binaries (not JSON fields) |
 
 `priority`, `raised_for`, and `complainant_id` are not sent upstream. `subject` and `submitter_type` are required on the DA route. `farmer_id` is required locally when `raised_for` is `Farmer`.

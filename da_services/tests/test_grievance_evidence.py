@@ -20,6 +20,7 @@ from da_services.integrations.grievance.client import (
 	GrievanceServiceUnavailable,
 	HttpGrievanceClient,
 )
+from da_services.integrations.grievance.mapper import to_upstream_submission
 from da_services.integrations.grievance.schemas import EvidenceFile, GrievanceSubmission
 from da_services.services import constants as C
 
@@ -427,6 +428,126 @@ class TestGrievanceEvidenceAPI(IntegrationTestCase):
 		self.assertEqual([f.file_name for f in submission.files], ["receipt.pdf", "voice.mp3"])
 		self.assertEqual([f.content for f in submission.files], [PDF, MP3])
 		self.assertEqual(submission.client_submission_uuid, "evd-create-ok-1")
+
+	def test_create_with_voice_file_forwards_skip_duplicate_check(self):
+		self.client.submit_grievance.return_value = {"ticket_number": "GRV-VOICE-1", "attachments": []}
+		res = self._create(
+			files=[("files", "voice.mp3", MP3)],
+			form={
+				"subject": "Voice grievance",
+				"description": "Voice note submitted by development agent.",
+				"client_op_id": "evd-create-voice-1",
+				"skip_duplicate_check": "1",
+			},
+		)
+		self.assertEqual(res.status_code, 201)
+		self.client.submit_grievance.assert_called_once()
+		submission = self.client.submit_grievance.call_args.args[0]
+		self.assertIs(submission.skip_duplicate_check, True)
+		self.assertEqual(submission.files, [EvidenceFile("voice.mp3", MP3, "audio/mpeg")])
+		self.assertEqual(to_upstream_submission(submission)["skip_duplicate_check"], 1)
+
+	def test_skip_duplicate_check_reaches_upstream_with_any_attachment(self):
+		client = HttpGrievanceClient("https://grievance.example", timeout=5)
+		cases = [
+			([], "1", True),
+			([("files", "voice.mp3", MP3)], "1", True),
+			([("file", "voice.mp3", MP3)], "true", True),
+			([("files", "photo.png", PNG)], "1", True),
+			([("files", "voice.mp3", MP3)], "0", False),
+			([("files", "voice.mp3", MP3)], None, False),
+			([], None, False),
+		]
+		with (
+			patch("da_services.api.v1.grievance.get_client", return_value=client),
+			patch("da_services.integrations.grievance.client.requests.request") as request,
+		):
+			for files, flag, expected in cases:
+				with self.subTest(files=[f[1] for f in files], flag=flag):
+					request.reset_mock()
+					request.return_value = _Response(
+						201,
+						{"status": "success", "data": {"ticket_number": "GRV-VOICE-1", "attachments": []}},
+					)
+					form = {
+						"subject": "Voice grievance",
+						"description": "Voice note submitted by development agent.",
+						"client_op_id": "evd-skip-duplicate-1",
+						"submission_channel": "Self Service",
+					}
+					if flag is not None:
+						form["skip_duplicate_check"] = flag
+					res = self._create(files=files, form=form)
+					self.assertEqual(res.status_code, 201)
+					self.assertEqual(self._json(res)["data"]["ticket_number"], "GRV-VOICE-1")
+					request.assert_called_once()
+					call = request.call_args
+					self.assertEqual(call.args, ("POST", "https://grievance.example/v1/grievances"))
+					sent = call.kwargs["data"] if files else call.kwargs["json"]
+					if expected:
+						self.assertEqual(sent["skip_duplicate_check"], 1)
+					else:
+						self.assertNotIn("skip_duplicate_check", sent)
+					self.assertEqual(sent["submission_channel"], "Development Agent Assisted")
+					self.assertEqual(sent["client_submission_uuid"], "evd-skip-duplicate-1")
+					if files:
+						self.assertIsNone(call.kwargs["json"])
+						self.assertEqual(
+							[(name, content) for _, (name, content, _) in call.kwargs["files"]],
+							[(name, content) for _, name, content in files],
+						)
+					else:
+						self.assertIsNone(call.kwargs["files"])
+
+	def test_skip_duplicate_check_keeps_evidence_validation(self):
+		res = self._create(
+			files=[("files", "voice.mp3", MP3)],
+			form={"subject": "Voice grievance", "skip_duplicate_check": "1"},
+		)
+		self.assertEqual(res.status_code, 400)
+		self.assertIn("client_op_id", self._json(res)["message"])
+		self.client.submit_grievance.assert_not_called()
+
+	def test_skip_duplicate_check_preserves_retry_and_upstream_errors(self):
+		client = HttpGrievanceClient("https://grievance.example", timeout=5)
+		form = {
+			"subject": "Voice grievance",
+			"description": "Voice note submitted by development agent.",
+			"client_op_id": "evd-skip-duplicate-retry",
+			"skip_duplicate_check": "1",
+		}
+		files = [("files", "voice.mp3", MP3)]
+		with (
+			patch("da_services.api.v1.grievance.get_client", return_value=client),
+			patch("da_services.integrations.grievance.client.requests.request") as request,
+		):
+			request.side_effect = [
+				_Response(
+					417,
+					{
+						"status": "error",
+						"message": "This submission has already been filed as GRV-VOICE-1.",
+					},
+				),
+				_Response(200, {"status": "success", "data": [_evidence_row(file_name="voice.mp3")]}),
+			]
+			res = self._create(files=files, form=form)
+			self.assertEqual(res.status_code, 201)
+			self.assertEqual(self._json(res)["data"]["ticket_number"], "GRV-VOICE-1")
+			self.assertEqual(self._json(res)["data"]["attachments"][0]["file_name"], "voice.mp3")
+			self.assertEqual(request.call_args_list[0].kwargs["data"]["skip_duplicate_check"], 1)
+
+			for status, message, expected in (
+				(400, "A similar grievance already exists.", 400),
+				(503, "Upstream unavailable.", 503),
+			):
+				with self.subTest(status=status):
+					request.reset_mock()
+					request.side_effect = None
+					request.return_value = _Response(status, {"status": "error", "message": message})
+					res = self._create(files=files, form=form)
+					self.assertEqual(res.status_code, expected)
+					request.assert_called_once()
 
 	def test_create_with_a_bad_file_is_refused(self):
 		self.client.submit_grievance.side_effect = GrievanceRejected(

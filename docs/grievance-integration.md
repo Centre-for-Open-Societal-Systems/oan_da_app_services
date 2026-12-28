@@ -36,6 +36,8 @@ sequenceDiagram
 
 Success responses are the Grievance Service's `data` payload as it arrives, inside the DA success envelope — DA Services does not rename or drop fields (STG-530: `farmer_id` on submit/list, `submitter.farmer_id` on the case, and the farmer documents list all reach the FE untouched). The one exception is a repeated `client_submission_uuid`, where upstream answers with an error body naming the original ticket and DA Services returns `{"ticket_number": …}`, with its existing attachments when the repeated submit carried files.
 
+A voice create may send `skip_duplicate_check=1` with an audio attachment; DA Services forwards the flag to the Grievance Service, which owns duplicate detection.
+
 A failed live submit returns HTTP 503. Offline queue / `POST /grievances/sync/retry` is not finalized yet.
 
 Creating with evidence (multipart `files` / `file`) requires `client_op_id`, and the caller must reuse the same value on a retry; plain JSON creates may omit it and get a generated UUID. Create and post-create upload requests are bounded locally by **Grievance Max Files Per Request** and **Grievance Max File Size (MB)** on DA Services Settings (both default 10); over-limit requests get `400` before anything is sent upstream.

@@ -52,6 +52,7 @@
     { "key": "submitter_type", "value": "Individual Farmer" },
     { "key": "consent_given", "value": "1" },
     { "key": "is_anonymous", "value": "0" },
+    { "key": "skip_duplicate_check", "value": "0" },
     { "key": "attachment_id", "value": "" },
     { "key": "document_type", "value": "" },
     { "key": "scan_status", "value": "" }
@@ -336,6 +337,12 @@
                 { "key": "desired_outcome", "type": "text", "value": "{{desired_outcome}}" },
                 { "key": "consent_given", "type": "text", "value": "{{consent_given}}" },
                 { "key": "is_anonymous", "type": "text", "value": "{{is_anonymous}}" },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "{{skip_duplicate_check}}",
+                  "description": "Optional, for voice filings. Set to 1 with an audio attachment; the Grievance Service ignores it without one."
+                },
                 {
                   "key": "files",
                   "type": "file",
@@ -639,6 +646,1142 @@
                   "pm.test('View farmer document is 200 (Clean), 400 (scan not Clean) or 404 (not this farmer)', function () {",
                   "    pm.expect([200, 400, 404]).to.include(pm.response.code);",
                   "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Voice grievances",
+      "description": "Voice filing and skip_duplicate_check scenarios. Duplicate detection is owned by the Grievance Service. Creates test grievances.",
+      "item": [
+        {
+          "name": "Create voice grievance with skip_duplicate_check",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "1"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/voice.wav",
+                  "contentType": "audio/wav"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 201', function () { pm.response.to.have.status(201); });",
+                  "const responseBody = pm.response.json() || {};",
+                  "const ticket = responseBody.data || {};",
+                  "pm.test('Returns a ticket', function () { pm.expect(ticket.ticket_number || ticket.ticket_id).to.be.ok; });",
+                  "pm.collectionVariables.set('voice_ticket', ticket.ticket_number || ticket.ticket_id);",
+                  "pm.test('Returns the attached file', function () { pm.expect((ticket.attachments || []).map(function (a) { return a.file_name; })).to.include('voice.wav'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Retry voice grievance with same client_op_id",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "1"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/voice.wav",
+                  "contentType": "audio/wav"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 201', function () { pm.response.to.have.status(201); });",
+                  "const responseBody = pm.response.json() || {};",
+                  "const ticket = responseBody.data || {};",
+                  "pm.test('Returns a ticket', function () { pm.expect(ticket.ticket_number || ticket.ticket_id).to.be.ok; });",
+                  "pm.test('Retry returns the original ticket', function () { pm.expect(ticket.ticket_number || ticket.ticket_id).to.eql(pm.collectionVariables.get('voice_ticket')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create another voice grievance with same description",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "true"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/voice.wav",
+                  "contentType": "audio/wav"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + Date.now() + '-' + Math.floor(Math.random()*1000000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 201', function () { pm.response.to.have.status(201); });",
+                  "const responseBody = pm.response.json() || {};",
+                  "const ticket = responseBody.data || {};",
+                  "pm.test('Returns a ticket', function () { pm.expect(ticket.ticket_number || ticket.ticket_id).to.be.ok; });",
+                  "pm.test('Voice filing creates a separate ticket', function () { pm.expect(ticket.ticket_number || ticket.ticket_id).not.to.eql(pm.collectionVariables.get('voice_ticket')); });",
+                  "pm.test('Returns the attached file', function () { pm.expect((ticket.attachments || []).map(function (a) { return a.file_name; })).to.include('voice.wav'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicate voice grievance with flag off (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "0"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/voice.wav",
+                  "contentType": "audio/wav"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + Date.now() + '-' + Math.floor(Math.random()*1000000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 400', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicate voice grievance with flag omitted (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/voice.wav",
+                  "contentType": "audio/wav"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + Date.now() + '-' + Math.floor(Math.random()*1000000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 400', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicate image grievance ignores skip flag (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "1"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/evidence.png",
+                  "contentType": "image/png"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + Date.now() + '-' + Math.floor(Math.random()*1000000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 400', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicate JSON grievance ignores skip flag (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subject\": \"{{voice_subject}}\",\n  \"description\": \"Voice grievance submitted for automated testing.\",\n  \"submitter_type\": \"{{submitter_type}}\",\n  \"submission_channel\": \"Self Service\",\n  \"skip_duplicate_check\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + Date.now() + '-' + Math.floor(Math.random()*1000000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 400', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create JSON grievance with skip flag and no audio",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subject\": \"{{voice_subject}}\",\n  \"description\": \"Voice grievance submitted for automated testing.\",\n  \"submitter_type\": \"{{submitter_type}}\",\n  \"submission_channel\": \"Self Service\",\n  \"skip_duplicate_check\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 201', function () { pm.response.to.have.status(201); });",
+                  "const responseBody = pm.response.json() || {};",
+                  "const ticket = responseBody.data || {};",
+                  "pm.test('Returns a ticket', function () { pm.expect(ticket.ticket_number || ticket.ticket_id).to.be.ok; });",
+                  "pm.collectionVariables.set('voice_ticket', ticket.ticket_number || ticket.ticket_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create JSON grievance with skip flag false",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subject\": \"{{voice_subject}}\",\n  \"description\": \"Voice grievance submitted for automated testing.\",\n  \"submitter_type\": \"{{submitter_type}}\",\n  \"submission_channel\": \"Self Service\",\n  \"skip_duplicate_check\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 201', function () { pm.response.to.have.status(201); });",
+                  "const responseBody = pm.response.json() || {};",
+                  "const ticket = responseBody.data || {};",
+                  "pm.test('Returns a ticket', function () { pm.expect(ticket.ticket_number || ticket.ticket_id).to.be.ok; });",
+                  "pm.collectionVariables.set('voice_ticket', ticket.ticket_number || ticket.ticket_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create voice grievance with skip flag false",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "false"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/voice.wav",
+                  "contentType": "audio/wav"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 201', function () { pm.response.to.have.status(201); });",
+                  "const responseBody = pm.response.json() || {};",
+                  "const ticket = responseBody.data || {};",
+                  "pm.test('Returns a ticket', function () { pm.expect(ticket.ticket_number || ticket.ticket_id).to.be.ok; });",
+                  "pm.collectionVariables.set('voice_ticket', ticket.ticket_number || ticket.ticket_id);",
+                  "pm.test('Returns the attached file', function () { pm.expect((ticket.attachments || []).map(function (a) { return a.file_name; })).to.include('voice.wav'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create image grievance with skip flag",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "1"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/evidence.png",
+                  "contentType": "image/png"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 201', function () { pm.response.to.have.status(201); });",
+                  "const responseBody = pm.response.json() || {};",
+                  "const ticket = responseBody.data || {};",
+                  "pm.test('Returns a ticket', function () { pm.expect(ticket.ticket_number || ticket.ticket_id).to.be.ok; });",
+                  "pm.collectionVariables.set('voice_ticket', ticket.ticket_number || ticket.ticket_id);",
+                  "pm.test('Returns the attached file', function () { pm.expect((ticket.attachments || []).map(function (a) { return a.file_name; })).to.include('evidence.png'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Skip flag with missing subject (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "1"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/voice.wav",
+                  "contentType": "audio/wav"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('Reports the validation error', function () { pm.expect(pm.response.text()).to.include(\"Subject is required\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Skip flag with missing submitter_type (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subject\": \"{{voice_subject}}\",\n  \"description\": \"Voice grievance submitted for automated testing.\",\n  \"submission_channel\": \"Self Service\",\n  \"skip_duplicate_check\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('Reports the validation error', function () { pm.expect(pm.response.text()).to.include(\"submitter_type is required\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Skip flag for farmer without farmer_id (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subject\": \"{{voice_subject}}\",\n  \"description\": \"Voice grievance submitted for automated testing.\",\n  \"submitter_type\": \"{{submitter_type}}\",\n  \"submission_channel\": \"Self Service\",\n  \"skip_duplicate_check\": 1,\n  \"raised_for\": \"Farmer\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('Reports the validation error', function () { pm.expect(pm.response.text()).to.include(\"farmer_id is required\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Skip flag with audio and missing client_op_id (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "1"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/voice.wav",
+                  "contentType": "audio/wav"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('Reports the validation error', function () { pm.expect(pm.response.text()).to.include(\"client_op_id is required\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unauthenticated JSON create with skip flag (401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subject\": \"{{voice_subject}}\",\n  \"description\": \"Voice grievance submitted for automated testing.\",\n  \"submitter_type\": \"{{submitter_type}}\",\n  \"submission_channel\": \"Self Service\",\n  \"skip_duplicate_check\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/v1/da-services/grievances",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 401', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unauthenticated voice create with skip flag (401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "subject",
+                  "type": "text",
+                  "value": "{{voice_subject}}"
+                },
+                {
+                  "key": "description",
+                  "type": "text",
+                  "value": "Voice grievance submitted for automated testing."
+                },
+                {
+                  "key": "submitter_type",
+                  "type": "text",
+                  "value": "{{submitter_type}}"
+                },
+                {
+                  "key": "submission_channel",
+                  "type": "text",
+                  "value": "Self Service"
+                },
+                {
+                  "key": "client_op_id",
+                  "type": "text",
+                  "value": "{{voice_op_id}}"
+                },
+                {
+                  "key": "skip_duplicate_check",
+                  "type": "text",
+                  "value": "1"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "postman/Grievance/fixtures/voice.wav",
+                  "contentType": "audio/wav"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/da-services/grievances",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now() + '-' + Math.floor(Math.random()*1000000);",
+                  "pm.collectionVariables.set('voice_subject', 'Voice test ' + stamp);",
+                  "pm.collectionVariables.set('voice_op_id', 'grv-voice-' + stamp);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 401', function () { pm.response.to.have.status(401); });"
                 ]
               }
             }

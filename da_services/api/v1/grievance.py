@@ -188,6 +188,8 @@ def submit_grievance():
 	consent_given = True if consent_raw in (None, "") else truthy(consent_raw)
 	anonymous_raw = body.get("is_anonymous")
 	is_anonymous = False if anonymous_raw in (None, "") else truthy(anonymous_raw)
+	skip_duplicate_raw = body.get("skip_duplicate_check")
+	skip_duplicate_check = False if skip_duplicate_raw in (None, "") else truthy(skip_duplicate_raw)
 
 	if not subject:
 		frappe.throw(_("Subject is required."), frappe.ValidationError)
@@ -234,6 +236,7 @@ def submit_grievance():
 		desired_outcome=desired_outcome,
 		is_anonymous=is_anonymous,
 		consent_given=consent_given,
+		skip_duplicate_check=skip_duplicate_check,
 	)
 
 	try:
