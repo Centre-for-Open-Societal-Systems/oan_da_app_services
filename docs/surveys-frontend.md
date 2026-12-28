@@ -39,7 +39,7 @@ Nav: the backend `GET /me` menu exposes `/surveys` for **DA, Supervisor, Executi
 | `SURVEY_TASKS` seed list | `GET /surveys` |
 | `getSurveyTask(id)` / Zustand `created` | `GET /surveys/{id}` |
 | `surveyFromTemplate` + `useSurveyTemplatesStore.add` | `POST /surveys/templates` → use returned `SurveyTask` |
-| Local `answered` Set on submit | Server `answered[]` on the task; 409 on duplicate |
+| Local `answered` Set on submit | Server `answered[]` and `declined[]` on the task (blocked before the form); 409 on duplicate |
 | Hardcoded kebele `"Bako 01"` for auto prefill | Prefill from the selected farmer (`GET /farmers`), not a constant |
 
 Results analysis copy on the page (“Part 2 preview”) stays a UI note. Basic aggregates are available at `GET /surveys/{id}/results` when you wire a supervisor results view.
