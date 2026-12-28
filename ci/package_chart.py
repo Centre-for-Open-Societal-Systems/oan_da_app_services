@@ -11,9 +11,9 @@ Run by the Jenkins stages "Package chart" and "Publish chart" of every develop a
                                of apisix/k8s, with the version of the build
     package_chart.py gateway-publish   adds that archive to repository/<branch>/ of oan-helm
 
-On main, promote takes the staging chart of this source tree instead and gives it and its image the release version
-N.N.N (no suffix), and publish adds it to repository/release/. A release version is used once: bump __version__ in da_services/__init__.py
-on develop before the next release.
+On main, promote takes the staging chart of this source tree instead and gives it and its image the release candidate
+version <version>-rc.<BUILD_NUMBER>; publish adds it to repository/staging/, the channel oan-helm keeps -rc versions in.
+UAT runs these.
 
 The Chart.yaml annotations and the publisher come from scripts/ci of oan-helm, so this chart is listed like the registry
 charts. The version is 0.0.1-develop.N, which publish_chart.py sends to repository/develop/. The chart keeps its frappe-service dependency vendored in helm/oan-da-services/charts,
@@ -45,8 +45,9 @@ NAMESPACE = "da-app"
 OAN_HELM_SLUG = "Centre-for-Open-Societal-Systems/oan-helm"
 OAN_HELM = "https://github.com/%s.git" % OAN_HELM_SLUG
 ALREADY_PUBLISHED = 4
-# Branch -> folder of oan-helm's repository/ that its charts are published to.
-CHANNELS = {"develop": "develop", "staging": "staging", "main": "release"}
+# Branch -> version suffix, and the folder of oan-helm's repository/ that publish_chart.py puts such a version in.
+SUFFIXES = {"develop": "develop", "staging": "staging", "main": "rc"}
+CHANNELS = {"develop": "develop", "staging": "staging", "main": "staging"}
 OUTPUT = ROOT / "built-chart"
 GATEWAY_OUTPUT = ROOT / "built-gateway-chart"
 
@@ -84,12 +85,10 @@ def app_version():
 
 
 def chart_version(env):
-	"""<__version__>-<branch>.<BUILD_NUMBER>, or N.N.N on main: publish_chart.py picks the channel by it."""
+	"""<__version__>-<branch>.<BUILD_NUMBER>, -rc.<BUILD_NUMBER> on main: publish_chart.py picks the channel by it."""
 	if env["BRANCH_NAME"] not in CHANNELS:
 		raise ValueError("only develop, staging and main package the chart, not %s" % env["BRANCH_NAME"])
-	if env["BRANCH_NAME"] == "main":
-		return app_version()
-	return "%s-%s.%s" % (app_version(), env["BRANCH_NAME"], env["BUILD_NUMBER"])
+	return "%s-%s.%s" % (app_version(), SUFFIXES[env["BRANCH_NAME"]], env["BUILD_NUMBER"])
 
 
 def version_build(env, work):
@@ -171,8 +170,8 @@ def overlay(env, chart, release):
 	)
 
 
-def check_release_is_new(folder, version, commit):
-	"""Stop before the image is tagged when this release version is already published from another commit."""
+def check_version_is_new(folder, version, commit):
+	"""Stop before the image is tagged when this version is already published from another commit."""
 	name = "%s-%s.tgz" % (CHART, version)
 	try:
 		with urllib.request.urlopen(folder + name, timeout=60) as response:
@@ -186,7 +185,7 @@ def check_release_is_new(folder, version, commit):
 	match = re.search(r"oan\.org/source-commit: *\"?([0-9a-f]{7,40})", text)
 	if match is None or match.group(1) != commit:
 		raise ValueError(
-			"%s %s is already released from another commit: bump __version__ in da_services/__init__.py"
+			"%s %s is already published from another commit: the build number was used before"
 			% (CHART, version)
 		)
 
@@ -227,7 +226,7 @@ def retag(promote, repository, source_tag, tag):
 def promote_build(env, work):
 	"""staging: the develop chart built from this very source tree, its image also tagged with the staging version.
 
-	main: the same from the staging chart, with the release version. Nothing is rebuilt: each only runs what the
+	main: the same from the staging chart, with the -rc version. Nothing is rebuilt: each only runs what the
 	branch before it built.
 	Needs the aws CLI with ECR access; DRY_RUN=1 tags nothing.
 	"""
@@ -243,9 +242,7 @@ def promote_build(env, work):
 	source = develop
 	if env["BRANCH_NAME"] == "main":
 		source = develop.replace("/repository/develop/", "/repository/staging/")
-		check_release_is_new(
-			develop.replace("/repository/develop/", "/repository/release/"), version, env["SOURCE_COMMIT"]
-		)
+		check_version_is_new(source, version, env["SOURCE_COMMIT"])
 	index = urllib.request.urlopen(source + "index.yaml", timeout=60).read().decode("utf-8")
 
 	def tree_of(commit):

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  release-uat.sh — main: point UAT at the release this build published.
-#  Deploys nothing. It reads the release chart(s) N.N.N from repository/release/
-#  of oan-helm (ci/package_chart.py publish) and opens one pull request there that
+#  Deploys nothing. It reads the release candidate chart(s) N.N.N-rc.<build>
+#  from repository/staging/ of oan-helm (ci/package_chart.py publish) and opens one pull request there that
 #  moves the UAT release files, environments/ati/<chart>.chart ("<version> <sha256>").
 #
 #  Fails when a chart is not published or was built from another source tree.
 #
 #  Env: GH_TOKEN      token that can push a branch and open a pull request in oan-helm
-#       BUILD_NUMBER  Jenkins build number, part of the branch name
+#       BUILD_NUMBER  Jenkins build number, the N of -rc.N
 #       DRY_RUN=1     print the change; no push, no pull request, no token needed
 # =============================================================================
 set -euo pipefail
@@ -22,34 +22,42 @@ DRY_RUN="${DRY_RUN:-0}"
 die() { echo "FAIL: $*" >&2; exit 1; }
 release_file() { echo "environments/ati/$1.chart"; }
 
-[ "${DRY_RUN}" = 1 ] || : "${GH_TOKEN:?GH_TOKEN must be set}" "${BUILD_NUMBER:?BUILD_NUMBER must be set}"
+: "${BUILD_NUMBER:?BUILD_NUMBER must be set}"
+[ "${DRY_RUN}" = 1 ] || : "${GH_TOKEN:?GH_TOKEN must be set}"
 
 cd "$(dirname "$0")/.."
 VERSION="${RELEASE_VERSION:-$(BRANCH_NAME=main python3 ci/package_chart.py version)}"
-[[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "'${VERSION}' is not a release version N.N.N"
+[[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]] || die "'${VERSION}' is not a release candidate version N.N.N-rc.N"
 TREE="$(git rev-parse --verify 'HEAD^{tree}')"
 SOURCE="$(git rev-parse HEAD)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 HELM_REPO="${WORK}/oan-helm"
+# Whether commit $1 has this source tree. Trees, not commits: a chart may name the develop commit its image was built from.
+same_tree() {
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || return 1
+  git cat-file -e "$1^{commit}" 2>/dev/null \
+    || git fetch --quiet --no-tags --depth 1 origin "$1" 2>/dev/null || return 1
+  [ "$(git rev-parse --verify --quiet "$1^{tree}")" = "${TREE}" ]
+}
 git clone --quiet --depth 1 --branch main --filter=blob:none --no-checkout "${GIT_URL}" "${HELM_REPO}"
 
 CHANGED=()
-BODY="Points UAT (ATI oan-cluster) at release ${VERSION}.\\n"
+BODY="Points UAT (ATI oan-cluster) at release candidate ${VERSION}.\\n"
 for chart in "${CHARTS[@]}"; do
   archive="${WORK}/${chart}.tgz"
-  git -C "${HELM_REPO}" show "HEAD:repository/release/${chart}-${VERSION}.tgz" > "${archive}" 2>/dev/null \
-    || die "${chart} ${VERSION} is not in repository/release/ of oan-helm: check the stage that publishes it"
+  git -C "${HELM_REPO}" show "HEAD:repository/staging/${chart}-${VERSION}.tgz" > "${archive}" 2>/dev/null \
+    || die "${chart} ${VERSION} is not in repository/staging/ of oan-helm: check the stage that publishes it"
   tar -xzOf "${archive}" "${chart}/Chart.yaml" > "${WORK}/Chart.yaml"
   commit="$(sed -n 's/^ *oan\.org\/source-commit: *"\{0,1\}\([0-9a-f]\{40\}\).*/\1/p' "${WORK}/Chart.yaml" | head -1)"
-  [ -n "${commit}" ] && [ "$(git rev-parse --verify --quiet "${commit}^{tree}")" = "${TREE}" ] \
-    || die "${chart} ${VERSION} was released from another source tree (${commit:-unknown}): a release version is used once, bump it on develop"
+  same_tree "${commit}" || die "${chart} ${VERSION} was built from another source tree (${commit:-unknown})"
   new="${VERSION} $(sha256sum < "${archive}" | cut -d' ' -f1)"
   old="$(git -C "${HELM_REPO}" show "HEAD:$(release_file "${chart}")" 2>/dev/null | tr -d '\r' || true)"
   echo "${chart}: UAT now: ${old:-nothing}"
   echo "${chart}: UAT new: ${new}"
+  before="${old%% *}"
   [ "${old}" = "${new}" ] || CHANGED+=("${chart} ${new}")
-  BODY+="\\n- ${chart}: ${old%% *} -> ${VERSION}"
+  BODY+="\\n- ${chart}: ${before:-nothing} -> ${VERSION}"
 done
 if [ "${#CHANGED[@]}" = 0 ]; then echo "oan-helm already releases ${VERSION} to UAT."; exit 0; fi
 if [ "${DRY_RUN}" = 1 ]; then echo "DRY_RUN: no pull request opened."; exit 0; fi
@@ -62,7 +70,7 @@ TITLE="release(uat): ${APP} ${VERSION}"
 curl -fsS --retry 3 -K "${WORK}/curl.conf" "${API}/repos/${SLUG}/pulls?state=open&base=main&per_page=100" > "${WORK}/open.json"
 if grep -qF "\"${TITLE}\"" "${WORK}/open.json"; then echo "A pull request for ${VERSION} is already open."; exit 0; fi
 
-BRANCH="uat/${APP}-${VERSION}-${BUILD_NUMBER}"
+BRANCH="uat/${APP}-${VERSION}"
 cd "${HELM_REPO}"
 FILES=()
 for chart in "${CHARTS[@]}"; do FILES+=("/$(release_file "${chart}")"); done
