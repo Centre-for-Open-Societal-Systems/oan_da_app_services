@@ -336,6 +336,48 @@ docker builder prune -f --max-used-space 10gb > /dev/null || true
                 }
             }
         }
+
+        // ---- main -> release candidate N.N.N-rc.<build>, then the UAT (ATI oan-cluster) pull request in oan-helm ----
+        // Nothing is rebuilt: the staging chart of this same source tree and its image get the -rc version, and the chart is
+        // published to repository/staging/ of oan-helm, where -rc versions belong. release-uat then opens the pull
+        // request that moves the UAT pin to it. Merging that approves the release; an operator installs it with oan-helm's
+        // environments/ati/install/da-app.sh, which uses helm/environments/uat of the released commit.
+        stage('main → release candidate chart') {
+            when { branch 'main' }
+            steps {
+                script {
+                    env.IMMUTABLE_TAG = sh(returnStdout: true, script: 'python3 ci/package_chart.py version').trim()
+                    env.IMAGE_TAG = env.IMMUTABLE_TAG
+                    env.SOURCE_COMMIT = env.GIT_SHA
+                    env.COMMIT_SUBJECT = sh(returnStdout: true, script: 'git log -1 --pretty=%s').trim()
+                    env.IMAGE_REPOSITORY = "${env.IMAGE_REGISTRY}/${env.ECR_REPO}"
+                    // The workspace holds main only; promote needs the staging and develop commits the chart index names.
+                    withCredentials([gitUsernamePassword(credentialsId: scm.userRemoteConfigs[0].credentialsId, gitToolName: 'Default')]) {
+                        sh 'git fetch --quiet --no-tags origin +refs/heads/staging:refs/remotes/origin/staging +refs/heads/develop:refs/remotes/origin/develop'
+                    }
+                }
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-ecr-creds'
+                ]]) {
+                    sh 'python3 ci/package_chart.py promote'
+                    sh 'python3 ci/package_chart.py gateway-package'
+                }
+                withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+                    sh 'python3 ci/package_chart.py publish'
+                    sh 'python3 ci/package_chart.py gateway-publish'
+                }
+            }
+        }
+
+        stage('main → UAT release PR (oan-helm)') {
+            when { branch 'main' }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+                    sh 'python3 ci/package_chart.py release-uat'
+                }
+            }
+        }
     }
 
     post {

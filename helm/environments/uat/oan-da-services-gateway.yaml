@@ -1,0 +1,39 @@
+# Values for the oan-da-services-gateway chart (apisix/k8s) on ATI's oan-cluster, the UAT environment, namespace `da-app`.
+# Installed by an operator with oan-helm's environments/ati/install/da-app.sh, which reads this file at the commit the
+# released chart was built from. APISIX runs in namespace api6-gateway; this chart only holds ApisixRoute/ApisixUpstream
+# objects.
+#
+# Path of a request: ATI's edge -> Traefik (HTTPS ends here) -> Istio -> APISIX -> these routes. APISIX sees plain HTTP, so
+# this chart has no ApisixTls.
+
+ingressClassName: apisix
+
+# Rate-limit counters: the APISIX release's Redis.
+redis:
+  host: apisix-redis-master.api6-gateway.svc.cluster.local
+
+# The public host.
+hosts:
+  - da-services-oan.ati.gov.et
+
+# Frappe site name, sent as Host because Frappe selects the site from it. Must equal
+# frappe.jobs.createSite.siteName in oan-da-services.yaml.
+siteName: da-services-oan.ati.gov.et
+
+# The Frappe gunicorn Service of release `da-services` in this namespace.
+web:
+  serviceName: da-services-frappe-gunicorn
+  port: 8000
+
+# The DA UI is the only browser origin.
+corsOriginRegexes:
+  - https://da-app-oan\.ati\.gov\.et
+
+# Off: this route redirects plain HTTP to HTTPS, and HTTPS ends before APISIX here, so it would loop. The desk host goes
+# from Istio straight to da-services-frappe:8080 (oan-helm environments/ati/values/ati-platform.yaml).
+desk:
+  enabled: false
+  host: da-services-desk-oan.ati.gov.et
+  serviceName: da-services-frappe
+  port: 8080
+  allowlist: []
