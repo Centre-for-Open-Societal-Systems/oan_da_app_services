@@ -48,6 +48,30 @@ from da_services.services.utils import StaffAPIError, apply_geo_user_permissions
 
 _REGISTRY_UNAVAILABLE = _("Farmer Registry is unavailable. Try again shortly.")
 
+# GET /farmers lists active farmers unless ``filter_by.record_status`` asks for others.
+_DEFAULT_RECORD_STATUS = {"in": ["ACTIVE"]}
+# ``record_status`` "ALL" (also ``{"eq": "ALL"}`` or ``{"in": ["ALL", ...]}``): no status filter is sent.
+_ALL_RECORD_STATUSES = "ALL"
+
+
+def _with_record_status(filter_by: dict) -> dict:
+	"""``filter_by`` with its ``record_status`` as the registry is to get it.
+
+	- missing or empty: ACTIVE only (``{"in": ["ACTIVE"]}``);
+	- "ALL", in any of its forms: left out, so the registry applies no status filter;
+	- anything else (``{"in": ["INACTIVE", "ARCHIVED"]}``): sent as asked.
+	"""
+	out = dict(filter_by)
+	asked = out.get("record_status")
+	values = asked.get("eq", asked.get("in")) if isinstance(asked, dict) else asked
+	values = values if isinstance(values, list | tuple) else [values]
+	values = [str(v).strip() for v in values if v is not None and str(v).strip()]
+	if not values:
+		out["record_status"] = dict(_DEFAULT_RECORD_STATUS)
+	elif any(v.upper() == _ALL_RECORD_STATUSES for v in values):
+		out.pop("record_status", None)
+	return out
+
 
 @route("/farmers", methods=("GET",), summary="Search the Farmer Registry register")
 @frappe.whitelist()
@@ -60,6 +84,9 @@ def list_farmers(**kwargs):
 	on a GET) and ``search_text``. They are sent to the registry as its
 	``pagination_request`` with the same keys. The geo keys of ``filter_by`` are filled in
 	or checked from the caller's User Permissions (``apply_geo_user_permissions``).
+
+	``filter_by.record_status`` defaults to ACTIVE (``{"in": ["ACTIVE"]}``). ``"ALL"`` (or
+	``{"eq": "ALL"}``) lists every status: no ``record_status`` is sent to the registry then.
 
 	The registry is ``farmer_registry_domain`` of DA Services Settings, the register is
 	``farmer_registry_form_register_id``, and the caller's own ``Authorization`` bearer and
@@ -81,7 +108,7 @@ def list_farmers(**kwargs):
 	filter_by = b.get("filter_by") or {}
 	if not isinstance(filter_by, dict):
 		frappe.throw(_("filter_by must be an object."), frappe.ValidationError)
-	filter_by = apply_geo_user_permissions(filter_by)
+	filter_by = _with_record_status(apply_geo_user_permissions(filter_by))
 	search_text = str(b.get("search_text") or "").strip()
 	try:
 		tokens = caller_tokens("search the Farmer Registry")
