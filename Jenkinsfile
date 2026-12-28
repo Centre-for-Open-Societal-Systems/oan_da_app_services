@@ -341,7 +341,7 @@ docker builder prune -f --max-used-space 10gb > /dev/null || true
         // Nothing is rebuilt: the staging chart of this same source tree and its image get the -rc version, and the chart is
         // published to repository/staging/ of oan-helm, where -rc versions belong. ci/release-uat.sh then opens the pull
         // request that moves the UAT pin to it. Merging that approves the release; an operator installs it with oan-helm's
-        // environments/ati/install/da-app.sh (environments/ati/DA-APP.md).
+        // environments/ati/install/da-app.sh, which uses helm/environments/uat of the released commit.
         stage('main → release candidate chart') {
             when { branch 'main' }
             steps {

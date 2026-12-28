@@ -1,0 +1,70 @@
+# Values for the oan-da-services chart (helm/oan-da-services).
+# Target: ATI's oan-cluster, the UAT environment. Release `da-services`, namespace `da-app`. Installed by an operator with
+# oan-helm's environments/ati/install/da-app.sh, which reads this file at the commit the released chart was built from and
+# checks the Secrets below first. No secrets here.
+#
+# Set at install, not here:
+# - frappe.image.tag: the release candidate `<__version__>-rc.<build>`: the staging image of the same source tree,
+#   tagged on main by `ci/package_chart.py promote`. Nothing is rebuilt.
+#
+# Needed in namespace da-app: Secret oan-frappe-common-db (key `password`, the database's postgres password) and Secret
+# ecr-creds (written by ati-platform of oan-helm).
+
+global:
+  baseDomain: ati.gov.et
+
+# Login options: the chart's staff login, with ATI's host names (<name>-oan). Helm replaces the whole list.
+iamServices:
+- key: agent
+  label: Agent
+  enabled: 1
+  sort_order: 20
+  base_url: "https://staff-iam-oan.{{ .Values.global.baseDomain }}"
+  provider_id: 1
+  issuer: "https://keycloak-oan.{{ .Values.global.baseDomain }}/realms/staff"
+  client_id: staff-portal
+  application: oan-client
+
+frappe:
+  image:
+    # Jenkinsfile ECR_REPO.
+    repository: 379220350808.dkr.ecr.ap-south-1.amazonaws.com/eoan/oan-da-services/da-services
+  # ATI nodes have no ECR role: pull with ati-platform's Secret.
+  imagePullSecrets:
+  - name: ecr-creds
+
+  # ATI's PostgreSQL VM through the database proxy of ati-platform.
+  dbHost: service-db.db-proxy.svc.cluster.local
+  dbPort: 5432
+  dbRootUser: postgres
+
+  nginx:
+    environment:
+      # The desk host (oan-da-services-gateway.yaml desk.host) is not the site name, so nginx names the site itself.
+      frappeSiteNameHeader: da-services-oan.ati.gov.et
+      # Trust X-Forwarded-For from the RKE2 pod network (APISIX and Istio in front of nginx).
+      upstreamRealIPAddress: 10.42.0.0/16
+
+  persistence:
+    worker:
+      # ReadWriteMany.
+      storageClass: harvester-rwx
+
+  # Redis holds only cache and job queues: no volume (new Harvester volumes did not mount on 2026-12-07).
+  redis-cache:
+    master:
+      persistence:
+        enabled: false
+  redis-queue:
+    master:
+      persistence:
+        enabled: false
+
+  siteConfig:
+    values:
+      host_name: https://da-services-oan.ati.gov.et
+
+  jobs:
+    createSite:
+      forceCreate: false
+      siteName: da-services-oan.ati.gov.et

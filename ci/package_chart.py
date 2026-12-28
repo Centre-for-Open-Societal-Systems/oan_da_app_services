@@ -120,7 +120,7 @@ def package_build(env, work):
 				"oan.org/source-subject": env.get("COMMIT_SUBJECT", "")[:200],
 				"oan.org/release-name": "da-services",
 				"oan.org/release-namespace": "da-app",
-				"oan.org/values-overlay": overlay(env, CHART, RELEASE),
+				"oan.org/values-overlay": overlay(env, CHART),
 			},
 		),
 		encoding="utf-8",
@@ -148,7 +148,7 @@ def gateway_package_build(env, work):
 				"oan.org/source-subject": env.get("COMMIT_SUBJECT", "")[:200],
 				"oan.org/release-name": "da-services-gateway",
 				"oan.org/release-namespace": "da-app",
-				"oan.org/values-overlay": overlay(env, GATEWAY_CHART, "da-services-gateway"),
+				"oan.org/values-overlay": overlay(env, GATEWAY_CHART),
 			},
 		),
 		encoding="utf-8",
@@ -160,12 +160,10 @@ def gateway_package_build(env, work):
 	return 0
 
 
-def overlay(env, chart, release):
-	"""Values file of the release: in this repository, or for UAT in oan-helm."""
-	if env["BRANCH_NAME"] == "main":
-		return "environments/ati/values/%s.yaml" % release
+def overlay(env, chart):
+	"""Values file of the release in this repository."""
 	return "helm/environments/%s/%s.yaml" % (
-		{"develop": "dev", "staging": "staging"}[env["BRANCH_NAME"]],
+		{"develop": "dev", "staging": "staging", "main": "uat"}[env["BRANCH_NAME"]],
 		chart,
 	)
 
@@ -292,7 +290,7 @@ def promote_build(env, work):
 				"oan.org/source-subject": env.get("COMMIT_SUBJECT", "")[:200],
 				"oan.org/release-name": RELEASE,
 				"oan.org/release-namespace": NAMESPACE,
-				"oan.org/values-overlay": overlay(env, CHART, RELEASE),
+				"oan.org/values-overlay": overlay(env, CHART),
 			},
 		),
 		encoding="utf-8",
