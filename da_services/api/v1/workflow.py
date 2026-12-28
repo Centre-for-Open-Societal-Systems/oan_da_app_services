@@ -117,7 +117,10 @@ def apply_bulk_action(**kwargs):
 		b.get("documents"), b.get("update_action"), b.get("remark"), credentials=caller_credentials()
 	)
 	if data["summary"]["failed"] and not data["summary"]["succeeded"]:
-		return success_response(data=data, message=_("Unable to save. Please try again."))
+		return success_response(
+			data=data,
+			message=_("None of the selected documents could be saved. See the reason for each in failed."),
+		)
 	return success_response(data=data)
 
 

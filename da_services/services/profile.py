@@ -36,7 +36,9 @@ from da_services.da_services.doctype.da_profile_change_request.da_profile_change
 )
 from da_services.integrations.da_registry.client import (
 	DANotFound,
+	DARegistryAuthError,
 	DARegistryError,
+	DARegistryNotConfigured,
 	DARegistryUnavailable,
 	get_client,
 )
@@ -49,6 +51,41 @@ from da_services.services.profile_lists import diff_from_doc, groups_from_doc, r
 from da_services.utils import audit
 
 REGISTRY_SYNC_UNABLE = _("Unable to save. Please try again.")
+
+
+class RegistrySyncBlocked(frappe.ValidationError):
+	"""Approve was stopped because the change did not reach the DA Registry; the message says why."""
+
+
+def _approve_blocked_message(doc, exc: Exception | None, code: str | None, reason: str) -> str:
+	"""What the approver is told when Approve is stopped, by cause (the full error is logged)."""
+	if isinstance(exc, DARegistryUnavailable):
+		return _(
+			"The DA Registry could not be reached, so this change was not approved. "
+			"It is still pending: please try again in a few minutes."
+		)
+	if isinstance(exc, DARegistryAuthError):
+		return _(
+			"The DA Registry did not accept your session, so this change was not approved. "
+			"Please sign in again and retry."
+		)
+	if isinstance(exc, DARegistryNotConfigured):
+		return _(
+			"The DA Registry connection is not set up, so this change cannot be approved yet. "
+			"Please contact your administrator."
+		)
+	if exc is None or code or isinstance(exc, DARegistryError):
+		reason = reason if reason and reason != str(REGISTRY_SYNC_UNABLE) else _("no reason was given")
+		return _("The DA Registry did not accept this change: {0}. The request is still pending.").format(
+			reason.rstrip(".")
+		)
+	if isinstance(exc, frappe.ValidationError) and reason:
+		return _("This change could not be approved: {0}").format(reason)
+	return _(
+		"Something went wrong while sending this change to the DA Registry, so it was not "
+		"approved. Please try again; if it keeps failing, contact support with reference {0}."
+	).format(doc.name)
+
 
 DOCTYPE = "DA Profile Change Request"
 # A profile view asks the registry about a sent change at most this often (per request).
@@ -1077,7 +1114,7 @@ def sync_approved_change(
 	Uses the approving admin's FE Bearer + CSRF: ``credentials`` as passed by
 	POST /approvals/action, else the current request's headers (via ``get_client``).
 	Reuses ``document_id`` already on the request. On failure logs and raises ValidationError
-	with a stable unable-to-save message so Approved is not persisted.
+	(``RegistrySyncBlocked``) saying why, so Approved is not persisted.
 	"""
 	if (doc.get("registry_sync_state") or "") == "Accepted":
 		return
@@ -1156,15 +1193,16 @@ def _run_approve_sync(doc, client) -> None:
 
 def _block_approve_on_sync_error(doc, exc: Exception) -> None:
 	"""One path: any sync failure blocks Approve with the stable unable-to-save message."""
-	if isinstance(exc, frappe.ValidationError) and REGISTRY_SYNC_UNABLE in str(exc):
+	if isinstance(exc, RegistrySyncBlocked):
 		raise
 	code = getattr(exc, "code", None) if isinstance(exc, DARegistryError) else None
 	message = frappe.utils.strip_html(str(exc)) or str(exc)
-	_fail_approve_sync(doc, code, message)
+	_fail_approve_sync(doc, code, message, exc=exc)
 
 
-def _fail_approve_sync(doc, code: str | None, message: str) -> None:
-	"""Log, stash error fields on the in-memory doc, and block Approved."""
+def _fail_approve_sync(doc, code: str | None, message: str, *, exc: Exception | None = None) -> None:
+	"""Log, stash error fields on the in-memory doc, and block Approved with a message that says
+	why (``_approve_blocked_message``)."""
 	message = (message or "").strip() or "no reason given"
 	doc.registry_sync_state = "Refused" if code else "Unavailable"
 	doc.registry_error_code = code
@@ -1179,7 +1217,7 @@ def _fail_approve_sync(doc, code: str | None, message: str) -> None:
 		entity_name=doc.name,
 		details={"outcome": "blocked", "error_code": code, "error": message[:200]},
 	)
-	frappe.throw(REGISTRY_SYNC_UNABLE, frappe.ValidationError)
+	frappe.throw(_approve_blocked_message(doc, exc, code, message[:200]), RegistrySyncBlocked)
 
 
 def _push_failed(doc, state: str, code: str | None, message: str) -> None:
