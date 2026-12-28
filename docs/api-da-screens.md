@@ -98,6 +98,16 @@ Facets are computed over the user's scope, not the filtered page. CSV/XLSX expor
   (§2.16). Drafts (farmer registration, issue, KPI entry, visit outcome) stay in `sessionStorage`; there is no
   server-side draft API and none is proposed.
 
+### 1.5 Language
+
+- The portal offers English and Amharic. The client sends the chosen one on every call as
+  `Accept-Language: en` or `Accept-Language: am`; without the header, or with any other language, messages
+  are English.
+- Only the messages the backend writes (`message` of an error or success envelope) follow the header.
+  Codes (`error.code`), field names and data values do not change.
+- The Amharic texts are in `da_services/translations/am.csv` (English source, Amharic). A message that has
+  no row there stays English.
+
 ## 2. Screens
 
 ### 2.1 Dashboard (`/dashboard`, DA view)

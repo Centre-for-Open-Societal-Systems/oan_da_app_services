@@ -27,7 +27,7 @@ Contract: docs/api-da-screens.md §2.2, §2.3
 from __future__ import annotations
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from frappe.utils import cint, get_time
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 from werkzeug.wrappers import Response
@@ -46,7 +46,7 @@ from da_services.services import farmers
 from da_services.services import visits as visit_svc
 from da_services.services.utils import StaffAPIError, apply_geo_user_permissions, caller_tokens
 
-_REGISTRY_UNAVAILABLE = _("Farmer Registry is unavailable. Try again shortly.")
+_REGISTRY_UNAVAILABLE = _lt("Farmer Registry is unavailable. Try again shortly.")
 
 # GET /farmers lists active farmers unless ``filter_by.record_status`` asks for others.
 _DEFAULT_RECORD_STATUS = {"in": ["ACTIVE"]}

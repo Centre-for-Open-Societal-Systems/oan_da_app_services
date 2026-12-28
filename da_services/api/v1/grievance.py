@@ -28,7 +28,7 @@ from __future__ import annotations
 import uuid
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from frappe.utils import cint, get_fullname
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
@@ -49,8 +49,8 @@ from da_services.services.utils import SETTINGS_DOCTYPE
 
 grievance_route = prefixed("/api/v1/da-services")
 
-_UNAVAILABLE_MSG = _("Grievance Service is currently unavailable. Try again shortly.")
-_UPSTREAM_MSG = _("Grievance Service could not complete the request. Try again shortly.")
+_UNAVAILABLE_MSG = _lt("Grievance Service is currently unavailable. Try again shortly.")
+_UPSTREAM_MSG = _lt("Grievance Service could not complete the request. Try again shortly.")
 
 # Filters for fields the list itself returns: status, category, location,
 # and the created_at window. search matches subject, ticket, and complainant name.

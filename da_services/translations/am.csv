@@ -1,0 +1,267 @@
+A Development Agent assignment needs the DA-ID it is bound to.,የልማት ሠራተኛ ምደባ የተያያዘበት የልማት ሠራተኛ መለያ ያስፈልገዋል።
+A Supervisor assignment needs a Woreda scope.,የተቆጣጣሪ ምደባ የወረዳ ወሰን ያስፈልገዋል።
+A Woreda scope needs its Region.,የወረዳ ወሰን ክልሉ ያስፈልገዋል።
+A Zone scope needs its Region.,የዞን ወሰን ክልሉ ያስፈልገዋል።
+A cancelled task cannot be marked done.,የተሰረዘ ተግባር እንደተጠናቀቀ ምልክት ሊደረግበት አይችልም።
+A cancelled task cannot be reopened; create a new one.,የተሰረዘ ተግባር እንደገና ሊከፈት አይችልም፤ አዲስ ይፍጠሩ።
+A change to your {0} was requested,በ{0} ላይ ለውጥ እንዲደረግ ተጠይቋል
+A country has no parent.,አገር የበላይ አካባቢ የለውም።
+A gathering may include at most {0} farmers.,አንድ ስብሰባ ቢበዛ {0} አርሶ አደሮችን ሊያካትት ይችላል።
+A new gathering must start as Planned.,አዲስ ስብሰባ “የታቀደ” ሆኖ መጀመር አለበት።
+"A new visit must start as Planned, Confirmed or In progress.",አዲስ ጉብኝት “የታቀደ”፣ “የተረጋገጠ” ወይም “በሂደት ላይ” ሆኖ መጀመር አለበት።
+A notification can only be marked read; its content cannot be edited.,ማሳወቂያን እንደተነበበ ምልክት ማድረግ ብቻ ይቻላል፤ ይዘቱ ሊታረም አይችልም።
+A {0} must be a {1} file.,{0} የ{1} ፋይል መሆን አለበት።
+A2C authentication failed. Sign in again.,የA2C ማረጋገጫ አልተሳካም። እንደገና ይግቡ።
+Access to Credit is unavailable. Try again shortly.,የብድር ተደራሽነት ሥርዓት አይገኝም። ጥቂት ቆይተው እንደገና ይሞክሩ።
+Add at least one language version (EN or አማ).,ቢያንስ አንድ የቋንቋ ቅጂ ይጨምሩ (EN ወይም አማ)።
+Advisor {0} not found.,አማካሪ {0} አልተገኘም።
+Advisory Q&A belongs to Advisory visits only.,የምክር ጥያቄና መልስ ለምክር ጉብኝቶች ብቻ ነው።
+Agent {0} is not posted to Kebele {1}.,የልማት ሠራተኛ {0} በቀበሌ {1} አልተመደበም።
+An Executive assignment needs a Region scope.,የሥራ አስፈጻሚ ምደባ የክልል ወሰን ያስፈልገዋል።
+Assigned to {0},ለ{0} ተመድቧል
+Assignment to {0} flagged,ለ{0} የተደረገው ምደባ ምልክት ተደርጎበታል
+At least one farmer is required.,ቢያንስ አንድ አርሶ አደር ያስፈልጋል።
+At least one section is required.,ቢያንስ አንድ ክፍል ያስፈልጋል።
+At most {0} farmers can be sent at once.,በአንድ ጊዜ ቢበዛ {0} አርሶ አደሮች ሊላኩ ይችላሉ።
+At most {0} files may be sent in one request.,በአንድ ጥያቄ ቢበዛ {0} ፋይሎች ሊላኩ ይችላሉ።
+At most {0} visits can be planned at once.,በአንድ ጊዜ ቢበዛ {0} ጉብኝቶች ሊታቀዱ ይችላሉ።
+Attachment {0} has no readable file.,አባሪ {0} ሊነበብ የሚችል ፋይል የለውም።
+Attachment {0} not found on visit {1}.,አባሪ {0} በጉብኝት {1} ላይ አልተገኘም።
+Audience scope row {0} is empty.,የታዳሚ ወሰን ረድፍ {0} ባዶ ነው።
+Audit events are immutable.,የኦዲት ክስተቶች ሊለወጡ አይችሉም።
+Audit events cannot be deleted.,የኦዲት ክስተቶች ሊሰረዙ አይችሉም።
+Beneficiary Segment created,የተጠቃሚዎች ምድብ ተፈጥሯል
+Beneficiary Segment updated,የተጠቃሚዎች ምድብ ተዘምኗል
+Beneficiary Segment {0} does not exist or is not active.,የተጠቃሚዎች ምድብ {0} የለም ወይም ንቁ አይደለም።
+Bucket,ባኬት (የማከማቻ ክፍል)
+Can only retry Failed or Conflict events. Current status: {0},እንደገና መሞከር የሚቻለው ያልተሳኩ ወይም የተጋጩ ክስተቶችን ብቻ ነው። የአሁኑ ሁኔታ፦ {0}
+Cannot update readonly fields: {0},ለማንበብ ብቻ የሆኑ መስኮችን ማዘመን አይቻልም፦ {0}
+Change request created; pending approval in the Farmer Registry,የለውጥ ጥያቄ ተፈጥሯል፤ በአርሶ አደሮች መዝገብ ውስጥ ማጽደቅ በመጠባበቅ ላይ
+Change request has no section changes.,የለውጥ ጥያቄው ምንም የክፍል ለውጥ የለውም።
+Change request {0} carries no file.,የለውጥ ጥያቄ {0} ፋይል አልያዘም።
+Choose a {0} file.,የ{0} ፋይል ይምረጡ።
+Collection window dates are required.,የመሰብሰቢያ ጊዜው ቀኖች ያስፈልጋሉ።
+Completed integration events cannot be modified.,የተጠናቀቁ የማቀናጃ ክስተቶችን ማሻሻል አይቻልም።
+Confirm the farmer is present before starting the visit.,ጉብኝቱን ከመጀመርዎ በፊት አርሶ አደሩ መገኘታቸውን ያረጋግጡ።
+Could not create the DA assignments from the DA Registry: {0},ከልማት ሠራተኞች መዝገብ የልማት ሠራተኛ ምደባዎችን መፍጠር አልተቻለም፦ {0}
+Could not plan this visit.,ይህን ጉብኝት ማቀድ አልተቻለም።
+Could not read a YouTube video id from {0}.,ከ{0} የYouTube ቪዲዮ መለያ ማንበብ አልተቻለም።
+Credit record not found.,የብድር መዝገብ አልተገኘም።
+Crop Report field {0} must be section.field.,የሰብል ሪፖርት መስክ {0} section.field መሆን አለበት።
+Crop Sown Registry is currently unavailable. Try again shortly.,የተዘሩ ሰብሎች መዝገብ ለጊዜው አይገኝም። ጥቂት ቆይተው እንደገና ይሞክሩ።
+Crop Sown submission {0} not found.,የተዘሩ ሰብሎች ማስገቢያ {0} አልተገኘም።
+DA Registry,የልማት ሠራተኞች መዝገብ
+DA Registry is not configured.,የልማት ሠራተኞች መዝገብ አልተዋቀረም።
+DA Registry update failed,የልማት ሠራተኞች መዝገብን ማዘመን አልተቻለም
+"DA {0} has Kebele assignment in state '{1}', but 'Effective' state is required for manual farmer linking.",የልማት ሠራተኛ {0} የቀበሌ ምደባው በ‘{1}’ ሁኔታ ላይ ነው፣ ነገር ግን አርሶ አደሮችን በእጅ ለማገናኘት ‘Effective’ ሁኔታ ያስፈልጋል።
+DA {0} has assignment mode '{1}'. Manual farmer linking is only allowed for DAs with mode 'Manual'. Automatic mode DAs use Kebele-based scoping.,የልማት ሠራተኛ {0} የምደባ ሁነታው ‘{1}’ ነው። አርሶ አደሮችን በእጅ ማገናኘት የሚፈቀደው ሁነታቸው ‘Manual’ ለሆኑ የልማት ሠራተኞች ብቻ ነው። በራስ-ሰር ሁነታ ያሉት በቀበሌ ላይ የተመሠረተ ወሰን ይጠቀማሉ።
+DA {0} has no Education & Professional record {1}.,የልማት ሠራተኛ {0} የትምህርት እና የሙያ መዝገብ {1} የለውም።
+DA {0} has no Effective Kebele Assignment.,የልማት ሠራተኛ {0} በሥራ ላይ ያለ የቀበሌ ምደባ የለውም።
+DA {0} has no document {1}.,የልማት ሠራተኛ {0} ሰነድ {1} የለውም።
+DA {0} has no family member {1}.,የልማት ሠራተኛ {0} የቤተሰብ አባል {1} የለውም።
+DA {0} is outside the survey Woreda {1}.,የልማት ሠራተኛ {0} ከዳሰሳ ጥናቱ ወረዳ {1} ውጭ ነው።
+DA {0} not found. Please ensure the DA exists with an active Kebele assignment.,የልማት ሠራተኛ {0} አልተገኘም። የልማት ሠራተኛው መኖሩን እና ንቁ የቀበሌ ምደባ እንዳለው ያረጋግጡ።
+DA {0} was not found in the registry.,የልማት ሠራተኛ {0} በመዝገቡ ውስጥ አልተገኘም።
+Document uploaded.,ሰነዱ ተሰቅሏል።
+Document {0} could not be opened from storage.,ሰነድ {0}ን ከማከማቻው መክፈት አልተቻለም።
+Document {0} not found for farmer {1}.,ሰነድ {0} ለአርሶ አደር {1} አልተገኘም።
+Document {0} not found on grievance {1}.,ሰነድ {0} በቅሬታ {1} ላይ አልተገኘም።
+Document {0} not found.,ሰነድ {0} አልተገኘም።
+Document {0} was not found.,ሰነድ {0} አልተገኘም።
+Duplicate link: Farmer {0} is already actively linked to DA {1}. Use the existing link or deactivate it before creating a new one.,ተደጋጋሚ ግንኙነት፦ አርሶ አደር {0} አስቀድሞ ከልማት ሠራተኛ {1} ጋር ተገናኝቷል። ያለውን ግንኙነት ይጠቀሙ ወይም አዲስ ከመፍጠርዎ በፊት ያቦዝኑት።
+Each change needs a property.,እያንዳንዱ ለውጥ property ያስፈልገዋል።
+"Each changes entry must be a section group with section, action, and changes.",እያንዳንዱ የchanges ግቤት section፣ action እና changes ያለው የክፍል ቡድን መሆን አለበት።
+Education add must use property record:new.,ትምህርት ለመጨመር property record:new መጠቀም ያስፈልጋል።
+Effective To cannot be before Effective From.,ሥራ ላይ የሚውልበት ማብቂያ ከመጀመሪያው በፊት መሆን አይችልም።
+Enter a valid email address.,ትክክለኛ የኢሜይል አድራሻ ያስገቡ።
+Enter the advisor's full name (at least 3 characters).,የአማካሪውን ሙሉ ስም ያስገቡ (ቢያንስ 3 ቁምፊዎች)።
+Event ID is required.,የክስተት መለያ ያስፈልጋል።
+"Event {0} is type '{1}', not 'Farmer Update'.",ክስተት {0} ዓይነቱ ‘{1}’ ነው እንጂ ‘Farmer Update’ አይደለም።
+Event {0} not found.,ክስተት {0} አልተገኘም።
+Every entry of {0} needs a `key`.,እያንዳንዱ የ{0} ግቤት `key` ያስፈልገዋል።
+Expertise area must be one of {0}.,የሙያ ዘርፉ ከ{0} አንዱ መሆን አለበት።
+Family add must use property family:new.,ቤተሰብ ለመጨመር property family:new መጠቀም ያስፈልጋል።
+Farmer ID and submission ID are required.,የአርሶ አደር መለያ እና የማስገቢያ መለያ ያስፈልጋሉ።
+Farmer ID is required.,የአርሶ አደር መለያ ያስፈልጋል።
+Farmer Registry is unavailable. Try again shortly.,የአርሶ አደሮች መዝገብ አይገኝም። ጥቂት ቆይተው እንደገና ይሞክሩ።
+Farmer is not linked or assigned to you.,አርሶ አደሩ ከእርስዎ ጋር አልተገናኘም ወይም ለእርስዎ አልተመደበም።
+Farmer {0} has already responded to survey {1} ({2}).,አርሶ አደር {0} ለዳሰሳ ጥናት {1} ({2}) አስቀድመው ምላሽ ሰጥተዋል።
+Farmer {0} has no Kebele; a survey response cannot be recorded.,አርሶ አደር {0} ቀበሌ የለውም፤ የዳሰሳ ጥናት ምላሽ መመዝገብ አይቻልም።
+Farmer {0} has no Woreda; the survey's Woreda cannot be verified.,አርሶ አደር {0} ወረዳ የለውም፤ የዳሰሳ ጥናቱን ወረዳ ማረጋገጥ አይቻልም።
+Farmer {0} has registration state '{1}'. Only farmers with 'APPROVED' state can be linked to DAs.,አርሶ አደር {0} የምዝገባ ሁኔታው ‘{1}’ ነው። ከልማት ሠራተኞች ጋር ሊገናኙ የሚችሉት በ‘APPROVED’ ሁኔታ ላይ ያሉ አርሶ አደሮች ብቻ ናቸው።
+Farmer {0} is already assigned to agent {1} ({2}).,አርሶ አደር {0} አስቀድሞ ለልማት ሠራተኛ {1} ({2}) ተመድቧል።
+Farmer {0} is already in Beneficiary Segment {1} ({2}).,አርሶ አደር {0} አስቀድሞ በተጠቃሚዎች ምድብ {1} ({2}) ውስጥ አለ።
+"Farmer {0} is in Woreda {1}, outside DA {2}'s Woreda.",አርሶ አደር {0} በወረዳ {1} ነው፣ ከልማት ሠራተኛ {2} ወረዳ ውጭ።
+Farmer {0} is not in a Kebele assigned to DA {1}.,አርሶ አደር {0} ለልማት ሠራተኛ {1} በተመደበ ቀበሌ ውስጥ አይደለም።
+Farmer {0} is outside the survey Woreda {1}.,አርሶ አደር {0} ከዳሰሳ ጥናቱ ወረዳ {1} ውጭ ነው።
+Farmer {0} not found.,አርሶ አደር {0} አልተገኘም።
+Farmer {0} not found. Please verify the farmer ID is correct and the farmer exists in the Farmer Reference.,አርሶ አደር {0} አልተገኘም። የአርሶ አደር መለያው ትክክል መሆኑን እና አርሶ አደሩ በአርሶ አደሮች ማጣቀሻ ውስጥ መኖሩን ያረጋግጡ።
+Fayda ID must be 16 digits.,የፋይዳ መለያ 16 አሃዞች መሆን አለበት።
+Fields cannot be changed here: {0},መስኮቹ እዚህ ሊቀየሩ አይችሉም፦ {0}
+File is larger than {0} MB.,ፋይሉ ከ{0} MB ይበልጣል።
+File is ready to import,ፋይሉ ለማስመጣት ዝግጁ ነው
+File type .{0} is not accepted; use {1}.,የ.{0} ዓይነት ፋይል ተቀባይነት የለውም፤ {1} ይጠቀሙ።
+Fix the rows listed and upload again,የተዘረዘሩትን ረድፎች አስተካክለው እንደገና ይስቀሉ
+Fixed OTP must be 4 to 8 digits.,ቋሚ OTP ከ4 እስከ 8 አሃዞች መሆን አለበት።
+Follow-up,ክትትል
+Follow-up task created: {0},የክትትል ተግባር ተፈጥሯል፦ {0}
+Follow-up to {0},የ{0} ክትትል
+Follow-up visit,የክትትል ጉብኝት
+Gathering {0} cannot move from {1} to {2}.,ስብሰባ {0} ከ{1} ወደ {2} ሊሸጋገር አይችልም።
+Grievance Service could not complete the request. Try again shortly.,የቅሬታ አገልግሎት ጥያቄውን ማጠናቀቅ አልቻለም። ጥቂት ቆይተው እንደገና ይሞክሩ።
+Grievance Service is currently unavailable. Try again shortly.,የቅሬታ አገልግሎት በአሁኑ ጊዜ አይገኝም። ጥቂት ቆይተው እንደገና ይሞክሩ።
+Grievance {0} not found.,ቅሬታ {0} አልተገኘም።
+Integration events are append-only and cannot be deleted.,የማቀናጃ ክስተቶች የሚጨመሩ ብቻ ናቸው፤ ሊሰረዙ አይችሉም።
+Invalid email format.,የኢሜይል ቅርጸቱ ትክክል አይደለም።
+"Invalid level: {0}. Valid values: woreda, kebele.","የማይሠራ ደረጃ፦ {0}። ትክክለኛ ዋጋዎች፦ woreda, kebele።"
+Invalid phone number format. Must be 9XXXXXXXX (9 followed by 8 digits).,የስልክ ቁጥሩ ቅርጸት ትክክል አይደለም። 9XXXXXXXX (9 እና ተከታይ 8 አሃዞች) መሆን አለበት።
+Invalid status: {0}. Valid values: {1},የማይሠራ ሁኔታ፦ {0}። ትክክለኛ ዋጋዎች፦ {1}
+Invalid {0}: {1}. Valid values: {2},የማይሠራ {0}፦ {1}። ትክክለኛ ዋጋዎች፦ {2}
+Joining date cannot be in the future.,ሥራ የጀመረበት ቀን ወደፊት ያለ ቀን መሆን አይችልም።
+"Kebele mismatch: Farmer {0} is in Kebele '{1}', but DA {2} is assigned to Kebele '{3}'. Manual linking requires both DA and Farmer to be in the same Kebele.",የቀበሌ አለመዛመድ፦ አርሶ አደር {0} በቀበሌ ‘{1}’ ነው፣ የልማት ሠራተኛ {2} ግን ለቀበሌ ‘{3}’ ተመድቧል። በእጅ ለማገናኘት የልማት ሠራተኛው እና አርሶ አደሩ በአንድ ቀበሌ መሆን አለባቸው።
+Kebele {0} is inactive.,ቀበሌ {0} ንቁ አይደለም።
+Kebele {0} is not in Woreda {1}.,ቀበሌ {0} በወረዳ {1} ውስጥ አይደለም።
+Kebele {0} is not in the DA Kebele master.,ቀበሌ {0} በልማት ሠራተኞች ዋና የቀበሌዎች ዝርዝር ውስጥ የለም።
+Language {0} is listed twice.,ቋንቋ {0} ሁለት ጊዜ ተዘርዝሯል።
+Livestock Registry is currently unavailable. Try again shortly.,የእንስሳት መዝገብ በአሁኑ ጊዜ አይገኝም። ጥቂት ቆይተው እንደገና ይሞክሩ።
+Livestock submission {0} is not for this farmer.,የእንስሳት ማስገቢያ {0} የዚህ አርሶ አደር አይደለም።
+Livestock submission {0} not found.,የእንስሳት ማስገቢያ {0} አልተገኘም።
+Location is not editable via profile change requests; use assignments.,አካባቢን በመገለጫ ለውጥ ጥያቄ ማርተዕ አይቻልም፤ ምደባዎችን ይጠቀሙ።
+Login service is unavailable. Try again shortly.,የመግቢያ አገልግሎቱ አይገኝም። ጥቂት ቆይተው እንደገና ይሞክሩ።
+Missing required fields: {0}.,የሚያስፈልጉ መስኮች ጠፍተዋል፦ {0}።
+Month must be 1 to 13 (Ethiopian calendar).,ወሩ ከ1 እስከ 13 መሆን አለበት (የኢትዮጵያ አቆጣጠር)።
+New farmer assigned: {0},አዲስ አርሶ አደር ተመድቧል፦ {0}
+No Development Agent of your team list is in this area; check the area.,በዚህ አካባቢ ከቡድንዎ ዝርዝር ምንም የልማት ሠራተኛ የለም፤ አካባቢውን ያረጋግጡ።
+No agent has DA-ID {0}.,የልማት ሠራተኛ መለያው {0} የሆነ የልማት ሠራተኛ የለም።
+No changes for section {0}.,ለክፍል {0} ለውጥ የለም።
+No fields to update.,የሚዘመን መስክ የለም።
+No user has username (DA-ID) {0}; set it on the DA's User before assigning a Kebele.,የተጠቃሚ ስሙ (የልማት ሠራተኛ መለያ) {0} የሆነ ተጠቃሚ የለም፤ ቀበሌ ከመመደብዎ በፊት በልማት ሠራተኛው የተጠቃሚ መዝገብ ላይ ያስገቡት።
+Not a valid email address.,ትክክለኛ የኢሜይል አድራሻ አይደለም።
+Notification {0} is not yours.,ማሳወቂያ {0} የእርስዎ አይደለም።
+Notifications are not deleted; they are marked read.,ማሳወቂያዎች አይሰረዙም፤ እንደተነበቡ ምልክት ይደረግባቸዋል።
+OK,እሺ
+OTP Valid Minutes must be at most {0}.,OTP የሚያገለግልበት ደቂቃ ከ{0} መብለጥ የለበትም።
+OTP sent to {0}.,OTP ወደ {0} ተልኳል።
+Only a Planned gathering can be cancelled (current status: {0}).,መሰረዝ የሚቻለው የታቀደ ስብሰባ ብቻ ነው (የአሁኑ ሁኔታ፦ {0})።
+Only a Planned gathering can be completed (current status: {0}).,ማጠናቀቅ የሚቻለው የታቀደ ስብሰባ ብቻ ነው (የአሁኑ ሁኔታ፦ {0})።
+Only a Planned or Confirmed visit can be started.,መጀመር የሚቻለው “የታቀደ” ወይም “የተረጋገጠ” ጉብኝት ብቻ ነው።
+Only a Planned visit can be marked missed.,እንዳመለጠ ምልክት ሊደረግበት የሚችለው “የታቀደ” ጉብኝት ብቻ ነው።
+"Only a Planned, Confirmed or Missed visit can be rescheduled.",ቀጠሮው ሊቀየር የሚችለው “የታቀደ”፣ “የተረጋገጠ” ወይም “ያመለጠ” ጉብኝት ብቻ ነው።
+Only a Published article can be sent to farmers.,ለአርሶ አደሮች ሊላክ የሚችለው የታተመ ጽሑፍ ብቻ ነው።
+Only export=xlsx is supported.,የሚደገፈው export=xlsx ብቻ ነው።
+"Only the owner, their supervisor, or an administrator may send this broadcast.",ይህን የጅምላ መልዕክት መላክ የሚችሉት ባለቤቱ፣ ተቆጣጣሪው ወይም አስተዳዳሪ ብቻ ናቸው።
+Password changed. Sign in again with your new password.,የይለፍ ቃሉ ተቀይሯል። በአዲሱ የይለፍ ቃልዎ እንደገና ይግቡ።
+Password reset is unavailable. Try again shortly.,የይለፍ ቃል ማደስ ለጊዜው አይቻልም። ጥቂት ቆይተው እንደገና ይሞክሩ።
+Password updated. Sign in with your new password.,የይለፍ ቃሉ ተዘምኗል። በአዲሱ የይለፍ ቃልዎ ይግቡ።
+Photo action must be set or delete.,የፎቶ action set ወይም delete መሆን አለበት።
+Photo property must be photo.,የፎቶ property photo መሆን አለበት።
+Previous visit {0} does not exist.,የቀድሞው ጉብኝት {0} የለም።
+Profile change of DA {0} ({1}) waits for your approval,የልማት ሠራተኛ {0} ({1}) የመገለጫ ለውጥ የእርስዎን ማጽደቅ ይጠብቃል
+Profile section {0} only accepts action update.,የመገለጫ ክፍል {0} የሚቀበለው update የሚለውን action ብቻ ነው።
+Queued: the registry routes each agent to its two-stage approval,ተሰልፏል፦ መዝገቡ እያንዳንዱን የልማት ሠራተኛ ወደ ሁለት ደረጃ ማጽደቁ ይልካል
+Record {0} would hold more than {1} certificates.,መዝገብ {0} ከ{1} በላይ የምስክር ወረቀቶች ይይዛል።
+Region,ክልል
+Region has no parent filter.,ክልል የበላይ ማጣሪያ የለውም።
+Region {0} is not in Master Data.,ክልል {0} በማስተር ዳታ ውስጥ የለም።
+Retry triggered for event {0},ለክስተት {0} ዳግም ሙከራ ተጀምሯል
+"Route must start with /, e.g. /dashboard.",Route በ/ መጀመር አለበት፣ ለምሳሌ /dashboard።
+Row {0}: Woreda {1} is not in Zone {2}.,ረድፍ {0}፦ ወረዳ {1} በዞን {2} ውስጥ አይደለም።
+Row {0}: Zone {1} is not in Region {2}.,ረድፍ {0}፦ ዞን {1} በክልል {2} ውስጥ አይደለም።
+Row {0}: a Woreda needs its Zone.,ረድፍ {0}፦ ወረዳ ዞኑ ያስፈልገዋል።
+Row {0}: a Zone needs its Region.,ረድፍ {0}፦ ዞን ክልሉ ያስፈልገዋል።
+SMS is not set up on this site; send In-App instead.,በዚህ ሥርዓት SMS አልተዋቀረም፤ በምትኩ በመተግበሪያ ውስጥ ይላኩ።
+Same Fayda ID as row {0}.,የፋይዳ መለያው ከረድፍ {0} ጋር ተመሳሳይ ነው።
+Save the CSV as UTF-8 and upload it again.,CSVውን በUTF-8 አስቀምጠው እንደገና ይስቀሉት።
+Send log rows are history; they cannot be deleted.,የመላኪያ መዝገብ ረድፎች ታሪክ ናቸው፤ ሊሰረዙ አይችሉም።
+Send requests are history; they cannot be deleted.,የመላኪያ ጥያቄዎች ታሪክ ናቸው፤ ሊሰረዙ አይችሉም።
+Status must be Open or Closed.,ሁኔታው “ክፍት” ወይም “ዝግ” መሆን አለበት።
+Status must be one of {0}.,ሁኔታው ከ{0} አንዱ መሆን አለበት።
+Subject is required.,ርዕሰ ጉዳይ ያስፈልጋል።
+Survey responses are history and cannot be deleted.,የዳሰሳ ጥናት ምላሾች ታሪክ ናቸው፣ ሊሰረዙ አይችሉም።
+Survey templates are history; close them instead of deleting.,የዳሰሳ ጥናት አብነቶች ታሪክ ናቸው፤ ከመሰረዝ ይልቅ ይዝጓቸው።
+Survey type must be one of {0}.,የዳሰሳ ጥናት ዓይነቱ ከ{0} አንዱ መሆን አለበት።
+"The DA Registry could not be updated with Kebele {0}, so the assignment was not saved: {1}",የልማት ሠራተኞች መዝገብን በቀበሌ {0} ማዘመን ስላልተቻለ ምደባው አልተቀመጠም፦ {1}
+The DA Registry is unavailable. Try again shortly.,የልማት ሠራተኞች መዝገብ ለጊዜው አይገኝም። ጥቂት ቆይተው እንደገና ይሞክሩ።
+The DA Registry refused the request: {0},የልማት ሠራተኞች መዝገብ ጥያቄውን አልተቀበለም፦ {0}
+The DA Registry rejected the file: {0},የልማት ሠራተኞች መዝገብ ፋይሉን ውድቅ አድርጓል፦ {0}
+The columns do not match template v3. Missing: {0}. Unexpected: {1}.,ዓምዶቹ ከአብነት v3 ጋር አይዛመዱም። የጎደሉ፦ {0}። ያልተጠበቁ፦ {1}።
+The file has {0} agents; import at most {1} at a time.,ፋይሉ {0} የልማት ሠራተኞች አሉት፤ በአንድ ጊዜ ቢበዛ {1} ያስመጡ።
+The file is empty.,ፋይሉ ባዶ ነው።
+The file is larger than 10 MB.,ፋይሉ ከ10 MB ይበልጣል።
+The file is not a readable MP3.,ፋይሉ ሊነበብ የሚችል MP3 አይደለም።
+The file is not a readable PDF.,ፋይሉ ሊነበብ የሚችል PDF አይደለም።
+The file is not a readable XLSX workbook.,ፋይሉ ሊነበብ የሚችል የXLSX ሠንጠረዥ አይደለም።
+The file is not a readable image.,ፋይሉ ሊነበብ የሚችል ምስል አይደለም።
+"The message is too long for one SMS: 160 characters, or 70 when it has Amharic text.",መልዕክቱ ለአንድ SMS በጣም ረጅም ነው፦ 160 ቁምፊዎች፣ የአማርኛ ጽሑፍ ሲኖረው 70።
+The {0} list cannot be read from Master Data.,የ{0} ዝርዝርን ከማስተር ዳታ ማንበብ አይቻልም።
+This article has been sent to recipients; archive it instead of deleting.,ይህ ጽሑፍ ለተቀባዮች ተልኳል፤ ከመሰረዝ ይልቅ ወደ ማኅደር ያስገቡት።
+This broadcast has already been sent.,ይህ የጅምላ መልዕክት አስቀድሞ ተልኳል።
+This broadcast must be approved before it can be sent.,ይህ የጅምላ መልዕክት ከመላኩ በፊት መጽደቅ አለበት።
+This field is required,ይህ መስክ ያስፈልጋል
+This survey is assigned to other DAs.,ይህ የዳሰሳ ጥናት ለሌሎች የልማት ሠራተኞች ተመድቧል።
+Too many requests; try again in a moment.,በጣም ብዙ ጥያቄዎች፤ ከጥቂት ጊዜ በኋላ እንደገና ይሞክሩ።
+Unable to save. Please try again.,ማስቀመጥ አልተቻለም። እባክዎ እንደገና ይሞክሩ።
+Unsupported registry: {0}. Supported: {1}.,የማይደገፍ መዝገብ፦ {0}። የሚደገፉ፦ {1}።
+Update already queued or completed.,ዝማኔው አስቀድሞ ተሰልፏል ወይም ተጠናቋል።
+Update at most {0} documents at once.,በአንድ ጊዜ ቢበዛ {0} ሰነዶችን ያዘምኑ።
+Update queued successfully. Will sync when online.,ዝማኔው በተሳካ ሁኔታ ተሰልፏል። መስመር ላይ ሲሆኑ ይመሳሰላል።
+Upload a CSV or XLSX file.,የCSV ወይም የXLSX ፋይል ይስቀሉ።
+Use YYYY-MM-DD or DD/MM/YYYY.,YYYY-MM-DD ወይም DD/MM/YYYY ይጠቀሙ።
+"Use an Ethiopian mobile number, e.g. +251 91 234 5678.",የኢትዮጵያ ሞባይል ቁጥር ይጠቀሙ፣ ለምሳሌ +251 91 234 5678።
+Use an Ethiopian number such as 0911234567 or +251911234567.,እንደ 0911234567 ወይም +251911234567 ያለ የኢትዮጵያ ቁጥር ይጠቀሙ።
+Use the Farmer-ID (FR-…) for Livestock.,ለእንስሳት የአርሶ አደር መለያን (FR-…) ይጠቀሙ።
+User is required.,ተጠቃሚ ያስፈልጋል።
+Visit Scheduling Conflict,የጉብኝት ቀጠሮ ግጭት
+Visit missed: {0},ያመለጠ ጉብኝት፦ {0}
+Visit {0} cannot move from {1} to {2}.,ጉብኝት {0} ከ{1} ወደ {2} ሊሸጋገር አይችልም።
+Visit {0} is already closed ({1}).,ጉብኝት {0} አስቀድሞ ተዘግቷል ({1})።
+Visit {0} is already closed.,ጉብኝት {0} አስቀድሞ ተዘግቷል።
+Visit {0} is closed; evidence cannot be added.,ጉብኝት {0} ተዘግቷል፤ ማስረጃ መጨመር አይቻልም።
+Window must close on or after it opens.,የሚዘጋበት ቀን በሚከፈትበት ቀን ወይም ከዚያ በኋላ መሆን አለበት።
+Woreda {0} is not in the DA Woreda master.,ወረዳ {0} በልማት ሠራተኞች ዋና የወረዳዎች ዝርዝር ውስጥ የለም።
+Woreda {0} is not in your scope.,ወረዳ {0} በሥራ ክልልዎ ውስጥ አይደለም።
+Year must have 4 digits (Ethiopian calendar).,ዓመቱ 4 አሃዞች ሊኖሩት ይገባል (የኢትዮጵያ አቆጣጠር)።
+You are not allowed to access Credit for this farmer.,የዚህን አርሶ አደር የብድር መረጃ ለማየት ፈቃድ የለዎትም።
+You do not have permission for {0} {1}.,ለ{0} {1} ፈቃድ የለዎትም።
+You do not have permission to perform this action.,ይህን እርምጃ ለማከናወን ፈቃድ የለዎትም።
+Your User Permissions limit you to some areas; choose an area you cover.,የተጠቃሚ ፈቃድዎ ለተወሰኑ አካባቢዎች ብቻ ነው፤ የሚሸፍኑትን አካባቢ ይምረጡ።
+Your account is not linked to a DA Registry record.,መለያዎ ከልማት ሠራተኞች መዝገብ ጋር አልተገናኘም።
+Your broadcast is live,የጅምላ መልዕክትዎ ተሰራጭቷል
+Your broadcast was approved,የጅምላ መልዕክትዎ ጸድቋል
+Your broadcast was rejected,የጅምላ መልዕክትዎ ውድቅ ተደርጓል
+Your record was not found in the DA Registry.,መዝገብዎ በልማት ሠራተኞች መዝገብ ውስጥ አልተገኘም።
+Your {0} change was approved,የ{0} ለውጥዎ ጸድቋል
+Your {0} change was cancelled,የ{0} ለውጥዎ ተሰርዟል
+Your {0} change was rejected,የ{0} ለውጥዎ ውድቅ ተደርጓል
+{0} ({1}) in Kebele {2} has been assigned to you.,{0} ({1}) በቀበሌ {2} ለእርስዎ ተመድቧል።
+{0} cannot be changed here.,{0} እዚህ ሊቀየር አይችልም።
+{0} cannot be empty.,{0} ባዶ መሆን አይችልም።
+{0} cannot be negative.,{0} ከዜሮ በታች ሊሆን አይችልም።
+{0} cannot be opened as a PDF.,{0} እንደ PDF ሊከፈት አይችልም።
+"{0} farmer beneficiaries created, {1} already in the segment.",{0} አርሶ አደር ተጠቃሚዎች ተፈጥረዋል፣ {1} አስቀድመው በምድቡ ውስጥ አሉ።
+{0} has no active workflow.,{0} ንቁ የሥራ ሂደት የለውም።
+{0} is larger than the {1} MB limit for one file.,{0} ለአንድ ፋይል ከተፈቀደው የ{1} MB ገደብ ይበልጣል።
+"{0} is larger than {1} MB. Choose a smaller file, or scan it again at a lower resolution.",{0} ከ{1} MB ይበልጣል። አነስ ያለ ፋይል ይምረጡ፣ ወይም በዝቅተኛ ጥራት እንደገና ስካን ያድርጉት።
+{0} is missing.,{0} ይጎድላል።
+{0} is not a field of section {1}.,{0} የክፍል {1} መስክ አይደለም።
+"{0} is not a group, so {1} cannot be placed under it.",{0} ቡድን ስላልሆነ {1} ከሥሩ ሊቀመጥ አይችልም።
+{0} is not a real {1} file.,{0} እውነተኛ የ{1} ፋይል አይደለም።
+{0} is not a valid address.,{0} ትክክለኛ አድራሻ አይደለም።
+{0} is not an action you can take on {1} {2} in state {3}.,{1} {2} በ{3} ሁኔታ ላይ እያለ {0} እርምጃን መውሰድ አይችሉም።
+{0} is required.,{0} ያስፈልጋል።
+{0} is the root: it has no user and no parent.,{0} የመጀመሪያው ሥር ነው፦ ተጠቃሚም ሆነ የበላይ የለውም።
+{0} is too large.,{0} በጣም ትልቅ ነው።
+{0} is too long.,{0} በጣም ረጅም ነው።
+{0} must be a number.,{0} ቁጥር መሆን አለበት።
+{0} must be a whole number of 1{1}.,{0} ሙሉ ቁጥር መሆን አለበት፣ ከ1{1}።
+{0} must be an Ethiopian phone number such as 0911234567 or +251911234567.,{0} እንደ 0911234567 ወይም +251911234567 ያለ የኢትዮጵያ ስልክ ቁጥር መሆን አለበት።
+{0} must be an area code.,{0} የአካባቢ ኮድ መሆን አለበት።
+{0} must be one of {1}.,{0} ከ{1} አንዱ መሆን አለበት።
+{0} required,{0} ያስፈልጋል
+{0} row error(s); nothing was imported.,{0} የረድፍ ስህተቶች አሉ፤ ምንም አልመጣም።
+{0} {1} is no longer active.,{0} {1} ከእንግዲህ ንቁ አይደለም።
+{0} {1} is not in {2} {3}.,{0} {1} በ{2} {3} ውስጥ አይደለም።
+{0} {1} is not in {2}.,{0} {1} በ{2} ውስጥ አይደለም።
+{0} {1} not found.,{0} {1} አልተገኘም።
+{0} {1} was not found.,{0} {1} አልተገኘም።
+{0}[{1}]: {2} has no field `{3}`.,{0}[{1}]፦ {2} `{3}` የሚባል መስክ የለውም።
