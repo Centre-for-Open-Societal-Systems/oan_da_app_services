@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  release-uat.sh — main: point UAT at the build that staging already tested.
-#  Builds nothing and deploys nothing. It finds the oan-da-services and
-#  oan-da-services-gateway charts in repository/staging/ of oan-helm that were built from
-#  this same source tree and opens one pull request there that moves the UAT
-#  release files, environments/ati/<chart>.chart ("<version> <sha256>").
+#  release-uat.sh — main: point UAT at the release this build published.
+#  Deploys nothing. It reads the release chart(s) N.N.N from repository/release/
+#  of oan-helm (ci/package_chart.py publish) and opens one pull request there that
+#  moves the UAT release files, environments/ati/<chart>.chart ("<version> <sha256>").
 #
-#  Fails when staging never built this tree: main must equal staging.
-#  Same script as oan_a2c_service ci/release-uat.sh.
+#  Fails when a chart is not published or was built from another source tree.
 #
 #  Env: GH_TOKEN      token that can push a branch and open a pull request in oan-helm
 #       BUILD_NUMBER  Jenkins build number, part of the branch name
@@ -15,8 +13,8 @@
 # =============================================================================
 set -euo pipefail
 
-APP=oan-da-services
-GATEWAY=oan-da-services-gateway
+CHARTS=(oan-da-services oan-da-services-gateway)
+APP="${CHARTS[0]}"
 SLUG="${OAN_HELM_SLUG:-Centre-for-Open-Societal-Systems/oan-helm}"
 GIT_URL="${OAN_HELM_URL:-https://github.com/${SLUG}.git}"
 API="${GITHUB_API:-https://api.github.com}"
@@ -26,69 +24,32 @@ release_file() { echo "environments/ati/$1.chart"; }
 
 [ "${DRY_RUN}" = 1 ] || : "${GH_TOKEN:?GH_TOKEN must be set}" "${BUILD_NUMBER:?BUILD_NUMBER must be set}"
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$(dirname "$0")/.."
+VERSION="${RELEASE_VERSION:-$(BRANCH_NAME=main python3 ci/package_chart.py version)}"
+[[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "'${VERSION}' is not a release version N.N.N"
+TREE="$(git rev-parse --verify 'HEAD^{tree}')"
+SOURCE="$(git rev-parse HEAD)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 HELM_REPO="${WORK}/oan-helm"
-
 git clone --quiet --depth 1 --branch main --filter=blob:none --no-checkout "${GIT_URL}" "${HELM_REPO}"
-git -C "${HELM_REPO}" show HEAD:repository/staging/index.yaml > "${WORK}/index.yaml"
-
-# "<version> <source commit> <sha256>" of every staging build of chart $1, newest first.
-charts() {
-  awk -v chart="  $1:" '
-    function flush() { if (version && commit && digest) print version, commit, digest; version = commit = digest = "" }
-    { sub(/\r$/, "") }
-    /^  [^ -].*:$/ { flush(); inside = ($0 == chart); next }
-    /^[^ ]/        { flush(); inside = 0; next }
-    !inside        { next }
-    /^  - /        { flush() }
-    { line = $0; gsub(/["\047]/, "", line); split(line, part, " ") }
-    line ~ /^      oan\.org\/source-commit: / { commit = part[2] }
-    line ~ /^    version: /                  { version = part[2] }
-    line ~ /^    digest: /                   { digest = part[2] }
-    END { flush() }
-  ' "${WORK}/index.yaml" | sort -rV
-}
-charts "${APP}" > "${WORK}/app"
-charts "${GATEWAY}" > "${WORK}/gateway"
-[ -s "${WORK}/app" ] || die "no ${APP} chart in the staging channel of oan-helm"
-
-cd "${ROOT}"
-TREE="$(git rev-parse --verify 'HEAD^{tree}')"
-# Whether commit $1 has this source tree. Trees, not commits: a promoted chart may record the develop commit its image
-# was built from, and the gateway chart the staging merge commit.
-same_tree() {
-  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || return 1
-  git cat-file -e "$1^{commit}" 2>/dev/null \
-    || git fetch --quiet --no-tags --depth 1 origin "$1" 2>/dev/null </dev/null || return 1
-  [ "$(git rev-parse --verify --quiet "$1^{tree}")" = "${TREE}" ]
-}
-VERSION="" DIGEST=""
-while read -r version commit digest; do
-  if [[ "${digest}" =~ ^[0-9a-f]{64}$ ]] && same_tree "${commit}"; then
-    VERSION="${version}" DIGEST="${digest}"
-    break
-  fi
-done < "${WORK}/app"
-[ -n "${VERSION}" ] || die "no staging chart was built from this source tree. Merge staging into main without other changes, and wait for the staging build to publish its chart, then run this build again."
-
-# The routes of the same staging build: app and gateway are released together.
-GATEWAY_COMMIT="" GATEWAY_DIGEST=""
-read -r GATEWAY_COMMIT GATEWAY_DIGEST < <(awk -v v="${VERSION}" '$1 == v { print $2, $3; exit }' "${WORK}/gateway") || true
-[[ "${GATEWAY_DIGEST}" =~ ^[0-9a-f]{64}$ ]] || die "${APP} ${VERSION} is published but ${GATEWAY} ${VERSION} is not: check 'Publish gateway chart' of that staging build"
-same_tree "${GATEWAY_COMMIT}" || die "${GATEWAY} ${VERSION} was built from another source tree than ${APP} ${VERSION}"
 
 CHANGED=()
-BODY="Points UAT (ATI oan-cluster) at the build tested on staging.\\n"
-for entry in "${APP} ${DIGEST}" "${GATEWAY} ${GATEWAY_DIGEST}"; do
-  read -r chart digest <<< "${entry}"
-  new="${VERSION} ${digest}"
+BODY="Points UAT (ATI oan-cluster) at release ${VERSION}.\\n"
+for chart in "${CHARTS[@]}"; do
+  archive="${WORK}/${chart}.tgz"
+  git -C "${HELM_REPO}" show "HEAD:repository/release/${chart}-${VERSION}.tgz" > "${archive}" 2>/dev/null \
+    || die "${chart} ${VERSION} is not in repository/release/ of oan-helm: check the stage that publishes it"
+  tar -xzOf "${archive}" "${chart}/Chart.yaml" > "${WORK}/Chart.yaml"
+  commit="$(sed -n 's/^ *oan\.org\/source-commit: *"\{0,1\}\([0-9a-f]\{40\}\).*/\1/p' "${WORK}/Chart.yaml" | head -1)"
+  [ -n "${commit}" ] && [ "$(git rev-parse --verify --quiet "${commit}^{tree}")" = "${TREE}" ] \
+    || die "${chart} ${VERSION} was released from another source tree (${commit:-unknown}): a release version is used once, bump it on develop"
+  new="${VERSION} $(sha256sum < "${archive}" | cut -d' ' -f1)"
   old="$(git -C "${HELM_REPO}" show "HEAD:$(release_file "${chart}")" 2>/dev/null | tr -d '\r' || true)"
   echo "${chart}: UAT now: ${old:-nothing}"
   echo "${chart}: UAT new: ${new}"
-  [ "${old}" = "${new}" ] || CHANGED+=("${chart} ${digest}")
-  BODY+="\\n- ${chart}: ${old:-nothing} -> ${VERSION}"
+  [ "${old}" = "${new}" ] || CHANGED+=("${chart} ${new}")
+  BODY+="\\n- ${chart}: ${old%% *} -> ${VERSION}"
 done
 if [ "${#CHANGED[@]}" = 0 ]; then echo "oan-helm already releases ${VERSION} to UAT."; exit 0; fi
 if [ "${DRY_RUN}" = 1 ]; then echo "DRY_RUN: no pull request opened."; exit 0; fi
@@ -102,14 +63,15 @@ curl -fsS --retry 3 -K "${WORK}/curl.conf" "${API}/repos/${SLUG}/pulls?state=ope
 if grep -qF "\"${TITLE}\"" "${WORK}/open.json"; then echo "A pull request for ${VERSION} is already open."; exit 0; fi
 
 BRANCH="uat/${APP}-${VERSION}-${BUILD_NUMBER}"
-SOURCE="$(git rev-parse HEAD)"
 cd "${HELM_REPO}"
-git sparse-checkout set --no-cone "/$(release_file "${APP}")" "/$(release_file "${GATEWAY}")"
+FILES=()
+for chart in "${CHARTS[@]}"; do FILES+=("/$(release_file "${chart}")"); done
+git sparse-checkout set --no-cone "${FILES[@]}"
 git checkout --quiet -b "${BRANCH}"
 mkdir -p environments/ati
 for entry in "${CHANGED[@]}"; do
-  read -r chart digest <<< "${entry}"
-  printf '%s\n' "${VERSION} ${digest}" > "$(release_file "${chart}")"
+  read -r chart line <<< "${entry}"
+  printf '%s\n' "${line}" > "$(release_file "${chart}")"
   git add --sparse "$(release_file "${chart}")"
 done
 git -c user.name=oan-uat-release -c user.email=ci@openagrinet.invalid commit --quiet -m "${TITLE}"
@@ -118,7 +80,7 @@ GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "${GH_TOKE
 export GIT_CONFIG_VALUE_0
 git push --quiet origin "HEAD:refs/heads/${BRANCH}"
 
-BODY+="\\n- Source: oan_da_app_services main ${SOURCE}\\n\\nMerging approves the release. Then run ONLY=da-services and ONLY=da-services-gateway environments/ati/install/da-app.sh from an up-to-date oan-helm main."
+BODY+="\\n- Source: oan_da_app_services main ${SOURCE}\\n\\nMerging approves the release. Then run environments/ati/install/da-app.sh for ONLY=da-services and ONLY=da-services-gateway from an up-to-date oan-helm main."
 printf '{"title":"%s","head":"%s","base":"main","body":"%s"}' "${TITLE}" "${BRANCH}" "${BODY}" > "${WORK}/pr.json"
 curl -fsS -K "${WORK}/curl.conf" -X POST --data-binary "@${WORK}/pr.json" "${API}/repos/${SLUG}/pulls" > "${WORK}/created.json" \
   || die "branch ${BRANCH} is pushed but the pull request was not opened: check that the token may open pull requests in ${SLUG}"
