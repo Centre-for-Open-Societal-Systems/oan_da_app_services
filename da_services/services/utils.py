@@ -135,12 +135,13 @@ def post_staff_api(
 	action: str,
 	page_size: int = 5,
 	filter_by: dict | str = "",
+	search_text: str = "",
 	timeout: int = 20,
 ):
 	"""One staff-envelope POST to ``url``; returns ``response_body.response_payload``.
 
-	``page_size`` and ``filter_by`` go into ``pagination_request`` (``filter_by`` is ``""`` unless
-	a call needs an object).
+	``page_size``, ``filter_by`` and ``search_text`` go into ``pagination_request`` (``filter_by`` is
+	``""`` unless a call needs an object; ``search_text`` is what ``search_in_a_register`` searches by).
 
 	Raises StaffAPIError: ``unauthorized`` for HTTP 401/403, ``unavailable`` when the
 	server cannot be reached or answers 5xx, ``rejected`` for anything else that is not a
@@ -158,7 +159,7 @@ def post_staff_api(
 			"pagination_request": {
 				"current_page": 1,
 				"page_size": page_size,
-				"search_text": "",
+				"search_text": search_text,
 				"sort_by": "",
 				"filter_by": filter_by,
 			},
