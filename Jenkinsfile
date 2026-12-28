@@ -336,6 +336,20 @@ docker builder prune -f --max-used-space 10gb > /dev/null || true
                 }
             }
         }
+
+        // ---- main -> UAT (ATI oan-cluster) release pull request in oan-helm ----
+        // main equals staging, so its image and chart exist already: nothing is built or deployed here. The pull request
+        // moves environments/ati/oan-da-services{,-gateway}.chart.
+        // Merging it approves the release; an operator then installs it with oan-helm's
+        // environments/ati/install/da-app.sh. The UAT values are there too (environments/ati/DA-APP.md).
+        stage('main → UAT release PR (oan-helm)') {
+            when { branch 'main' }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+                    sh 'bash ci/release-uat.sh'
+                }
+            }
+        }
     }
 
     post {
