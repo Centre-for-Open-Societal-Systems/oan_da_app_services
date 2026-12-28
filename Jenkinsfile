@@ -339,7 +339,7 @@ docker builder prune -f --max-used-space 10gb > /dev/null || true
 
         // ---- main -> release candidate N.N.N-rc.<build>, then the UAT (ATI oan-cluster) pull request in oan-helm ----
         // Nothing is rebuilt: the staging chart of this same source tree and its image get the -rc version, and the chart is
-        // published to repository/staging/ of oan-helm, where -rc versions belong. ci/release-uat.sh then opens the pull
+        // published to repository/staging/ of oan-helm, where -rc versions belong. release-uat then opens the pull
         // request that moves the UAT pin to it. Merging that approves the release; an operator installs it with oan-helm's
         // environments/ati/install/da-app.sh, which uses helm/environments/uat of the released commit.
         stage('main → release candidate chart') {
@@ -374,7 +374,7 @@ docker builder prune -f --max-used-space 10gb > /dev/null || true
             when { branch 'main' }
             steps {
                 withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
-                    sh 'bash ci/release-uat.sh'
+                    sh 'python3 ci/package_chart.py release-uat'
                 }
             }
         }
