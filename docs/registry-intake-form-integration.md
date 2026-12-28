@@ -166,11 +166,23 @@ Both are reads with the caller's session; `data` is the staff payload as a list 
 | 502 | `BAD_GATEWAY` | Staff answered another 4xx, something that is not JSON, or a non-SUCCESS envelope, or a save/finalize returned no `submission_id` |
 | 503 | `SERVICE_UNAVAILABLE` | Staff unreachable or 5xx |
 
-The `message` of these four is fixed per status ("Registry is not configured.",
-"Registry access is not there. Contact Admin.", "Registry could not complete the
-request.", "Registry is unavailable. Try again shortly."). What actually went wrong
-(the host, the blank Settings field, the staff answer) is written once to the Error
-Log as "Registry intake form failed" and is not returned.
+The `message` of these four is written for the user. It names the registry ("Livestock
+Registry", "Crop Sown Registry"), says what could not be done (open this survey form, save this
+step of the survey, send the survey for approval, ...) and what to do next. Examples:
+
+| Status | Example `message` |
+| --- | --- |
+| 403 | Your account does not have access to the Livestock Registry, so we could not save this step of the survey. Please contact your administrator. |
+| 500 | The Livestock Registry is not set up in DA Services yet, so we could not open this survey form. Please contact your administrator. |
+| 502, registry gave a reason | The Livestock Registry did not accept this step: Ear tag ET1 is already registered. Please correct it and submit again. |
+| 502, finalize, with a reason | The Livestock Registry did not accept the survey for approval: <reason>. Please correct it and submit again. |
+| 502, no reason | The Livestock Registry could not send the survey for approval and did not say why. Please try again; if it keeps failing, contact support. |
+| 503 | The Livestock Registry could not be reached, so we could not save this step of the survey. Please try again in a few minutes. |
+
+When the registry refused and gave a reason (its `response_error_message`), that reason, as
+plain text of at most 300 characters, is also returned as `details.registry_message`.
+Anything else that went wrong (the host, the blank Settings field, the staff answer) is
+written once to the Error Log as "Registry intake form failed" and is not returned.
 
 ## Adding another registry
 

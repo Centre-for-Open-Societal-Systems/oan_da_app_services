@@ -11,9 +11,11 @@ from unittest.mock import Mock, patch
 import frappe
 
 from da_services.api.v1.registry_intake_form import (
+	finalize_registry_intake,
 	get_all_intake_forms,
 	get_registry_intake_form,
 	get_registry_intake_section_records,
+	save_registry_intake_section,
 	search_registry_intake_records,
 )
 from da_services.integrations.registry_intake_form import (
@@ -251,6 +253,28 @@ class TestRenderIntakeForm(unittest.TestCase):
 			self._render(response=refused)
 		self.assertEqual(caught.exception.kind, "unauthorized")
 
+	def test_registry_refusal_keeps_the_registry_reason_as_plain_text(self):
+		long = "x" * 400
+		cases = {
+			"<b>Breed</b> does not\n match": "Breed does not match",
+			long: "x" * 299 + "…",
+			"": None,
+		}
+		for message, expected in cases.items():
+			refused = _response(
+				400,
+				{"response_header": {"response_status": "ERROR", "response_error_message": message}},
+			)
+			with self.subTest(message=message[:20]), self.assertRaises(StaffAPIError) as caught:
+				self._render(response=refused)
+			self.assertEqual(caught.exception.registry_message, expected)
+
+	def test_a_refused_token_has_no_registry_reason(self):
+		refused = _response(403, {"response_header": {"response_error_message": "Forbidden."}})
+		with self.assertRaises(StaffAPIError) as caught:
+			self._render(response=refused)
+		self.assertIsNone(caught.exception.registry_message)
+
 	def test_registry_refusal_is_rejected(self):
 		refused = _response(
 			200,
@@ -399,6 +423,105 @@ class TestRegistryIntakeFormRoute(unittest.TestCase):
 				self.assertEqual(result["details"], {})
 				log_error.assert_called_once()
 				self.assertIn("internal.host", log_error.call_args.kwargs["message"])
+
+	def test_each_error_says_what_failed_in_the_users_words(self):
+		cases = {
+			"config": "The Livestock Registry is not set up in DA Services yet, so we could not open this "
+			"survey form. Please contact your administrator.",
+			"unauthorized": "Your account does not have access to the Livestock Registry, so we could not "
+			"open this survey form. Please contact your administrator.",
+			"unavailable": "The Livestock Registry could not be reached, so we could not open this survey "
+			"form. Please try again in a few minutes.",
+			"rejected": "The Livestock Registry could not open this survey form and did not say why. "
+			"Please try again; if it keeps failing, contact support.",
+		}
+		for kind, message in cases.items():
+			with self.subTest(kind=kind):
+				result, _status, _log = self._get(Mock(side_effect=StaffAPIError("x", kind=kind)))
+				self.assertEqual(result["message"], message)
+
+	def test_a_refusal_with_a_reason_names_it(self):
+		error = StaffAPIError("Refused", registry_message="Breed does not match the species.")
+		result, status, _log = self._get(Mock(side_effect=error))
+		self.assertEqual(status, 502)
+		self.assertEqual(
+			result["message"],
+			"The Livestock Registry could not open this survey form: Breed does not match the species.",
+		)
+		self.assertEqual(result["details"], {"registry_message": "Breed does not match the species."})
+
+	def test_a_reason_is_only_shown_for_a_refusal(self):
+		error = StaffAPIError("down", kind="unavailable", registry_message="not for the user")
+		result, _status, _log = self._get(Mock(side_effect=error))
+		self.assertNotIn("not for the user", result["message"])
+		self.assertEqual(result["details"], {})
+
+
+class TestSaveAndFinalizeRoute(unittest.TestCase):
+	def _call(self, route, target, error, **body):
+		previous = frappe.local.response
+		frappe.local.response = frappe._dict()
+		try:
+			with patch(f"{_API}.{target}", Mock(side_effect=error)), patch(f"{_API}.frappe.log_error"):
+				return route(**body), frappe.local.response.get("http_status_code")
+		finally:
+			frappe.local.response = previous
+
+	def _save(self, error, form_name="livestock"):
+		body = {
+			"form_name": form_name,
+			"form_id": "f",
+			"section_id": "s",
+			"section_register_id": "r",
+			"section_payload": [{"a": 1}],
+		}
+		return self._call(save_registry_intake_section, "save_intake_section", error, **body)
+
+	def _finalize(self, error, form_name="livestock"):
+		return self._call(
+			finalize_registry_intake,
+			"finalize_intake_submission",
+			error,
+			form_name=form_name,
+			submission_id="sub-1",
+		)
+
+	def test_a_refused_step_says_why_and_what_to_do(self):
+		result, status = self._save(StaffAPIError("x", registry_message="Ear tag ET1 is already registered."))
+		self.assertEqual(status, 502)
+		self.assertEqual(
+			result["message"],
+			"The Livestock Registry did not accept this step: Ear tag ET1 is already registered. "
+			"Please correct it and submit again.",
+		)
+		self.assertEqual(result["details"], {"registry_message": "Ear tag ET1 is already registered."})
+
+	def test_a_refused_finalize_says_why(self):
+		result, _status = self._finalize(
+			StaffAPIError("x", registry_message="Submission already finalized"), form_name="cropsown"
+		)
+		self.assertEqual(
+			result["message"],
+			"The Crop Sown Registry did not accept the survey for approval: Submission already "
+			"finalized. Please correct it and submit again.",
+		)
+
+	def test_save_and_finalize_without_a_reason(self):
+		result, status = self._save(StaffAPIError("x", kind="unavailable"))
+		self.assertEqual(status, 503)
+		self.assertEqual(
+			result["message"],
+			"The Livestock Registry could not be reached, so we could not save this step of the "
+			"survey. Please try again in a few minutes.",
+		)
+		result, status = self._finalize(StaffAPIError("no submission_id"))
+		self.assertEqual(status, 502)
+		self.assertEqual(
+			result["message"],
+			"The Livestock Registry could not send the survey for approval and did not say why. "
+			"Please try again; if it keeps failing, contact support.",
+		)
+		self.assertEqual(result["details"], {})
 
 
 class TestListIntakeForms(unittest.TestCase):
