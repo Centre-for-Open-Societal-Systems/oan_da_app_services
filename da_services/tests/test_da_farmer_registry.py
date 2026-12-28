@@ -209,7 +209,9 @@ class TestListFarmersEndpoint(IntegrationTestCase):
 		self.assertEqual(result["data"], PAYLOAD)
 		self.assertEqual({k: result["meta"][k] for k in PAGINATION}, PAGINATION)
 		request = post.call_args.kwargs["json"]["request_body"]["pagination_request"]
-		self.assertEqual(request["filter_by"], {"first_name": {"eq": "test"}})
+		self.assertEqual(
+			request["filter_by"], {"first_name": {"eq": "test"}, "record_status": {"in": ["ACTIVE"]}}
+		)
 		self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer tok-1")
 
 	def test_defaults(self):
@@ -219,7 +221,37 @@ class TestListFarmersEndpoint(IntegrationTestCase):
 		):
 			list_farmers()
 		request = post.call_args.kwargs["json"]["request_body"]["pagination_request"]
-		self.assertEqual(request, {"current_page": 1, "page_size": 100, "filter_by": {}, "search_text": ""})
+		self.assertEqual(
+			request,
+			{
+				"current_page": 1,
+				"page_size": 100,
+				"filter_by": {"record_status": {"in": ["ACTIVE"]}},
+				"search_text": "",
+			},
+		)
+
+	def _sent_filter(self, filter_by):
+		with (
+			patch(POST, return_value=_answer()) as post,
+			patch("da_services.services.utils.frappe.permissions.get_user_permissions", return_value={}),
+		):
+			result = list_farmers(filter_by=filter_by)
+		self.assertEqual(result["status"], "success", result)
+		return post.call_args.kwargs["json"]["request_body"]["pagination_request"]["filter_by"]
+
+	def test_record_status_is_active_unless_asked(self):
+		self.assertEqual(self._sent_filter("{}"), {"record_status": {"in": ["ACTIVE"]}})
+		self.assertEqual(
+			self._sent_filter('{"record_status": {"in": []}}'), {"record_status": {"in": ["ACTIVE"]}}
+		)
+		asked = '{"record_status": {"in": ["INACTIVE", "ARCHIVED"]}}'
+		self.assertEqual(self._sent_filter(asked), {"record_status": {"in": ["INACTIVE", "ARCHIVED"]}})
+
+	def test_record_status_all_is_not_sent(self):
+		for asked in ('"ALL"', '{"eq": "ALL"}', '{"eq": "all"}', '{"in": ["ALL"]}'):
+			sent = self._sent_filter('{"record_status": %s, "first_name": {"eq": "test"}}' % asked)
+			self.assertEqual(sent, {"first_name": {"eq": "test"}}, asked)
 
 	def test_bad_parameters(self):
 		for kwargs in (
@@ -251,7 +283,7 @@ class TestListFarmersEndpoint(IntegrationTestCase):
 			list_farmers(filter_by='{"first_name": {"eq": "test"}}')
 		apply.assert_called_once_with({"first_name": {"eq": "test"}})
 		sent = post.call_args.kwargs["json"]["request_body"]["pagination_request"]["filter_by"]
-		self.assertEqual(sent, {"woreda_name": {"eq": "Bako Tibe"}})
+		self.assertEqual(sent, {"woreda_name": {"eq": "Bako Tibe"}, "record_status": {"in": ["ACTIVE"]}})
 
 	def test_a_refused_geo_filter_is_403(self):
 		with (
