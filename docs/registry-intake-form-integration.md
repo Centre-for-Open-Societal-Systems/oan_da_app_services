@@ -6,6 +6,8 @@
 | `GET /api/v1/da-services/registry_intake_form?form_name=<name>&form_id=<uuid>` | The form, exactly as the staff host renders it | `intake-form-metadata/render_intake_form` |
 | `POST /api/v1/da-services/registry_intake_form` | Save one section into a draft | `intake-form-data/save_intake_form_submission` |
 | `POST /api/v1/da-services/registry_intake_form/finalize` | Send the draft for approval | `intake-form-data/finalize_intake_form_submission` |
+| `GET /api/v1/da-services/registry_intake_form/search?form_name=<name>&search_text=<text>` | Records of the Settings register the text finds (a Farmer ID), first 50 | `register-data/search_in_a_register`, `search_text` in `pagination_request` |
+| `GET /api/v1/da-services/registry_intake_form/section_records?form_name=<name>&record_id=<id>&section_register_id=<id>` | One record's rows on a register: its own row (the Settings register), or its rows of a list section | `register-data/get_section_records` with `subject_register_id` = the Settings `register_id` |
 
 The registry is picked by `form_name`; its host and `register_id` come
 from **DA Services Settings**. The caller sends the intake form's `form_id`
@@ -137,15 +139,28 @@ Marks the draft FINAL and pending approval. `data` is the staff payload unchange
 
 ## A form is a new record
 
-Every submission is a new intake record for the farmer picked. Nothing is read back from the registry
-to fill the form: the farmer is picked from the Farmer Registry list (`GET /farmers`), and the animal
-pickers of the later sections offer the animals entered in the same form.
+Every submission is a new intake record for the farmer picked: the farmer is picked from the Farmer
+Registry list (`GET /farmers`), and the animal pickers of the later sections offer the animals entered
+in the same form.
+
+## Reading earlier records back
+
+A later form of a survey can start from what an earlier one recorded: a crop cultivation from the
+farmer's approved plan of the season (the form's `oan-plan-pick` column). The frontend:
+
+1. `GET /registry_intake_form/search?form_name=cropsown&search_text=FR-…`: the farmer's crop records.
+2. For each, `GET /registry_intake_form/section_records?…&record_id=<internal_record_id>&section_register_id=<Settings register_id>`:
+   its own row, kept when its `farmer_id`, `crop_year` and `production_season` are the ones asked and
+   it is `ACTIVE`.
+3. For those, `…/section_records?…&section_register_id=<planning register>`: the plans to offer.
+
+Both are reads with the caller's session; `data` is the staff payload as a list (`[]` when it is not one).
 
 ## Errors
 
 | HTTP | `error_code` | When |
 | --- | --- | --- |
-| 400 | — | `form_name` missing or not supported; render or save without `form_id`; save without `section_id`, `section_register_id` or a non-empty list of row objects; finalize without `submission_id` (no registry call) |
+| 400 | — | `form_name` missing or not supported; search without `search_text`; section records without `record_id` or `section_register_id`; render or save without `form_id`; save without `section_id`, `section_register_id` or a non-empty list of row objects; finalize without `submission_id` (no registry call) |
 | 403 | `REGISTRY_ACCESS_DENIED` | `Authorization` or `X-CSRF-Token` missing, or the staff host refused them (401/403). It is 403, not 401: the user has no access to that registry, the portal session itself is not over. |
 | 500 | `REGISTRY_NOT_CONFIGURED` | A Settings field for that form is blank |
 | 502 | `BAD_GATEWAY` | Staff answered another 4xx, something that is not JSON, or a non-SUCCESS envelope, or a save/finalize returned no `submission_id` |

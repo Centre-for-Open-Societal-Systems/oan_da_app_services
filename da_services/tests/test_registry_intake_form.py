@@ -10,12 +10,19 @@ from unittest.mock import Mock, patch
 
 import frappe
 
-from da_services.api.v1.registry_intake_form import get_all_intake_forms, get_registry_intake_form
+from da_services.api.v1.registry_intake_form import (
+	get_all_intake_forms,
+	get_registry_intake_form,
+	get_registry_intake_section_records,
+	search_registry_intake_records,
+)
 from da_services.integrations.registry_intake_form import (
 	finalize_intake_submission,
 	list_intake_forms,
 	render_intake_form,
 	save_intake_section,
+	search_register,
+	section_records,
 )
 from da_services.services.utils import StaffAPIError
 
@@ -446,6 +453,103 @@ class TestListIntakeForms(unittest.TestCase):
 				result = get_all_intake_forms(form_name="livestock")
 			self.assertEqual(
 				(frappe.local.response.get("http_status_code"), result["code"]), (503, "SERVICE_UNAVAILABLE")
+			)
+		finally:
+			frappe.local.response = previous
+
+
+_CROP_SETTINGS = frappe._dict(crop_registry_domain="staff-crop.test", crop_registry_register_id="reg-crop")
+
+
+class TestSearchAndSectionRecords(unittest.TestCase):
+	"""Reading a farmer's earlier records back: the crop record of a season, and its plans."""
+
+	def _call(self, fn, *args, payload=None, **kwargs):
+		post = Mock(return_value=_success(payload))
+		with (
+			patch(f"{_CLIENT}.frappe.db.get_value", return_value=_CROP_SETTINGS),
+			patch(f"{_CLIENT}.frappe.get_request_header", side_effect=_headers),
+			patch(_POST, post),
+		):
+			return fn(*args, **kwargs), post
+
+	def test_search_asks_the_settings_register_by_the_text_with_the_caller_session(self):
+		rows = [{"internal_record_id": "rec-1", "record_name": "FR-6095127685"}]
+		result, post = self._call(search_register, "cropsown", " FR-6095127685 ", payload=rows)
+
+		self.assertEqual(result, rows)
+		args, kwargs = post.call_args
+		self.assertEqual(args[0], "https://staff-crop.test/register-data/search_in_a_register")
+		body = kwargs["json"]["request_body"]
+		self.assertEqual(body["request_payload"], {"register_id": "reg-crop"})
+		self.assertEqual(body["pagination_request"]["search_text"], "FR-6095127685")
+		self.assertEqual(body["pagination_request"]["page_size"], 50)
+		self.assertEqual(kwargs["headers"]["Authorization"], "Bearer caller-token")
+
+	def test_section_records_asks_one_records_rows_on_a_register(self):
+		plans = [{"internal_record_id": "plan-1", "land_id": "6f1c7e69"}]
+		result, post = self._call(
+			section_records, "cropsown", record_id=" rec-1 ", section_register_id=" reg-plan ", payload=plans
+		)
+
+		self.assertEqual(result, plans)
+		args, kwargs = post.call_args
+		self.assertEqual(args[0], "https://staff-crop.test/register-data/get_section_records")
+		self.assertEqual(
+			kwargs["json"]["request_body"]["request_payload"],
+			{
+				"subject_register_id": "reg-crop",
+				"subject_record_id": "rec-1",
+				"section_register_id": "reg-plan",
+			},
+		)
+
+	def test_an_answer_that_is_not_a_list_reads_as_no_rows(self):
+		self.assertEqual(self._call(search_register, "cropsown", "FR-1", payload=None)[0], [])
+		self.assertEqual(
+			self._call(section_records, "cropsown", record_id="r", section_register_id="s", payload={})[0], []
+		)
+
+	def test_missing_text_or_ids_are_rejected_before_any_call(self):
+		cases = [
+			lambda: search_register("cropsown", "  "),
+			lambda: search_register("cropsown", None),
+			lambda: section_records("cropsown", record_id="", section_register_id="s"),
+			lambda: section_records("cropsown", record_id="r", section_register_id=None),
+			lambda: search_register("poultry", "FR-1"),
+		]
+		for case in cases:
+			with self.subTest(case=case), patch(_POST) as post, self.assertRaises(frappe.ValidationError):
+				with patch(f"{_CLIENT}.frappe.db.get_value", return_value=_CROP_SETTINGS):
+					case()
+			post.assert_not_called()
+
+	def test_the_routes_return_the_rows_and_map_registry_errors(self):
+		previous = frappe.local.response
+		frappe.local.response = frappe._dict()
+		try:
+			with patch(f"{_API}.search_register", return_value=[{"internal_record_id": "r"}]) as search:
+				result = search_registry_intake_records(form_name="cropsown", search_text="FR-1")
+			self.assertEqual(result["data"], [{"internal_record_id": "r"}])
+			search.assert_called_once_with("cropsown", "FR-1")
+
+			with patch(f"{_API}.section_records", return_value=[{"land_id": "L"}]) as rows:
+				result = get_registry_intake_section_records(
+					form_name="cropsown", record_id="r", section_register_id="s"
+				)
+			self.assertEqual(result["data"], [{"land_id": "L"}])
+			rows.assert_called_once_with("cropsown", record_id="r", section_register_id="s")
+
+			with (
+				patch(f"{_API}.section_records", side_effect=StaffAPIError("x", kind="unauthorized")),
+				patch(f"{_API}.frappe.log_error"),
+			):
+				result = get_registry_intake_section_records(
+					form_name="cropsown", record_id="r", section_register_id="s"
+				)
+			self.assertEqual(
+				(frappe.local.response.get("http_status_code"), result["code"]),
+				(403, "REGISTRY_ACCESS_DENIED"),
 			)
 		finally:
 			frappe.local.response = previous

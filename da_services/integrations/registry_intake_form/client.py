@@ -1,4 +1,4 @@
-"""Registry intake form by ``form_name``: render, save one section, finalize.
+"""Registry intake form by ``form_name``: render, save one section, finalize, and read back.
 
 ``FORMS`` maps a ``form_name`` to the DA Services Settings fields that hold its
 staff host and register id; the caller sends the ``form_id`` with each render and
@@ -10,6 +10,9 @@ get_all_intake_forms discovery:
 - save:            ``POST {domain}/intake-form-data/save_intake_form_submission``
 - finalize:        ``POST {domain}/intake-form-data/finalize_intake_form_submission``
 - list forms:      ``POST {domain}/intake-form-metadata/get_all_intake_forms``
+- search:          ``POST {domain}/register-data/search_in_a_register`` (the Settings register)
+- section records: ``POST {domain}/register-data/get_section_records`` (one record's rows on a
+                   register of the form: its own row, or its rows of a list section)
 
 Auth is the caller's SSO bearer and ``X-CSRF-Token``, passed to ``post_staff_api`` as
 ``tokens`` (``access_token`` and ``csrf_token``) and sent as header and cookie (double
@@ -40,6 +43,9 @@ SAVE_PATH = "/intake-form-data/save_intake_form_submission"
 FINALIZE_PATH = "/intake-form-data/finalize_intake_form_submission"
 LIST_FORMS_PATH = "/intake-form-metadata/get_all_intake_forms"
 LIST_FORMS_PAGE_SIZE = 100
+SEARCH_PATH = "/register-data/search_in_a_register"
+SECTION_RECORDS_PATH = "/register-data/get_section_records"
+SEARCH_PAGE_SIZE = 50
 # ``widget-data-source.service`` of a code list or a place list: the registry's names, and ours.
 ATTRIBUTES_SERVICE = "attributes"
 GEO_SERVICE = "master-data"
@@ -179,6 +185,58 @@ def finalize_intake_submission(form_name: str | None, *, submission_id) -> dict:
 	return _with_submission_id(finalized, target, "finalize_intake_form_submission")
 
 
+def search_register(form_name: str | None, search_text) -> list:
+	"""The records of registry ``form_name``'s Settings register that ``search_text`` finds (a
+	Farmer ID, a FAN): the staff ``search_in_a_register`` payload, first 50, as a list.
+
+	ValidationError for a blank or over-long ``search_text``; other errors as ``render_intake_form``.
+	"""
+	text = search_text.strip() if isinstance(search_text, str) else ""
+	if not text or len(text) > 140:
+		frappe.throw(_("search_text is required."), frappe.ValidationError)
+	target = _target(form_name)
+	payload = _post_staff(
+		target,
+		SEARCH_PATH,
+		{"register_id": target.register_id},
+		"search_in_a_register",
+		page_size=SEARCH_PAGE_SIZE,
+		search_text=text,
+	)
+	return payload if isinstance(payload, list) else []
+
+
+def section_records(form_name: str | None, *, record_id, section_register_id) -> list:
+	"""The rows record ``record_id`` of registry ``form_name``'s Settings register has on register
+	``section_register_id``: its own row when that is the Settings register, else its rows of that
+	list section (the plans of a crop record). The staff ``get_section_records`` payload, as a list.
+
+	ValidationError for a missing id; other errors as ``render_intake_form``.
+	"""
+	record = _id(record_id, "record_id")
+	section_register = _id(section_register_id, "section_register_id")
+	target = _target(form_name)
+	payload = _post_staff(
+		target,
+		SECTION_RECORDS_PATH,
+		{
+			"subject_register_id": target.register_id,
+			"subject_record_id": record,
+			"section_register_id": section_register,
+		},
+		"get_section_records",
+	)
+	return payload if isinstance(payload, list) else []
+
+
+def _id(value, name: str) -> str:
+	"""A registry id the caller sends, trimmed. ValidationError when missing or over-long."""
+	text = value.strip() if isinstance(value, str) else ""
+	if not text or len(text) > 140:
+		frappe.throw(_("{0} is required.").format(name), frappe.ValidationError)
+	return text
+
+
 def _use_master_data(node, parent_column: str | None = None) -> None:
 	"""Point every code list and place list of the form at ``/get_master_data``, in place.
 
@@ -277,7 +335,7 @@ def _with_submission_id(payload, target: _Target, action: str) -> dict:
 def _post_staff(target: _Target, path: str, request_payload: dict, action: str, **pagination):
 	"""One staff-envelope POST with the caller's session; returns ``response_payload``.
 
-	``pagination`` (``page_size``, ``filter_by``) is passed to ``post_staff_api``.
+	``pagination`` (``page_size``, ``filter_by``, ``search_text``) is passed to ``post_staff_api``.
 	"""
 	action = f"{action} on {target.label}"
 	return post_staff_api(
