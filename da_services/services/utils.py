@@ -47,11 +47,31 @@ GEO_FILTER_DOCTYPES = {
 
 
 class StaffAPIError(Exception):
-	"""``kind`` is one of config, unauthorized, unavailable, rejected."""
+	"""``kind`` is one of config, unauthorized, unavailable, rejected.
 
-	def __init__(self, message: str, *, kind: str = "rejected"):
+	``registry_message`` is the registry's own reason when it refused a request (its
+	``response_error_message``, as plain text), else None. It is written for the user (a field that
+	is wrong, a record that is missing) and can be shown; the exception text is for the log only.
+	"""
+
+	def __init__(self, message: str, *, kind: str = "rejected", registry_message: str | None = None):
 		super().__init__(message)
 		self.kind = kind
+		self.registry_message = registry_message
+
+
+# The registry's reason is cut to this many characters before it is shown.
+REGISTRY_MESSAGE_MAX = 300
+
+
+def registry_reason(value) -> str | None:
+	"""A registry's ``response_error_message`` as one plain line to show, or None when it has none."""
+	if not isinstance(value, str):
+		return None
+	text = " ".join(frappe.utils.strip_html(value).split())
+	if len(text) > REGISTRY_MESSAGE_MAX:
+		text = text[: REGISTRY_MESSAGE_MAX - 1].rstrip() + "…"
+	return text or None
 
 
 def base_url_from_domain(domain: str | None, label: str) -> str:
@@ -145,7 +165,8 @@ def post_staff_api(
 
 	Raises StaffAPIError: ``unauthorized`` for HTTP 401/403, ``unavailable`` when the
 	server cannot be reached or answers 5xx, ``rejected`` for anything else that is not a
-	JSON envelope with ``response_status`` SUCCESS.
+	JSON envelope with ``response_status`` SUCCESS (with the registry's reason, when it gave
+	one, as ``registry_message``).
 	"""
 	envelope = {
 		"request_header": {
@@ -193,7 +214,10 @@ def post_staff_api(
 	header = data.get("response_header") or {}
 	if response.status_code >= 400 or header.get("response_status") != "SUCCESS":
 		message = header.get("response_error_message") or header.get("response_error_code") or ""
-		raise StaffAPIError(f"Refused to {action}: {message or response.status_code}")
+		raise StaffAPIError(
+			f"Refused to {action}: {message or response.status_code}",
+			registry_message=registry_reason(header.get("response_error_message")),
+		)
 	return (data.get("response_body") or {}).get("response_payload")
 
 

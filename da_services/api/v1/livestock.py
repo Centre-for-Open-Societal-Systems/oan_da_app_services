@@ -14,7 +14,7 @@ Livestock staff host.
 from __future__ import annotations
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 
 from da_services.api.router import route
@@ -31,7 +31,7 @@ from da_services.integrations.livestock_registry.schemas import LivestockSubmiss
 from da_services.services import constants as C
 from da_services.services import farmers
 
-_UNAVAILABLE = _("Livestock Registry is currently unavailable. Try again shortly.")
+_UNAVAILABLE = _lt("Livestock Registry is currently unavailable. Try again shortly.")
 _FRAMEWORK_KEYS = {"cmd", "_", "sid"}
 
 

@@ -15,6 +15,10 @@ from da_services.services.constants import NOT_ASSIGNED_KEBELE
 from da_services.services.da_registry_config import DEFAULT_SECTION_SEED
 from da_services.tests.da_registry_mock import MockDARegistryClient
 
+# Languages the portal offers besides English. Frappe ships them disabled, and a request's
+# Accept-Language is matched only against enabled languages.
+PORTAL_LANGUAGES = ("am",)
+
 # User's title_field (Property Setter): the DA-ID.
 USER_TITLE_FIELD = "username"
 
@@ -63,6 +67,7 @@ def after_install():
 	seed_not_assigned_kebele()
 	seed_portal_menu()
 	set_user_title_field()
+	enable_portal_languages()
 
 
 def after_migrate():
@@ -71,6 +76,16 @@ def after_migrate():
 	seed_portal_menu()
 	set_user_title_field()
 	set_missing_titles()
+	enable_portal_languages()
+
+
+def enable_portal_languages():
+	"""Enable the portal's languages, so `Accept-Language: am` gets the messages of translations/am.csv."""
+	for code in PORTAL_LANGUAGES:
+		if frappe.db.exists("Language", {"name": code, "enabled": 0}):
+			language = frappe.get_doc("Language", code)
+			language.enabled = 1
+			language.save(ignore_permissions=True)
 
 
 def set_user_title_field():

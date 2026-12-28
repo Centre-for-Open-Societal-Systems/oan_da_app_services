@@ -25,6 +25,7 @@ from oan_auth_service.api.utils import error_response, handle_api_errors, succes
 from da_services.api.router import route
 from da_services.api.v1.common import request_fields
 from da_services.integrations.registry_intake_form import (
+	FORMS,
 	finalize_intake_submission,
 	list_intake_forms,
 	render_intake_form,
@@ -42,22 +43,63 @@ _ERRORS = {
 	"unavailable": (503, "SERVICE_UNAVAILABLE"),
 	"rejected": (502, "BAD_GATEWAY"),
 }
-_MESSAGES = {
-	"config": "Registry is not configured.",
-	"unauthorized": "Registry access is not there. Contact Admin.",
-	"unavailable": "Registry is unavailable. Try again shortly.",
-	"rejected": "Registry could not complete the request.",
+
+# What each route was doing, in the user's words: "... so we could not {what}."
+_WHAT = {
+	"list": "load the survey forms",
+	"open": "open this survey form",
+	"save": "save this step of the survey",
+	"finalize": "send the survey for approval",
+	"search": "look up the farmer's earlier records",
+	"records": "load the farmer's earlier records",
 }
 
+# Per kind; {registry} is the registry's name ("Livestock Registry"), {what} from _WHAT.
+_MESSAGES = {
+	"config": "The {registry} is not set up in DA Services yet, so we could not {what}. "
+	"Please contact your administrator.",
+	"unauthorized": "Your account does not have access to the {registry}, so we could not {what}. "
+	"Please contact your administrator.",
+	"unavailable": "The {registry} could not be reached, so we could not {what}. "
+	"Please try again in a few minutes.",
+	"rejected": "The {registry} could not {what} and did not say why. "
+	"Please try again; if it keeps failing, contact support.",
+}
 
-def _registry_error(exc: StaffAPIError):
-	"""The error answer for a failed registry call: a stable message and status per kind."""
+# The registry refused and said why ({reason}): by route, else the default.
+_REFUSED = {
+	"save": "The {registry} did not accept this step: {reason}. Please correct it and submit again.",
+	"finalize": "The {registry} did not accept the survey for approval: {reason}. "
+	"Please correct it and submit again.",
+}
+_REFUSED_DEFAULT = "The {registry} could not {what}: {reason}."
+
+
+def _registry_name(form_name) -> str:
+	form = FORMS.get(form_name.strip().lower()) if isinstance(form_name, str) else None
+	return form.label if form else "registry"
+
+
+def _registry_error(exc: StaffAPIError, action: str, form_name=None):
+	"""The error answer for a failed registry call, written for the user.
+
+	It names the registry and what the call was doing (``action``, a key of ``_WHAT``), and says
+	what to do next. When the registry refused and gave a reason, the reason is in the message and
+	in ``details.registry_message``. The exception text can name internal hosts and Settings
+	fields: it is logged, never returned.
+	"""
 	kind = exc.kind if exc.kind in _ERRORS else "rejected"
 	status, code = _ERRORS[kind]
-	# The message can name internal hosts and Settings fields; log it, return a stable one.
-	frappe.log_error(title="Registry intake form failed", message=f"{exc.kind}: {exc}")
+	frappe.log_error(title="Registry intake form failed", message=f"{action} {exc.kind}: {exc}")
+	reason = getattr(exc, "registry_message", None) if kind == "rejected" else None
+	words = {"registry": _registry_name(form_name), "what": _WHAT[action]}
+	if reason:
+		template = _REFUSED.get(action, _REFUSED_DEFAULT)
+		message = _(template).format(reason=reason.rstrip("."), **words)
+	else:
+		message = _(_MESSAGES[kind]).format(**words)
 	frappe.response["http_status_code"] = status
-	return error_response(str(_(_MESSAGES[kind])), code)
+	return error_response(str(message), code, details={"registry_message": reason} if reason else None)
 
 
 @route(
@@ -74,7 +116,7 @@ def get_all_intake_forms(**kwargs):
 	try:
 		data = list_intake_forms(query.get("form_name"))
 	except StaffAPIError as exc:
-		return _registry_error(exc)
+		return _registry_error(exc, "list", query.get("form_name"))
 	return success_response(data=data)
 
 
@@ -88,7 +130,7 @@ def get_registry_intake_form(**kwargs):
 	try:
 		data = render_intake_form(query.get("form_name"), query.get("form_id"))
 	except StaffAPIError as exc:
-		return _registry_error(exc)
+		return _registry_error(exc, "open", query.get("form_name"))
 	return success_response(data=data)
 
 
@@ -121,7 +163,7 @@ def save_registry_intake_section(**kwargs):
 			section_payload=body.get("section_payload"),
 		)
 	except StaffAPIError as exc:
-		return _registry_error(exc)
+		return _registry_error(exc, "save", body.get("form_name"))
 	return success_response(data=data)
 
 
@@ -138,7 +180,7 @@ def finalize_registry_intake(**kwargs):
 	try:
 		data = finalize_intake_submission(body.get("form_name"), submission_id=body.get("submission_id"))
 	except StaffAPIError as exc:
-		return _registry_error(exc)
+		return _registry_error(exc, "finalize", body.get("form_name"))
 	return success_response(data=data)
 
 
@@ -158,7 +200,7 @@ def search_registry_intake_records(**kwargs):
 	try:
 		data = search_register(query.get("form_name"), query.get("search_text"))
 	except StaffAPIError as exc:
-		return _registry_error(exc)
+		return _registry_error(exc, "search", query.get("form_name"))
 	return success_response(data=data)
 
 
@@ -181,5 +223,5 @@ def get_registry_intake_section_records(**kwargs):
 			section_register_id=query.get("section_register_id"),
 		)
 	except StaffAPIError as exc:
-		return _registry_error(exc)
+		return _registry_error(exc, "records", query.get("form_name"))
 	return success_response(data=data)

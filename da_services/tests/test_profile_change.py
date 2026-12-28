@@ -497,9 +497,43 @@ class TestProfileChangeRequest(IntegrationTestCase):
 			doc = frappe.get_doc("DA Profile Change Request", name)
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				svc.sync_approved_change(doc)
-			self.assertIn("Unable to save", str(ctx.exception))
+			self.assertEqual(
+				str(ctx.exception),
+				"The DA Registry did not accept this change: refused. The request is still pending.",
+			)
 		row = frappe.get_doc("DA Profile Change Request", name)
 		self.assertEqual(row.status, PENDING)
+
+	def test_approve_blocked_message_says_why(self):
+		from da_services.integrations.da_registry.client import (
+			DARegistryAuthError,
+			DARegistryError,
+			DARegistryNotConfigured,
+			DARegistryUnavailable,
+		)
+
+		doc = frappe._dict(name="DA-PCR-TEST")
+		cases = [
+			(DARegistryUnavailable("timeout"), None, "could not be reached"),
+			(DARegistryAuthError("expired"), None, "sign in again"),
+			(DARegistryNotConfigured(["DA Registry Domain"]), None, "not set up"),
+			(
+				DARegistryError("Mobile already in use", code="REQ-VAL-001"),
+				"REQ-VAL-001",
+				"did not accept this change: Mobile already in use.",
+			),
+			(None, "REQ-VAL-001", "no reason was given"),
+			(
+				frappe.ValidationError("Change request has no section changes."),
+				None,
+				"could not be approved: Change request has no section changes.",
+			),
+			(KeyError("x"), None, "reference DA-PCR-TEST"),
+		]
+		for exc, code, expected in cases:
+			reason = "" if exc is None else str(exc)
+			with self.subTest(exc=exc):
+				self.assertIn(expected, svc._approve_blocked_message(doc, exc, code, reason))
 
 	def test_approve_passes_the_caller_credentials_to_the_registry_sync(self):
 		"""before_save hands doc.flags.caller_credentials (set by POST /approvals/action) on."""
@@ -808,7 +842,10 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		with patch.object(MockDARegistryClient, "push_profile_update", push):
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				svc.sync_approved_change(doc)
-			self.assertIn("Unable to save", str(ctx.exception))
+			self.assertEqual(
+				str(ctx.exception),
+				"The DA Registry did not accept this change: refused. The request is still pending.",
+			)
 		row = frappe.get_doc(PCR, blocked)
 		self.assertEqual(row.status, PENDING)
 		self.assertNotEqual(row.registry_sync_state, "Accepted")

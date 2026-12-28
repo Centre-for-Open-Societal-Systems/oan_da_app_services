@@ -336,8 +336,26 @@ class TestSurveys(IntegrationTestCase):
 		self._respond(
 			survey_id, user=DA1, farmer_id="FR-000102", consent="declined", answers={}, sync_state="Declined"
 		)
-		with self.assertRaises(frappe.DuplicateEntryError):
+		with self.assertRaises(frappe.DuplicateEntryError) as caught:
 			self._respond(survey_id, user=DA1, farmer_id="FR-000102")
+		self.assertIn("FR-000102 declined consent for this survey", str(caught.exception))
+
+	def test_the_survey_names_the_farmers_who_cannot_respond_again(self):
+		# DA-675: a farmer who declined was not in answered[], so the form opened and only submit refused it.
+		survey_id = self._create()
+		self._respond(survey_id, user=DA1, farmer_id="FR-000101")
+		self._respond(
+			survey_id, user=DA2, farmer_id="FR-000102", consent="declined", answers={}, sync_state="Declined"
+		)
+		self._respond(survey_id, user=DA2, farmer_id="FR-000103", sync_state="Rejected")
+		with _as(DA1):
+			out = svc.get_survey(survey_id)
+		self.assertCountEqual(out["answered"], ["FR-000101", "FR-000103"])
+		self.assertEqual(out["declined"], ["FR-000102"])
+		self.assertEqual(out["collected"], 1)
+		with _as(DA1), self.assertRaises(frappe.DuplicateEntryError) as caught:
+			self._respond(survey_id, user=DA1, farmer_id="FR-000101")
+		self.assertIn("FR-000101 has already answered this survey", str(caught.exception))
 
 	def test_da_saves_within_their_woreda_only(self):
 		# Scope is the DA's User Permissions (Region / Woreda): a response for another DA of

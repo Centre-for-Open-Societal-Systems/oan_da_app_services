@@ -149,10 +149,17 @@ def _response_counts(survey_id: str, collector_da_id: str | None = None) -> dict
 		filters["da_id"] = collector_da_id
 	rows = frappe.get_all(RESPONSE_DOCTYPE, filters=filters, fields=["farmer_id", "sync_state", "consent"])
 	done = [r for r in rows if r.sync_state in ("Synced", "Queued") and r.consent != "declined"]
+	# Every farmer with a response cannot respond again (DASurveyResponse.validate_one_response_per_farmer),
+	# whatever its sync state: ``answered`` and ``declined`` together are those farmers, so the
+	# capture screen can stop them before the form, not at submit (DA-675).
+	declined = list(dict.fromkeys(r.farmer_id for r in rows if r.farmer_id and r.consent == "declined"))
+	refused = set(declined)
+	answered = list(dict.fromkeys(r.farmer_id for r in rows if r.farmer_id and r.farmer_id not in refused))
 	return {
 		"collected": len(done),
 		"queued": sum(1 for r in rows if r.sync_state == "Queued"),
-		"answered": list(dict.fromkeys(r.farmer_id for r in done if r.farmer_id)),
+		"answered": answered,
+		"declined": declined,
 	}
 
 
@@ -178,6 +185,7 @@ def serialize_survey(doc, *, include_parameters: bool = True, collector_da_id: s
 		"status": derive_ui_status(doc.status, doc.window_close),
 		"estMinutes": int(doc.est_minutes or 0),
 		"answered": counts["answered"],
+		"declined": counts["declined"],
 		"region": doc.region,
 		"zone": doc.zone,
 		"woreda": doc.woreda,
