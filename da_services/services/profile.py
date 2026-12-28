@@ -24,7 +24,7 @@ Who may do what:
 from __future__ import annotations
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from frappe.utils import get_datetime, now_datetime, time_diff_in_seconds
 
 from da_services.da_services.doctype.da_profile_change_request.da_profile_change_request import (
@@ -50,7 +50,7 @@ from da_services.services.notifications import notify, notify_da
 from da_services.services.profile_lists import diff_from_doc, groups_from_doc, request_section
 from da_services.utils import audit
 
-REGISTRY_SYNC_UNABLE = _("Unable to save. Please try again.")
+REGISTRY_SYNC_UNABLE = _lt("Unable to save. Please try again.")
 
 
 class RegistrySyncBlocked(frappe.ValidationError):

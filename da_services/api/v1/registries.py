@@ -9,7 +9,7 @@ Only ``farmer`` is wired today. The ids come from the registry itself
 from __future__ import annotations
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 
 from da_services.api.router import route
@@ -21,7 +21,7 @@ from da_services.integrations.farmer_registry.client import (
 from da_services.services import constants as C
 
 REGISTRIES = ("farmer",)
-_UNAVAILABLE = _("Farmer Registry is unavailable. Try again shortly.")
+_UNAVAILABLE = _lt("Farmer Registry is unavailable. Try again shortly.")
 
 # Fields of a register row worth showing; the rest is registry tuning.
 _REGISTER_FIELDS = (

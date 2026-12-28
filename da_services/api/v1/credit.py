@@ -6,14 +6,14 @@ Forwards the caller's Bearer token upstream and returns A2C's body unchanged.
 from __future__ import annotations
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from frappe.utils import cint
 from oan_auth_service.api.utils import error_response, handle_api_errors, success_response
 
 from da_services.api.router import route
 from da_services.integrations.a2c import A2CError, get_a2c_client
 
-UNAVAILABLE_MESSAGE = _("Access to Credit is unavailable. Try again shortly.")
+UNAVAILABLE_MESSAGE = _lt("Access to Credit is unavailable. Try again shortly.")
 
 
 def credit_error_response(exc: A2CError):
