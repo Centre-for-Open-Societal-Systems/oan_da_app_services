@@ -65,6 +65,8 @@ def to_upstream_submission(submission: GrievanceSubmission) -> dict:
 		"is_anonymous": 1 if submission.is_anonymous else 0,
 		"consent_given": 1 if submission.consent_given else 0,
 	}
+	if submission.skip_duplicate_check:
+		body["skip_duplicate_check"] = 1
 	return {key: value for key, value in body.items() if value is not None and value != ""} | {
 		"submission_channel": SUBMISSION_CHANNEL,
 		"is_anonymous": body["is_anonymous"],

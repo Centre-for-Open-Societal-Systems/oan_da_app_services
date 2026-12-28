@@ -83,7 +83,7 @@ class TestGrievanceAPI(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		super().tearDown()
 
-	def _request(self, path, method="GET", data=None, user=None):
+	def _request(self, path, method="GET", data=None, user=None, multipart=False):
 		import frappe.api
 		from werkzeug.test import EnvironBuilder
 		from werkzeug.wrappers import Request as WerkzeugRequest
@@ -103,7 +103,11 @@ class TestGrievanceAPI(IntegrationTestCase):
 		if query_string:
 			builder_kwargs["query_string"] = query_string
 		if data is not None:
-			builder_kwargs["json"] = data
+			if multipart:
+				builder_kwargs["data"] = data
+				builder_kwargs["content_type"] = "multipart/form-data"
+			else:
+				builder_kwargs["json"] = data
 
 		builder = EnvironBuilder(**builder_kwargs)
 		req = WerkzeugRequest(builder.get_environ())
@@ -206,6 +210,70 @@ class TestGrievanceAPI(IntegrationTestCase):
 		submission = self.client.submit_grievance.call_args.args[0]
 		self.assertTrue(submission.client_submission_uuid)
 		self.assertEqual(submission.files, [])
+
+	def test_submit_grievance_skip_duplicate_check(self):
+		self.client.submit_grievance.return_value = {"ticket_number": "GRV-VOICE-1"}
+		cases = []
+		for multipart in (False, True):
+			cases.append((multipart, {}, False))
+			for value in ("1", "true", "yes", "on", "TRUE", "Yes", "ON"):
+				cases.append((multipart, {"skip_duplicate_check": value}, True))
+			for value in ("0", "false", "FALSE", "no", "off", "", "unknown"):
+				cases.append((multipart, {"skip_duplicate_check": value}, False))
+		cases.extend(
+			[
+				(False, {"skip_duplicate_check": 1}, True),
+				(False, {"skip_duplicate_check": True}, True),
+				(False, {"skip_duplicate_check": 0}, False),
+				(False, {"skip_duplicate_check": False}, False),
+				(False, {"skip_duplicate_check": None}, False),
+			]
+		)
+		for multipart, extra, expected in cases:
+			with self.subTest(multipart=multipart, extra=extra):
+				self.client.submit_grievance.reset_mock()
+				res = self._request(
+					"/api/v1/da-services/grievances",
+					method="POST",
+					data={
+						"subject": "Voice grievance",
+						"description": "Voice note submitted by development agent.",
+						"submitter_type": "Individual Farmer",
+						**extra,
+					},
+					user=DA_USER,
+					multipart=multipart,
+				)
+				self.assertEqual(res.status_code, 201)
+				self.client.submit_grievance.assert_called_once()
+				submission = self.client.submit_grievance.call_args.args[0]
+				self.assertIs(submission.skip_duplicate_check, expected)
+
+	def test_skip_duplicate_check_preserves_required_fields(self):
+		base = {
+			"subject": "Voice grievance",
+			"description": "Voice note submitted by development agent.",
+			"submitter_type": "Individual Farmer",
+			"skip_duplicate_check": "1",
+		}
+		cases = [
+			({"subject": ""}, "Subject is required"),
+			({"submitter_type": ""}, "submitter_type is required"),
+			({"raised_for": "Farmer"}, "farmer_id is required"),
+		]
+		for multipart in (False, True):
+			for overrides, message in cases:
+				with self.subTest(multipart=multipart, overrides=overrides):
+					res = self._request(
+						"/api/v1/da-services/grievances",
+						method="POST",
+						data={**base, **overrides},
+						user=DA_USER,
+						multipart=multipart,
+					)
+					self.assertEqual(res.status_code, 400)
+					self.assertIn(message, json.loads(res.get_data(as_text=True))["message"])
+					self.client.submit_grievance.assert_not_called()
 
 	def test_submit_grievance_requires_submitter_type(self):
 		res = self._request(
