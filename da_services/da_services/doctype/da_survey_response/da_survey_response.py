@@ -27,17 +27,21 @@ class DASurveyResponse(Document):
 	def validate_one_response_per_farmer(self):
 		"""A farmer answers a survey once: any earlier response of this farmer to this survey,
 		whatever its consent or sync state, refuses a new one (409 via handle_api_errors)."""
-		existing = frappe.db.exists(
+		existing = frappe.db.get_value(
 			"DA Survey Response",
 			{"survey": self.survey, "farmer_id": self.farmer_id, "name": ("!=", self.name or "")},
+			["name", "consent"],
+			as_dict=True,
 		)
-		if existing:
-			frappe.throw(
-				_("Farmer {0} has already responded to survey {1} ({2}).").format(
-					self.farmer_id, self.survey, existing
-				),
-				frappe.DuplicateEntryError,
+		if not existing:
+			return
+		if existing.consent == "declined":
+			message = _(
+				"Farmer {0} declined consent for this survey, so it cannot be filled for them again ({1})."
 			)
+		else:
+			message = _("Farmer {0} has already answered this survey, so it cannot be filled again ({1}).")
+		frappe.throw(message.format(self.farmer_id, existing.name), frappe.DuplicateEntryError)
 
 	def on_trash(self):
 		frappe.throw(_("Survey responses are history and cannot be deleted."))

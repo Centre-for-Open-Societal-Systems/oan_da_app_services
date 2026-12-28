@@ -474,7 +474,7 @@ Backend contract: [surveys-integration.md](surveys-integration.md). Frontend wir
 
 `SurveyTask {id, name, templateVersion, type (Satisfaction | Service quality | Needs assessment), window {open,
 close}, languages[], targetFarmers, collected, queued, status (Open | Closing soon | Closed), estMinutes,
-assignmentMode (Woreda | Selected), assignedUsers[], assignedDaIds[], parameters[], answered[] farmer ids}`; `Parameter {id, order,
+assignmentMode (Woreda | Selected), assignedUsers[], assignedDaIds[], parameters[], answered[] farmer ids (a response, consent not declined), declined[] farmer ids (declined consent); a farmer in either cannot respond again (409)}`; `Parameter {id, order,
 prompt, type (consent | auto | lookup | rating | single | multi | text), required, options?, helper?, prefill?
 (Farmer Registry | DA assignment), translations? {Amharic?, Afaan Oromoo?}, condition? {parameterId, equals}}`.
 Capture: pick farmer (one response per farmer per survey), consent first (declined ends the response), then submit
