@@ -5,6 +5,8 @@ POST /api/v1/da-services/registry_intake_form
      {form_name, form_id, submission_id?, section_id, section_register_id, section_payload: [...]}
 POST /api/v1/da-services/registry_intake_form/finalize   {form_name, submission_id}
 GET  /api/v1/da-services/get_all_intake_forms?form_name=livestock|cropsown
+GET  /api/v1/da-services/registry_intake_form/search?form_name=&search_text=
+GET  /api/v1/da-services/registry_intake_form/section_records?form_name=&record_id=&section_register_id=
 
 Each call is one staff call with the host and ``register_id`` from DA Services Settings
 and the ``form_id`` the caller sends. Render returns the staff ``render_intake_form`` payload
@@ -27,6 +29,8 @@ from da_services.integrations.registry_intake_form import (
 	list_intake_forms,
 	render_intake_form,
 	save_intake_section,
+	search_register,
+	section_records,
 )
 from da_services.services.utils import StaffAPIError
 
@@ -133,6 +137,49 @@ def finalize_registry_intake(**kwargs):
 	body = request_fields(kwargs, "form_name", "submission_id")
 	try:
 		data = finalize_intake_submission(body.get("form_name"), submission_id=body.get("submission_id"))
+	except StaffAPIError as exc:
+		return _registry_error(exc)
+	return success_response(data=data)
+
+
+@route(
+	"/registry_intake_form/search",
+	methods=("GET",),
+	summary="Search the register of a registry intake form",
+)
+@frappe.whitelist()
+@handle_api_errors
+def search_registry_intake_records(**kwargs):
+	"""Query ``form_name`` and ``search_text`` (a Farmer ID, a FAN): the records of the registry's
+	Settings register it finds, as the staff ``search_in_a_register`` sends them (first 50). A
+	later form of a survey reads the farmer's earlier records with it (the plans a cultivation is for).
+	"""
+	query = request_fields(kwargs, "form_name", "search_text")
+	try:
+		data = search_register(query.get("form_name"), query.get("search_text"))
+	except StaffAPIError as exc:
+		return _registry_error(exc)
+	return success_response(data=data)
+
+
+@route(
+	"/registry_intake_form/section_records",
+	methods=("GET",),
+	summary="Rows one record of a registry intake form has on a register",
+)
+@frappe.whitelist()
+@handle_api_errors
+def get_registry_intake_section_records(**kwargs):
+	"""Query ``form_name``, ``record_id`` (a record of ``/registry_intake_form/search``) and
+	``section_register_id``: the record's own row when that is the form's register, else its rows
+	of that list section, as the staff ``get_section_records`` sends them."""
+	query = request_fields(kwargs, "form_name", "record_id", "section_register_id")
+	try:
+		data = section_records(
+			query.get("form_name"),
+			record_id=query.get("record_id"),
+			section_register_id=query.get("section_register_id"),
+		)
 	except StaffAPIError as exc:
 		return _registry_error(exc)
 	return success_response(data=data)

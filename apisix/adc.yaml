@@ -133,6 +133,7 @@ services:
       tier: auth-admin
       auth: bearer
     uris:
+    - /v1/admin/delegated-users
     - /v1/admin/permissions/reset
     - /v1/admin/roles
     - /v1/admin/users
@@ -485,6 +486,8 @@ services:
     - /v1/da-services/profile/my_profile
     - /v1/da-services/registries/:registry/registers
     - /v1/da-services/registry_intake_form
+    - /v1/da-services/registry_intake_form/search
+    - /v1/da-services/registry_intake_form/section_records
     - /v1/da-services/reports/activity
     - /v1/da-services/surveys
     - /v1/da-services/surveys/:survey_id
