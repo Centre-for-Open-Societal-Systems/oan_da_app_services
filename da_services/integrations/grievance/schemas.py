@@ -47,6 +47,7 @@ class GrievanceSubmission:
 	desired_outcome: str | None = None
 	is_anonymous: bool = False
 	consent_given: bool = True
+	skip_duplicate_check: bool = False
 
 	def to_dict(self) -> dict:
 		data = asdict(self)

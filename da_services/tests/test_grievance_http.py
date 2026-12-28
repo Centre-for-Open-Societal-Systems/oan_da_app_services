@@ -88,6 +88,15 @@ class TestUpstreamMapping(unittest.TestCase):
 		self.assertNotIn("complainant_id", body)
 		self.assertNotIn("priority", body)
 
+	def test_k6_body_skip_duplicate_check(self):
+		body = to_upstream_submission(_submission(skip_duplicate_check=True))
+		self.assertEqual(body["skip_duplicate_check"], 1)
+		self.assertIs(type(body["skip_duplicate_check"]), int)
+		self.assertNotIn("skip_duplicate_check", to_upstream_submission(_submission()))
+		self.assertNotIn(
+			"skip_duplicate_check", to_upstream_submission(_submission(skip_duplicate_check=False))
+		)
+
 	def test_k6_body_omits_blank_contact_email(self):
 		body = to_upstream_submission(_submission(contact_email=None))
 		self.assertNotIn("contact_email", body)
