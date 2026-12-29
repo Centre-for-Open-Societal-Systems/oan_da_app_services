@@ -1112,16 +1112,18 @@ def today_items(date=None) -> list[dict]:
 		order_by="scheduled_date asc, scheduled_time asc",
 		limit=500,
 	)
+	kebele_names = geo.display_names("DA Kebele", {r.kebele for r in rows})
 	items = []
 	for r in rows:
 		d_ = _derived(r)
 		label = r.farmer_name or r.farmer_id
+		kebele = kebele_names.get(r.kebele) or r.kebele
 		items.append(
 			{
 				"kind": "visit",
 				"id": r.name,
 				"time": get_time(r.scheduled_time).strftime("%H:%M") if r.scheduled_time else None,
-				"title": f"Farm visit: {label}" + (f", {r.kebele}" if r.kebele else ""),
+				"title": f"Farm visit: {label}" + (f", {kebele}" if kebele else ""),
 				"subtitle": r.purpose or r.visit_type,
 				"status": "Done" if d_["ui_status"] == "Completed" else "Upcoming",
 				"href": f"/visits/{r.name}",

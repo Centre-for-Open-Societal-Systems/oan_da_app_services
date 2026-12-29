@@ -488,6 +488,9 @@ class TestDAVisit(IntegrationTestCase):
 		self.assertEqual(items[0]["time"], get_datetime(self.today_slot).strftime("%H:%M"))
 		self.assertEqual(items[0]["status"], "Done")
 		self.assertIn("Test Farmer", items[0]["title"])
+		kebele = frappe.db.get_value("DA Visit", items[0]["id"], "kebele")
+		kebele_name = frappe.db.get_value("DA Kebele", kebele, "kebele_name")
+		self.assertTrue(items[0]["title"].endswith(f", {kebele_name}"))
 
 	def test_list_filters(self):
 		frappe.set_user(DA1)
