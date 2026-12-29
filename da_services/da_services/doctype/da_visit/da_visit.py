@@ -286,8 +286,8 @@ class DAVisit(Document):
 				message=_("Visit {0}: open visit {1} already covers farmer {2}, plot {3} ({4}).").format(
 					self.name,
 					conflict["conflicting_visit_id"],
-					self.farmer_id,
-					conflict["plot_ref"] or "-",
+					f"{self.farmer_name} ({self.farmer_id})" if self.farmer_name else self.farmer_id,
+					conflict.get("plot_name") or conflict["plot_ref"] or "-",
 					", ".join(conflict["blocked_specializations"]),
 				),
 				reference_doctype="DA Visit",

@@ -37,7 +37,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -98,7 +98,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -153,7 +153,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -213,7 +213,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -268,7 +268,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -329,7 +329,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -386,7 +386,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -441,7 +441,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -497,7 +497,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -552,7 +552,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -607,7 +607,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -662,7 +662,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -718,7 +718,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -857,7 +857,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -917,7 +917,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -1018,7 +1018,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control
@@ -1079,7 +1079,7 @@ spec:
         - {{ printf "^(?:%s)$" . | quote }}
 {{- end }}
         allow_methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
-        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token,X-Client
         allow_credential: false
         max_age: 3600
     - name: client-control

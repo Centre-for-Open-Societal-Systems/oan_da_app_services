@@ -160,7 +160,8 @@ def find_open_visit_conflict(
 	- with ``plot_ref``: farmer + plot, so an open visit on the same plot conflicts, and so
 	  does an open visit with no plot (it covers the whole farmer). Other plots do not.
 
-	``plot_ref`` in the result is the conflicting visit's plot, or None.
+	``plot_ref`` and ``plot_name`` in the result are the conflicting visit's plot (its id and the
+	name the user picked it by), or None.
 	A trusted check across every DA's visits (not a user list), so it reads unscoped.
 	"""
 	if not farmer_id or not specializations:
@@ -184,7 +185,14 @@ def find_open_visit_conflict(
 		frappe.qb.from_(Visit)
 		.left_join(Spec)
 		.on((Spec.parent == Visit.name) & (Spec.parenttype == "DA Visit"))
-		.select(Visit.name, Visit.visit_type, Visit.physical_status, Visit.plot_ref, Spec.specialization)
+		.select(
+			Visit.name,
+			Visit.visit_type,
+			Visit.physical_status,
+			Visit.plot_ref,
+			Visit.plot_name,
+			Spec.specialization,
+		)
 		.where(open_for_farmer)
 		.run(as_dict=True)
 	)
@@ -199,6 +207,7 @@ def find_open_visit_conflict(
 				"visit_type": row.visit_type,
 				"status": row.physical_status,
 				"plot_ref": row.plot_ref or None,
+				"plot_name": (row.plot_name or "").strip() or None,
 				"specs": set(),
 			},
 		)
@@ -214,6 +223,7 @@ def find_open_visit_conflict(
 				"conflicting_visit_status": visit["status"],
 				"blocked_specializations": sorted(overlap),
 				"plot_ref": visit["plot_ref"],
+				"plot_name": visit["plot_name"],
 			}
 	return None
 

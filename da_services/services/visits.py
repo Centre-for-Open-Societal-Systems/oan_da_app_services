@@ -280,11 +280,9 @@ def plan_visit(
 	new_specializations = spec_svc.derive_visit_specializations(visit_type, "")
 	conflict = spec_svc.find_open_visit_conflict(farmer_id, plot_ref, new_specializations)
 	if conflict:
-		where = (
-			_("farmer {0} on plot {1}").format(farmer_id, conflict["plot_ref"])
-			if conflict["plot_ref"]
-			else _("farmer {0}").format(farmer_id)
-		)
+		plot = conflict.get("plot_name") or conflict["plot_ref"]
+		farmer = _("{0} ({1})").format(farmer_name, farmer_id)
+		where = _("farmer {0} on plot {1}").format(farmer, plot) if plot else _("farmer {0}").format(farmer)
 		frappe.throw(
 			_("A {0} visit ({1}) is already open for {2} ({3}).").format(
 				conflict["conflicting_visit_type"],
@@ -1114,16 +1112,18 @@ def today_items(date=None) -> list[dict]:
 		order_by="scheduled_date asc, scheduled_time asc",
 		limit=500,
 	)
+	kebele_names = geo.display_names("DA Kebele", {r.kebele for r in rows})
 	items = []
 	for r in rows:
 		d_ = _derived(r)
 		label = r.farmer_name or r.farmer_id
+		kebele = kebele_names.get(r.kebele) or r.kebele
 		items.append(
 			{
 				"kind": "visit",
 				"id": r.name,
 				"time": get_time(r.scheduled_time).strftime("%H:%M") if r.scheduled_time else None,
-				"title": f"Farm visit: {label}" + (f", {r.kebele}" if r.kebele else ""),
+				"title": f"Farm visit: {label}" + (f", {kebele}" if kebele else ""),
 				"subtitle": r.purpose or r.visit_type,
 				"status": "Done" if d_["ui_status"] == "Completed" else "Upcoming",
 				"href": f"/visits/{r.name}",

@@ -7,7 +7,7 @@ Frontend guide: [attendance-punches-frontend.md](attendance-punches-frontend.md)
 
 ## Auth and access
 
-1. Login via `POST /api/v1/da-services/sso/login`.
+1. Login via `POST /api/v1/da-services/sso/login`, with the `X-Client` header (an enabled DA Clients row such as `DA Web` or `DA App`, see [api-da-screens.md §1.2](api-da-screens.md#12-login)).
 2. Send `Authorization: Bearer <access_token>` on every call. Native DocType — no staff CSRF.
 3. Access is **Role DocPerm** on `DA Attendance Punch` (`create` + `read` for DA / Supervisor / Executive; admins have write/delete). Row visibility on lists uses **User Permissions** via `frappe.get_list`. Handlers do **not** use `require_roles` or ScopeContext. No custom permission hooks.
 

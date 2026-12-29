@@ -19,6 +19,7 @@ from oan_messaging_service.api import queue_sms
 from oan_messaging_service.sms import clean_mobile
 
 from da_services.da_services.doctype.da_gathering.da_gathering import CANCELLED, COMPLETED, PLANNED
+from da_services.services import geo
 from da_services.services.utils import is_schedule_past, user_full_names
 
 FIELDS = [
@@ -345,6 +346,7 @@ def today_items(date=None) -> list[dict]:
 		order_by="scheduled_date asc, scheduled_time asc",
 		limit=500,
 	)
+	kebele_names = geo.display_names("DA Kebele", {r.kebele for r in rows})
 	items = []
 	for r in rows:
 		planner = _planner_fields(r)
@@ -356,7 +358,7 @@ def today_items(date=None) -> list[dict]:
 			status = "Overdue"
 		else:
 			status = "Upcoming"
-		subtitle = r.purpose or r.location_name or r.kebele
+		subtitle = r.purpose or r.location_name or kebele_names.get(r.kebele) or r.kebele
 		items.append(
 			{
 				"kind": "gathering",

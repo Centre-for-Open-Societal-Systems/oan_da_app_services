@@ -10,7 +10,7 @@ just-planned past slot can still be started. There is no derived “overdue” p
 ## Auth and scope
 
 1. Login via `POST /api/v1/da-services/sso/login` with `username`, `password`,
-   `key`. Send `Authorization: Bearer <access_token>` on every visits call.
+   `key` and the `X-Client` header (an enabled DA Clients row such as `DA Web` or `DA App`, see [api-da-screens.md §1.2](api-da-screens.md#12-login)). Send `Authorization: Bearer <access_token>` on every visits call.
    Visits do not require `X-CSRF-Token` (native DocTypes, not staff registry).
 2. `oan_auth_service` verifies the Bearer token and sets the session user.
 3. **Access and row visibility** are Frappe DocType Role permissions + User

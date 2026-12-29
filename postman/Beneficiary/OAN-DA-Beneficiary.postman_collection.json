@@ -106,6 +106,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "X-Client",
+                "value": "DA Web"
               }
             ],
             "url": "{{base_url}}/api/v1/da-services/sso/login",
