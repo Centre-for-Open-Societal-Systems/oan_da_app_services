@@ -12,6 +12,7 @@
   "is_active",
   "sort_order",
   "is_development_agent",
+  "auto_approve_profile_changes",
   "sec_sync",
   "value_id",
   "col_break_2",
@@ -66,6 +67,15 @@
    "label": "Is Development Agent"
   },
   {
+   "default": "0",
+   "description": "Tick for the positions whose holders' own profile changes are approved on submit. Set in Desk; the Master Data sync never changes it.",
+   "fieldname": "auto_approve_profile_changes",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Auto Approve Profile Changes"
+  },
+  {
    "fieldname": "sec_sync",
    "fieldtype": "Section Break",
    "label": "Sync"
@@ -89,7 +99,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-29 16:00:00.000000",
+ "modified": "2026-12-29 23:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Master",
  "name": "DA Position",

@@ -44,6 +44,7 @@ sequenceDiagram
     DA->>MD: POST /geo/get_all_geo_levels, /geo/get_geo_level_values (location only)
     DA->>Reg: POST /register-data/search_in_a_register
     Note over DA: Inserts DA Profile Change Request (Pending) with change_items
+    Note over DA,Reg: Own profile + flagged DA Position: synced with the caller's token and saved Approved
   else Profile change decided (Desk Approvals / Workflow)
     Note over DA: Approve → Approved; Reject → Rejected. No registry write on decide
   else The request is opened again, or the DA's profile is viewed (once a minute per request)
@@ -67,7 +68,7 @@ Prefix: `/api/v1/da-services`
 | `GET /profile/my_profile` | The signed-in DA's own record, keyed by `User.username` (that field holds the DA-ID; IAM may send it lower-cased). That is the only registry call of this route: the record comes with its education records and family members, the photo's link is on the record, the person the DA reports to is their DA-ID only, and no document link is asked for (`GET /profile/documents/{document_id}` gives one when the DA opens a certificate). A `DA-…` username is searched by DA-ID; anything else is treated as a registry record id. 404 when the User has no username or the registry does not know it. The answer is `profile`, `pending_requests` and `validation`; what a DA may ask to change is not part of it |
 | `GET /profile/agents/{da_id}` (Supervisor, Administrator) | The DA's record (one `get_tab_records` once the DA-ID's record id is known), plus the read-back of the DA's `Approved` changes with `registry_sync_state = Accepted` and pending registry approval, each asked about at most once a minute (`last_checked_at`). No Master Data call and no second DA lookup: `reports_to_name` and `reports_to_position` come from the DA Hierarchy node of the user bound to that DA-ID |
 | `POST /profile/uploads` | multipart `file` → DA Registry `documents/upload_documents` (+ optional `get_documents` for URL). Returns `{document_id, file_name, url?}`. Does **not** attach the file to the DA record |
-| `POST /profile/change-requests` | One or more sections per request. Preferred JSON `{changes: [{section, action, changes[{property, old, new}]}], reason?, client_op_id?, user_id}`. **`user_id` required** (Frappe User.name of the DA — never session fallback); `da_id` is DocType `fetch_from: user.username`. Legacy single-section body (`section` + `action` + flat property `changes`) still wraps into one group. FE supplies `old`/`new`; BE does **not** `get_da` and does not re-check Woreda on submit (DocPerm / User Permissions / Workflow). Per-group `action`: `update` (Contact / Qualifications / Identity — PCR scalars only), `add`/`update`/`delete` (Education / Family / Certificates), `set`/`delete` (Photo). Location / `reports_to` rejected. Certificate/photo `new` carries `document_id` from `/profile/uploads`. Inserts one `DA Profile Change Request` with `user`, fetched `da_id`, and child `change_items` (each row holds `section` + `action`). Status starts `Pending`. Success `data` echoes `{name, da_id, status, reason, client_op_id?, changes: [{section, action, changes}]}` |
+| `POST /profile/change-requests` | One or more sections per request. Preferred JSON `{changes: [{section, action, changes[{property, old, new}]}], reason?, client_op_id?, user_id}`. **`user_id` required** (Frappe User.name of the DA — never session fallback); `da_id` is DocType `fetch_from: user.username`. Legacy single-section body (`section` + `action` + flat property `changes`) still wraps into one group. FE supplies `old`/`new`; BE does **not** `get_da` (except for auto-approval) and does not re-check Woreda on submit (DocPerm / User Permissions / Workflow). Per-group `action`: `update` (Contact / Qualifications / Identity — PCR scalars only), `add`/`update`/`delete` (Education / Family / Certificates), `set`/`delete` (Photo). Location / `reports_to` rejected. Certificate/photo `new` carries `document_id` from `/profile/uploads`. Inserts one `DA Profile Change Request` with `user`, fetched `da_id`, and child `change_items` (each row holds `section` + `action`). Status starts `Pending`, or is returned `Approved` when auto-approved (see [Auto-approval](#auto-approval)). Success `data` echoes `{name, da_id, status, reason, client_op_id?, changes: [{section, action, changes}]}` |
 | `GET /profile/change-requests?status=&user_id=&mine=&limit=&start=` | DA Services only (DocPerm + User Permissions on `user`). Filters: `status` (Pending / Approved / Rejected / Cancelled; one or comma-separated), `user_id` (Frappe User.name of the DA), `mine`, `limit`, `start`. Rows carry `user`, `da_id`, grouped `changes` (FE shape), `registry_sync_state` |
 | Site Workflow / Approvals | Status moves on Desk / Approvals (`Approve` → `Approved`; `Reject` → `Rejected`). On Approve, one registry `create_change_request` runs **per distinct PCR section** (same PCR name as reference) **before** `Approved` is saved (approver Bearer + CSRF from the request; reuse `document_id`; no re-upload). All section pushes must accept; failure keeps `Pending`. `registry_reference` stores comma-separated change-request ids. HTTP decide / cancel / retry / close / bulk-decide / sync-local are removed |
 | `GET /documents/{document_id}?registry=da` | Common pluggable document link (`get_documents`). ``registry`` query param is **required** (no default). Supported: `da` (DA Registry) and `da-services` (Garage via **DA Storage Settings**, e.g. broadcast evidence child row name). Unknown / missing registry fails closed |
@@ -123,7 +124,7 @@ Register / tab / timeout come from Desk **DA Services Settings**; document bucke
 
 1. **Upload (certificates / photo only).** `POST /profile/uploads` stores the file in the registry document store and returns `document_id` (+ optional URL). Nothing is attached to the DA record yet.
 2. **Request.** Caller always sends `user_id` (Frappe User.name of the DA whose profile changes — the DA sends their own User; an officer sends that DA's User). Preferred body: top-level `changes: [{section, action, changes[{property, old, new}]}]`. Legacy single-section (`section` + `action` + flat property `changes`) still wraps into one group. BE validates shape/format of `new` only (no registry read to derive `old`). The row stores `user`, fetched `da_id`, and child `DA Profile Change Item` rows (`section` + `action` per row). Multiple open PCRs may target the same property.
-3. **Pending.** Status starts `Pending`. Workflow / Approvals moves it to `Approved` or `Rejected`. Nobody decides a request they sent.
+3. **Pending.** Status starts `Pending`. Workflow / Approvals moves it to `Approved` or `Rejected`. Nobody decides a request they sent. A request eligible for [auto-approval](#auto-approval) skips this step.
 4. **Approve.** On PCR `before_save` (Pending→Approved), one `create_change_request` runs **per distinct section** (registry still accepts one section per call; same PCR name as reference). All must accept → `Approved` + `registry_sync_state=Accepted` + comma-separated `registry_reference`. Any failure → status stays `Pending`, Error Log entry, user message “Unable to save. Please try again.” (partial registry success is possible if an earlier section push already accepted). Bulk Approve applies each document through the same lifecycle (per-doc savepoint); FE derives mixed outcomes from `summary.succeeded` / `summary.failed`. If the live registry already matches every section (`already_applied`), mark `Accepted` + `applied_at` and do not invent a fake `registry_reference`.
 5. **Read-back.** When a row already has `registry_sync_state = Accepted` and a `registry_reference`, each comma-separated id is polled (`approval_status`) when the DA's profile is viewed by an officer (at most once a minute per request: `last_checked_at`). `applied_at` is set only when **all** refs are Approved; any Rejected refuses. Status remains `Approved`. Rows with `applied_at` set (including already-applied) are not polled.
 
@@ -137,7 +138,20 @@ Fresh document links: `GET /documents/{document_id}?registry=da` (DA Registry) o
 
 Multiple open PCRs may target the same property (`Pending`, or `Approved` until `applied_at`). The registry may still refuse a second pending change for the same DA + section; Approve then keeps the PCR `Pending` with “Unable to save…”. Every step is in the audit log (`profile_change_requested`, `profile_change_decided`, `profile_change_registry_result`, `profile_change_cancelled`), and the DA is told what really happened.
 
-`POST /profile/change-requests` does **not** call registry `get_da`: FE supplies `old`/`new` and required `user_id`; `da_id` is DocType `fetch_from`. Create/list scope is DocPerm + User Permissions; Approve / Reject / Cancel are Desk Workflow / Approvals only.
+`POST /profile/change-requests` does **not** call registry `get_da` unless the request is auto-approved: FE supplies `old`/`new` and required `user_id`; `da_id` is DocType `fetch_from`. Create/list scope is DocPerm + User Permissions; Approve / Reject / Cancel are Desk Workflow / Approvals only, apart from auto-approval.
+
+### Auto-approval
+
+A new `Pending` request is approved during its insert (PCR `after_insert`) when both hold:
+
+- The caller changes their own profile (`owner == user`).
+- The user's Active `DA Hierarchy` node has a `designation` whose `DA Position` is active and has **Auto Approve Profile Changes** (`auto_approve_profile_changes`) ticked.
+
+Frappe roles do not decide this. Every other request stays `Pending` and follows the Workflow.
+
+The approval is the same Pending→Approved save, so the same registry sync runs, with the **submitter's** Bearer + CSRF. Only that internal save skips the Workflow transition check. On success `POST /profile/change-requests` returns `status: Approved`; no Workflow Action is opened and the "requested" and "waits for your approval" notifications are not sent. On a sync failure the create is rolled back and the 400 message says the change was not saved.
+
+Prerequisites: the user has an Active `DA Hierarchy` node with a designation and a `User.username` linked to a DA Registry record; the DA Registry accepts `create_change_request` with that user's own token; and the user's role may create and save a PCR (OAN Administrator, Executive and Communications Officer can).
 
 ### Fields (`services/profile_fields.py`) — PCR-submittable scalars
 
@@ -212,6 +226,7 @@ This change needs these steps on each environment, and the UI change that resolv
 4. Deploy APISIX from this repo (`apisix/adc.yaml` / `apisix/k8s/templates/apisix-route.yaml`): include `POST /profile/uploads` and `GET/POST /profile/change-requests` (plus legacy `GET …/file` and `GET /profile/certificates`).
 5. Ensure an **active Desk Workflow** on `DA Profile Change Request` with state field `status`, states `Pending` / `Approved` / `Rejected` / `Cancelled`, and transitions **Approve** / **Reject** / **Cancel** from `Pending` for **OAN Administrator** (Cancel may also be allowed for the submitter’s role if product wants owner cancel). Without it, Approvals lists no PCR rows and `POST /approvals/action` cannot decide. Workflow is site data, not shipped as an app fixture.
 6. Confirm DA Users bind the registry DA-ID in **User.username** (own-profile and PCR `user_id` → username resolution).
+7. After `bench migrate`, tick **Auto Approve Profile Changes** in Desk on the Executive, Communications Officer and Admin `DA Position` rows. Nothing is auto-approved until a position is ticked. The Master Data sync leaves this flag alone.
 
 ## Roles
 
@@ -222,6 +237,8 @@ This change needs these steps on each environment, and the UI change that resolv
 | OAN Administrator | OAN Administrator | role, no scope | Data Editor (the only token that creates a change request), Intake Officer (import), Integration Manager (exceptions) |
 
 Roles added by hand in DA Services are reset at the user's next IAM sign-in; they must come from Keycloak.
+
+Auto-approval sends the submitter's own token, so each user of a flagged position also needs a DA Registry role that may create a change request.
 
 ## Errors
 

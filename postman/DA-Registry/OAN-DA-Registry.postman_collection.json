@@ -752,7 +752,7 @@
                 "change-requests"
               ]
             },
-            "description": "FE-owned grouped changes (Contact + optional other sections). Requires user_id (DA User.name from 1.1). Creates one Pending PCR with child section/action rows. Decide via Desk Workflow / Approvals. No registry get_da on submit. Approve pushes each distinct section to the registry before Approved is saved.",
+            "description": "FE-owned grouped changes (Contact + optional other sections). Requires user_id (DA User.name from 1.1). Creates one PCR with child section/action rows, Pending unless auto-approved. Decide via Desk Workflow / Approvals. No registry get_da on submit unless auto-approved. Approve pushes each distinct section to the registry before Approved is saved. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"section\": \"Contact\",\n      \"action\": \"update\",\n      \"changes\": [\n        { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" },\n        { \"property\": \"email\", \"old\": null, \"new\": \"{{new_email}}\" }\n      ]\n    }\n  ]\n}",
@@ -789,8 +789,8 @@
                   "    pm.collectionVariables.set(\"my_change_request_id\", body.name);",
                   "}",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test(\"Starts Pending with changes\", function () {",
-                  "        pm.expect(body.status).to.eql(\"Pending\");",
+                  "    pm.test(\"Pending, or Approved when auto-approved, with changes\", function () {",
+                  "        pm.expect(body.status).to.be.oneOf([\"Pending\", \"Approved\"]);",
                   "        pm.expect(body.action).to.eql(\"update\");",
                   "        pm.expect(body.changes).to.be.an(\"array\").that.is.not.empty;",
                   "    });",
@@ -1635,7 +1635,7 @@
                 "change-requests"
               ]
             },
-            "description": "A Supervisor names the DA (user_id = Frappe User.name). Creates a Pending change request with change_items; decide via Approvals / Workflow. The DA is told.",
+            "description": "A Supervisor names the DA (user_id = Frappe User.name). Creates a Pending change request with change_items; decide via Approvals / Workflow. The DA is told. A request for another user always stays Pending, even when the caller's DA Position has Auto Approve Profile Changes ticked.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Contact\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"telegram\", \"old\": null, \"new\": \"{{new_telegram}}\" }\n  ]\n}",
@@ -1982,7 +1982,7 @@
     },
     {
       "name": "4. Request & Update: education records, certificates, family members, photo",
-      "description": "FE-owned PCR: section + action + changes[{property,old,new}]. Upload files via POST /profile/uploads first (document_id in new). Registry sync runs on Approve (before Approved is saved).",
+      "description": "FE-owned PCR: section + action + changes[{property,old,new}]. Upload files via POST /profile/uploads first (document_id in new). Registry sync runs on Approve (before Approved is saved). An own-profile request from a user whose DA Position has Auto Approve Profile Changes ticked is synced and returned Approved on submit.",
       "item": [
         {
           "name": "4.1 Read the DA's lists (saves record_id, member_id, document_id)",
@@ -2095,7 +2095,7 @@
                 "change-requests"
               ]
             },
-            "description": "POST /profile/change-requests FE-owned: section Education records, action update, property record:<id>.",
+            "description": "POST /profile/change-requests FE-owned: section Education records, action update, property record:<id>. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:{{record_id}}\",\n      \"old\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{old_passout_year}} },\n      \"new\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{new_passout_year}} }\n    }\n  ]\n}",
@@ -2126,7 +2126,7 @@
                   "});",
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    pm.test('Pending, or Approved when auto-approved', function () { pm.expect(d.status).to.be.oneOf(['Pending', 'Approved']); });",
                   "    if (d.name) {",
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
@@ -2174,7 +2174,7 @@
                 "change-requests"
               ]
             },
-            "description": "section Education records, action add, property record:new.",
+            "description": "section Education records, action add, property record:new. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:new\",\n      \"old\": null,\n      \"new\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{new_passout_year}} }\n    }\n  ]\n}",
@@ -2205,7 +2205,7 @@
                   "});",
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    pm.test('Pending, or Approved when auto-approved', function () { pm.expect(d.status).to.be.oneOf(['Pending', 'Approved']); });",
                   "    if (d.name) {",
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
@@ -2253,7 +2253,7 @@
                 "change-requests"
               ]
             },
-            "description": "section Education records, action delete, property record:<id>; new is null.",
+            "description": "section Education records, action delete, property record:<id>; new is null. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Education records\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"record:{{record_id}}\",\n      \"old\": { \"education_level\": \"{{education_level}}\", \"passout_year\": {{old_passout_year}} },\n      \"new\": null\n    }\n  ]\n}",
@@ -2284,7 +2284,7 @@
                   "});",
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    pm.test('Pending, or Approved when auto-approved', function () { pm.expect(d.status).to.be.oneOf(['Pending', 'Approved']); });",
                   "    if (d.name) {",
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        pm.collectionVariables.set('my_change_request_id', d.name);",
@@ -2455,7 +2455,7 @@
                 "change-requests"
               ]
             },
-            "description": "Certificates add with document_id from 4.6a. No multipart on this route.",
+            "description": "Certificates add with document_id from 4.6a. No multipart on this route. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Certificates\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"certificates:{{record_id}}\",\n      \"old\": null,\n      \"new\": {\n        \"record_id\": \"{{record_id}}\",\n        \"title\": \"Certificate of training\",\n        \"issuer\": \"MoA\",\n        \"document_id\": \"{{upload_document_id}}\",\n        \"url\": \"{{upload_document_url}}\",\n        \"file_name\": \"{{upload_file_name}}\"\n      }\n    }\n  ]\n}",
@@ -2526,7 +2526,7 @@
                 "change-requests"
               ]
             },
-            "description": "section Certificates, action delete. FE supplies old.document_id; new null.",
+            "description": "section Certificates, action delete. FE supplies old.document_id; new null. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Certificates\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"certificates:{{record_id}}\",\n      \"old\": { \"document_id\": \"{{document_id}}\" },\n      \"new\": null\n    }\n  ]\n}",
@@ -2557,7 +2557,7 @@
                   "});",
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    pm.test('Pending, or Approved when auto-approved', function () { pm.expect(d.status).to.be.oneOf(['Pending', 'Approved']); });",
                   "    if (d.name) {",
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
@@ -2605,7 +2605,7 @@
                 "change-requests"
               ]
             },
-            "description": "section Family members, action add, property family:new.",
+            "description": "section Family members, action add, property family:new. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Family members\",\n  \"action\": \"add\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"family:new\",\n      \"old\": null,\n      \"new\": { \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\", \"date_of_birth\": null }\n    }\n  ]\n}",
@@ -2636,7 +2636,7 @@
                   "});",
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    pm.test('Pending, or Approved when auto-approved', function () { pm.expect(d.status).to.be.oneOf(['Pending', 'Approved']); });",
                   "    if (d.name) {",
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
@@ -2684,7 +2684,7 @@
                 "change-requests"
               ]
             },
-            "description": "section Family members, action update, property family; both old and new carry the same record_id (member id from 4.1).",
+            "description": "section Family members, action update, property family; both old and new carry the same record_id (member id from 4.1). Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Family members\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"family\",\n      \"old\": { \"record_id\": \"{{member_id}}\", \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\", \"date_of_birth\": null },\n      \"new\": { \"record_id\": \"{{member_id}}\", \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\", \"date_of_birth\": null }\n    }\n  ]\n}",
@@ -2755,7 +2755,7 @@
                 "change-requests"
               ]
             },
-            "description": "section Family members, action delete, property family; old carries record_id; new is null.",
+            "description": "section Family members, action delete, property family; old carries record_id; new is null. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Family members\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"family\",\n      \"old\": { \"record_id\": \"{{member_id}}\", \"name\": \"{{member_name}}\", \"relationship\": \"{{member_relationship}}\" },\n      \"new\": null\n    }\n  ]\n}",
@@ -2887,7 +2887,7 @@
                 "change-requests"
               ]
             },
-            "description": "Photo action set with document_id from upload. No multipart on change-requests.",
+            "description": "Photo action set with document_id from upload. No multipart on change-requests. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Photo\",\n  \"action\": \"set\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    {\n      \"property\": \"photo\",\n      \"old\": null,\n      \"new\": {\n        \"document_id\": \"{{upload_document_id}}\",\n        \"url\": \"{{upload_document_url}}\",\n        \"file_name\": \"{{upload_file_name}}\"\n      }\n    }\n  ]\n}",
@@ -2958,7 +2958,7 @@
                 "change-requests"
               ]
             },
-            "description": "section Photo, action delete. FE old has current document_id; new null.",
+            "description": "section Photo, action delete. FE old has current document_id; new null. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Photo\",\n  \"action\": \"delete\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"photo\", \"old\": { \"document_id\": \"{{photo_document_id}}\" }, \"new\": null }\n  ]\n}",
@@ -2989,7 +2989,7 @@
                   "});",
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    pm.test('Pending, or Approved when auto-approved', function () { pm.expect(d.status).to.be.oneOf(['Pending', 'Approved']); });",
                   "    if (d.name) {",
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        if (pm.environment.name) pm.environment.set('change_request_id', d.name);",
@@ -3037,7 +3037,7 @@
                 "change-requests"
               ]
             },
-            "description": "Qualifications update specialisation (PCR-editable). reports_to / Location are assignment-owned, not accepted here. FE-owned old/new; no registry get_da on submit.",
+            "description": "Qualifications update specialisation (PCR-editable). reports_to / Location are assignment-owned, not accepted here. FE-owned old/new; no registry get_da on submit. A request for another user always stays Pending, even when the caller's DA Position has Auto Approve Profile Changes ticked.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Qualifications\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"specialisation\", \"old\": \"{{specialisation}}\", \"new\": \"{{new_specialisation}}\" }\n  ]\n}",
@@ -3118,7 +3118,7 @@
                 "change-requests"
               ]
             },
-            "description": "Identity update marital_status (PCR-editable scalar). FE-owned old/new; sync on Approve.",
+            "description": "Identity update marital_status (PCR-editable scalar). FE-owned old/new; sync on Approve. Auto-approval: when user_id is the caller and the caller's Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes ticked, the change is synced to the DA Registry with the caller's Bearer + CSRF and returned Approved; a failed sync returns 400 and saves nothing.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"section\": \"Identity\",\n  \"action\": \"update\",\n  \"reason\": \"{{change_reason}}\",\n  \"client_op_id\": \"{{client_op_id}}\",\n  \"changes\": [\n    { \"property\": \"marital_status\", \"old\": \"{{marital_status}}\", \"new\": \"{{new_marital_status}}\" }\n  ]\n}",
@@ -3149,7 +3149,7 @@
                   "});",
                   "const d = (pm.response.json() || {}).data || {};",
                   "if (pm.response.code === 201 || pm.response.code === 200) {",
-                  "    pm.test('Starts Pending', function () { pm.expect(d.status).to.eql('Pending'); });",
+                  "    pm.test('Pending, or Approved when auto-approved', function () { pm.expect(d.status).to.be.oneOf(['Pending', 'Approved']); });",
                   "    if (d.name) {",
                   "        pm.collectionVariables.set('change_request_id', d.name);",
                   "        pm.collectionVariables.set('my_change_request_id', d.name);",
@@ -3461,7 +3461,7 @@
     },
     {
       "name": "5. E2E Approve sync (Approvals + registry)",
-      "description": "Run folder 0 as an approver (OAN Administrator) with staff SSO so Bearer + CSRF are set. Prefer a Pending PCR from 1.3 / 2.8 / 4.x (reference_name saved). Approve syncs to the DA Registry before Approved; failure keeps Pending.",
+      "description": "Run folder 0 as an approver (OAN Administrator) with staff SSO so Bearer + CSRF are set. Prefer a Pending PCR from 1.3 / 2.8 / 4.x (reference_name saved). Approve syncs to the DA Registry before Approved; failure keeps Pending. Auto-approved PCRs are already Approved and do not appear in the approval queue.",
       "item": [
         {
           "name": "5.1 List open PCR approvals",

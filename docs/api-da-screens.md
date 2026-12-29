@@ -573,8 +573,8 @@ Taken), message}`, request `{type, from, to, reason, coverage}` (working days co
 | Header, stats, learning summary | `GET /profile/my_profile` | Registry projection + ours (certificates, kebeles) + Agrilearn mirror |
 | Photo, Education & Professional records (certificates), family members | `GET /profile/my_profile` (`photo`, `qualifications[]` with the `name` and `document_id` of each certificate, `family_members[]`); the link to a certificate, when the DA opens it: `GET /profile/documents/{document_id}` | DA Registry (#66) |
 | Upload certificate / photo file | `POST /profile/uploads` multipart `file` → `{document_id, file_name, url?}` (DA Registry document store; not attached to the DA yet) | DA Registry |
-| Change photo, education records, certificates, family members | `POST /profile/change-requests` JSON `{changes: [{section, action, changes[{property,old,new}]}], reason?, user_id}` (`user_id` required; multiple sections allowed). Family update/delete: `property: family` + `record_id` in old/new. Cert/photo: put `document_id` from `/profile/uploads` in `new`. → `Pending` → Desk Workflow/Approvals. Preview: `GET /profile/documents/{document_id}`. Pending/verified list: `GET /profile/certificates` | ours: DA Profile Change Request, DA Certificate |
-| Edit profile (Contact: mobile/telegram/email; Qualifications: specialisation; Identity: marital_status) | Same `POST /profile/change-requests` with required `user_id` (DA User.name), grouped `changes[{section, action, changes}]` (legacy single-section body still wraps). Multiple open PCRs may target the same field. → `Pending` → Desk Workflow/Approvals. Approve pushes **each** distinct section to the registry **before** `Approved` (`docs/da-registry-integration.md`). Location / reports_to not editable here (assignments). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
+| Change photo, education records, certificates, family members | `POST /profile/change-requests` JSON `{changes: [{section, action, changes[{property,old,new}]}], reason?, user_id}` (`user_id` required; multiple sections allowed). Family update/delete: `property: family` + `record_id` in old/new. Cert/photo: put `document_id` from `/profile/uploads` in `new`. → `Pending` → Desk Workflow/Approvals, or `Approved` at once when auto-approved (below). Preview: `GET /profile/documents/{document_id}`. Pending/verified list: `GET /profile/certificates` | ours: DA Profile Change Request, DA Certificate |
+| Edit profile (Contact: mobile/telegram/email; Qualifications: specialisation; Identity: marital_status) | Same `POST /profile/change-requests` with required `user_id` (DA User.name), grouped `changes[{section, action, changes}]` (legacy single-section body still wraps). Multiple open PCRs may target the same field. → `Pending` → Desk Workflow/Approvals, or `Approved` at once when auto-approved (below). Approve pushes **each** distinct section to the registry **before** `Approved` (`docs/da-registry-integration.md`). Location / reports_to not editable here (assignments). List: `?status=&user_id=&mine=&limit=&start=` | ours: DA Profile Change Request + DA Profile Change Item |
 | Open a registry file by document_id | `GET /documents/{document_id}?registry=da` (common; `registry` required); or `GET /profile/documents/{document_id}` (DA-owned) | DA Registry `get_documents` |
 | Open DA Services Garage evidence (e.g. broadcast) | `GET /documents/{document_id}?registry=da-services` → `{document_id, url, registry}` short-lived Garage URL. `document_id` is a broadcast evidence id, or a Beneficiary Segment id for its criteria document | ours: DA Broadcast Attachment, Beneficiary Segment + **DA Storage Settings** |
 | Dependents | `GET /profile/dependents`, `POST /profile/dependents {name, relationship, date_of_birth}` → Pending approval | ours: `DA Dependent` (new, §3) |
@@ -586,6 +586,13 @@ Use Desk **Workflow / Approvals** for profile change decisions (`GET /approvals`
 `POST /approvals/action`, `docs/workflow-actions-integration.md`). PCR statuses are
 `Pending` / `Approved` / `Rejected` / `Cancelled` only. HTTP decide / cancel / retry /
 close / bulk-decide / sync-local are removed; Approve syncs to the DA Registry before `Approved` (approver staff Bearer + CSRF).
+
+**Auto-approval.** When the caller changes their own profile (`user_id` is the caller) and their
+Active DA Hierarchy designation is an active DA Position with **Auto Approve Profile Changes**
+ticked, `POST /profile/change-requests` syncs to the DA Registry with the caller's Bearer + CSRF
+and returns `status: Approved`. The screen should read `data.status` to tell the two outcomes apart.
+A failed sync returns 400 saying the change was not saved, and no request is kept. Executive and
+Communications Officer may also submit; a Communications Officer lists only their own requests.
 
 ### Attendance punches
 

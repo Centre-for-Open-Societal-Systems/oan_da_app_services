@@ -157,7 +157,14 @@ learn the outcome. It calls `apply_workflow` for each document too, so it is not
 bulk, or Desk), PCR `before_save` runs registry `create_change_request` **before** status becomes
 `Approved`. Sync failure blocks Approved (row stays `Pending`) and appears in bulk `failed`. HTTP
 decide / cancel / retry / close / bulk-decide on `/profile/change-requests/…` remain removed — status
-moves only through this Approvals API (or Desk Workflow).
+moves only through this Approvals API (or Desk Workflow), apart from auto-approval.
+
+Auto-approval: a user's own PCR is approved during its insert when their Active DA Hierarchy
+designation is an active DA Position with **Auto Approve Profile Changes** ticked. That one internal
+save skips the Workflow transition check (guarded by the `auto_approving` doc flag) and runs the same
+`before_save` sync with the submitter's credentials. The request is already `Approved` when Workflow
+Actions are processed, so it never enters the Approvals inbox. A sync failure rolls back the create.
+Every other save keeps normal Workflow validation.
 
 **DA Broadcast:** Site Workflow on `DA Broadcast` with `workflow_state_field = approval_status`,
 states `Pending` / `Approved` / `Rejected`, transitions Approve / Reject from Pending for

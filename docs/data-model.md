@@ -174,11 +174,16 @@ Prefer Desk Workflow / Approvals; registry sync runs in PCR `before_save` on the
 Pending→Approved transition (approver's Bearer + CSRF) and must succeed before the row
 can become Approved.
 
+A user's own request (`owner == user`) is auto-approved on insert when their Active DA Hierarchy
+`designation` is an active **DA Position** with `auto_approve_profile_changes` ticked (set in Desk;
+the Master Data sync leaves it alone). That save uses the submitter's Bearer + CSRF and skips the
+Workflow transition check; a failed sync rolls back the create.
+
 | Field | Type | Notes |
 |---|---|---|
 | `user` | Link User, required, indexed | The DA whose profile changes |
 | `da_id` | Read Only, required, indexed | Fetched from `user.username` |
-| `status` | Select: Pending / Approved / Rejected / Cancelled | Starts `Pending` |
+| `status` | Select: Pending / Approved / Rejected / Cancelled | Starts `Pending` (`Approved` when auto-approved) |
 | `reason` | Long Text | |
 | `section` | Select (Contact … Photo) | Required; one section per request |
 | `action` | Select: add / update / delete / set | Required parent action (Photo uses `set`) |
@@ -879,7 +884,7 @@ as relations to the projection doctypes for readability.
 | Doctype | DA | Supervisor | Executive | Admin | Comms |
 |---|---|---|---|---|---|
 | DA Agent Reference | own row read | Woreda read | Region read | read | – |
-| DA Profile Change Request | create/read own | create/read (scope via User Permissions on `user`); decide via Workflow | read | all (incl. decide) | – |
+| DA Profile Change Request | create/read own | create/read (scope via User Permissions on `user`); decide via Workflow | create/read (scope via User Permissions on `user`); write own | all (incl. decide) | create/read/write own |
 | DA Farmer Link, Visit, Task, Beneficiary | own create/read/write | Woreda read (+ manual link) | Region read | all | – |
 | DA Device Sync Operation / Conflict | own | Woreda read, flagged review | – | all | – |
 | DA Grievance Link | own create/read | Woreda read | Region counts | all | – |

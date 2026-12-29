@@ -14,6 +14,7 @@ from datetime import date
 from unittest.mock import patch
 
 import frappe
+from frappe.model.workflow import WorkflowPermissionError, get_workflow_name
 from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
@@ -25,6 +26,7 @@ from da_services.da_services.doctype.da_profile_change_request.da_profile_change
 	PENDING,
 	REJECTED,
 )
+from da_services.integrations.da_registry.schemas import IntegrationResult
 from da_services.services import constants as C
 from da_services.services import profile as svc
 from da_services.services import profile_fields
@@ -49,9 +51,12 @@ SUP_OTHER = "pcr-sup-other@da.local"  # Supervisor of ET03-W02
 EXEC = "pcr-exec@da.local"  # Executive of ET04
 ADMIN = "pcr-admin@da.local"  # OAN Administrator (decides, never supervises a Woreda)
 SUP_ADMIN = "pcr-supadmin@da.local"  # Supervisor of ET04-W01 who is also an OAN Administrator
-TEST_USERS = (DA1, DA4, SUP, SUP_OTHER, EXEC, ADMIN, SUP_ADMIN)
+COMMS = "pcr-comms@da.local"  # Communications Officer
+TEST_USERS = (DA1, DA4, SUP, SUP_OTHER, EXEC, ADMIN, SUP_ADMIN, COMMS)
 TEST_DAS = ("DA-000001", "DA-000004")  # mock registry fixtures
 PCR = "DA Profile Change Request"
+AUTO_POSITION = "ZZ_PCR_AUTO_APPROVE"
+AUTO_WORKFLOW = "ZZTest PCR Approval"
 
 
 def _chg(prop, old, new):
@@ -89,6 +94,7 @@ def _clean():
 	requests = frappe.get_all(PCR, filters={"da_id": ("in", TEST_DAS)}, pluck="name")
 	if requests:
 		frappe.db.delete("DA Notification", {"reference_doctype": PCR, "reference_name": ("in", requests)})
+		frappe.db.delete("Workflow Action", {"reference_doctype": PCR, "reference_name": ("in", requests)})
 		for name in frappe.get_all(
 			"File", filters={"attached_to_doctype": PCR, "attached_to_name": ("in", requests)}, pluck="name"
 		):
@@ -451,6 +457,149 @@ class TestProfileChangeRequest(IntegrationTestCase):
 		self.assertEqual(doc.user, DA1)
 		self.assertEqual(doc.da_hierarchy, DA1)
 		self.assertEqual(doc.da_position, "SUPERVISOR")
+
+	# -- auto-approval --------------------------------------------------------------------
+
+	def _position_holder(self, user, *, flagged=1, active=1, da_id="DA-000001"):
+		"""Give ``user`` a hierarchy node on a test DA Position and the DA-ID ``da_id``."""
+		frappe.set_user("Administrator")
+		frappe.reload_doc("DA Master", "doctype", "da_position", force=True)
+		self.addCleanup(self._drop_position_holder, user, da_id)
+		frappe.get_doc(
+			{
+				"doctype": "DA Position",
+				"position_code": AUTO_POSITION,
+				"position_name": "Auto Approve Test",
+				"is_active": active,
+				"auto_approve_profile_changes": flagged,
+			}
+		).insert(ignore_permissions=True)
+		set_username(user, da_id)
+		self._ensure_hierarchy(user, full_name=user.split("@")[0], region="ET04", designation=AUTO_POSITION)
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+
+	def _drop_position_holder(self, user, da_id):
+		frappe.set_user("Administrator")
+		_clean()
+		for child in frappe.get_all("DA Hierarchy", filters={"parent_da_hierarchy": user}, pluck="name"):
+			node = frappe.get_doc("DA Hierarchy", child)
+			node.parent_da_hierarchy = ROOT
+			node.save(ignore_permissions=True)
+		self._delete_node(user)
+		frappe.delete_doc("DA Position", AUTO_POSITION, ignore_permissions=True, force=True)
+		set_username(user, None)
+		set_username({"DA-000001": DA1, "DA-000004": DA4}[da_id], da_id)
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+
+	def _admin_only_workflow(self):
+		"""A PCR Workflow where only an OAN Administrator approves, unless the site has one."""
+		if get_workflow_name(PCR):
+			return
+		created = []
+		for doctype, field, value in (
+			("Workflow State", "workflow_state_name", PENDING),
+			("Workflow State", "workflow_state_name", APPROVED),
+			("Workflow Action Master", "workflow_action_name", "Approve"),
+		):
+			if not frappe.db.exists(doctype, value):
+				frappe.get_doc({"doctype": doctype, field: value}).insert(ignore_permissions=True)
+				created.append((doctype, value))
+
+		def drop():
+			frappe.set_user("Administrator")
+			frappe.delete_doc("Workflow", AUTO_WORKFLOW, ignore_permissions=True, force=True)
+			for doctype, name in created:
+				frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
+			frappe.clear_cache(doctype=PCR)
+			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+
+		self.addCleanup(drop)
+		frappe.get_doc(
+			{
+				"doctype": "Workflow",
+				"workflow_name": AUTO_WORKFLOW,
+				"document_type": PCR,
+				"workflow_state_field": "status",
+				"is_active": 1,
+				"send_email_alert": 0,
+				"states": [
+					{"state": PENDING, "doc_status": "0", "allow_edit": C.ROLE_ADMIN},
+					{"state": APPROVED, "doc_status": "0", "allow_edit": C.ROLE_ADMIN},
+				],
+				"transitions": [
+					{
+						"state": PENDING,
+						"action": "Approve",
+						"next_state": APPROVED,
+						"allowed": C.ROLE_ADMIN,
+						"allow_self_approval": 0,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+		frappe.clear_cache(doctype=PCR)
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+
+	def test_a_flagged_position_auto_approves_its_own_profile_change(self):
+		self._position_holder(EXEC)
+		self._admin_only_workflow()
+		out = self._submit_as(EXEC, **_contact(user_id=EXEC))
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["status"], APPROVED)
+		doc = frappe.get_doc(PCR, out["data"]["name"])
+		self.assertEqual((doc.status, doc.registry_sync_state), (APPROVED, "Accepted"))
+		self.assertEqual(len(MockDARegistryClient.shared().pushed), 1)
+		self.assertFalse(
+			frappe.db.exists("DA Notification", {"reference_doctype": PCR, "reference_name": doc.name})
+		)
+		self.assertFalse(
+			frappe.db.exists(
+				"Workflow Action", {"reference_doctype": PCR, "reference_name": doc.name, "status": "Open"}
+			)
+		)
+		# Outside auto-approval the Workflow still guards the transition.
+		frappe.db.set_value("DA Position", AUTO_POSITION, "auto_approve_profile_changes", 0)
+		pending = self._submit_as(EXEC, **_contact(user_id=EXEC))["data"]["name"]
+		other = frappe.get_doc(PCR, pending)
+		other.status = APPROVED
+		with patch.object(svc, "sync_approved_change"), self.assertRaises(WorkflowPermissionError):
+			other.save()
+		frappe.db.rollback()
+
+	def test_an_unflagged_or_inactive_position_stays_pending(self):
+		self._position_holder(ADMIN, flagged=0)
+		out = self._submit_as(ADMIN, **_contact(user_id=ADMIN))
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["status"], PENDING)
+		frappe.db.set_value("DA Position", AUTO_POSITION, {"auto_approve_profile_changes": 1, "is_active": 0})
+		out = self._submit_as(ADMIN, **_contact(user_id=ADMIN))
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["status"], PENDING)
+		self.assertEqual(MockDARegistryClient.shared().pushed, [])
+
+	def test_a_flagged_user_changing_another_profile_stays_pending(self):
+		self._position_holder(EXEC, da_id="DA-000004")
+		holder = frappe.get_doc("DA Hierarchy", EXEC)
+		holder.is_group = 1
+		holder.save(ignore_permissions=True)
+		child = frappe.get_doc("DA Hierarchy", DA1)
+		child.parent_da_hierarchy = EXEC
+		child.save(ignore_permissions=True)
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+		out = self._submit_as(EXEC, **_contact(user_id=DA1))
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(out["data"]["status"], PENDING)
+		self.assertEqual(MockDARegistryClient.shared().pushed, [])
+
+	def test_a_failed_auto_approval_sync_leaves_no_request(self):
+		_user(COMMS, [C.ROLE_COMMS])
+		self._position_holder(COMMS)
+		refuse = IntegrationResult(accepted=False, message="refused", error_code="REQ-VAL-001")
+		with patch.object(MockDARegistryClient, "push_profile_update", return_value=refuse):
+			out = self._submit_as(COMMS, **_contact(user_id=COMMS))
+		self._error(out, 400)
+		self.assertIn("The change was not saved.", out["message"])
+		self.assertFalse(frappe.db.exists(PCR, {"user": COMMS}))
 
 	# -- Desk Workflow decide (HTTP decide/cancel removed) --------------------------------
 

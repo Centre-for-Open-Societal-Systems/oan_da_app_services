@@ -9,16 +9,22 @@ One request may cover multiple sections.
 A request starts ``Pending`` and moves to ``Approved``, ``Rejected`` or ``Cancelled``
 via the site Workflow / Approvals. Nobody decides a request they sent.
 
-On Pending→Approved (Desk Workflow / Approvals), ``sync_approved_change`` pushes the
-change to the DA Registry **before** the Approved save commits (reuse ``document_id``;
-no re-upload). Failure blocks Approved. When ``registry_sync_state = Accepted``, the
-registry's answer is read back at most once a minute per request when an officer views
-the DA's profile.
+The exception is auto-approval: a user's own request is approved on insert when their
+Active DA Hierarchy designation is an active DA Position with Auto Approve Profile Changes
+ticked. Frappe roles play no part in that decision. The registry sync runs with the
+submitter's credentials, and a failure rolls back the whole create.
+
+On Pending→Approved (Desk Workflow / Approvals / auto-approval), ``sync_approved_change``
+pushes the change to the DA Registry **before** the Approved save commits (reuse
+``document_id``; no re-upload). Failure blocks Approved. When ``registry_sync_state =
+Accepted``, the registry's answer is read back at most once a minute per request when an
+officer views the DA's profile.
 
 Who may do what:
 - Supervisor / Development Agent: send a request (a Supervisor, for a DA of their Woreda).
-- OAN Administrator: approve or reject a request someone else sent.
-- Executive: read requests and DA profiles in their Region.
+- OAN Administrator: send a request, and approve or reject a request someone else sent.
+- Executive: send a request, and read requests and DA profiles in their Region.
+- Communications Officer: send and read their own requests.
 """
 
 from __future__ import annotations
@@ -58,7 +64,37 @@ class RegistrySyncBlocked(frappe.ValidationError):
 
 
 def _approve_blocked_message(doc, exc: Exception | None, code: str | None, reason: str) -> str:
-	"""What the approver is told when Approve is stopped, by cause (the full error is logged)."""
+	"""What the approver is told when Approve is stopped, by cause (the full error is logged).
+
+	On auto-approval the create is rolled back, so the submitter is told the change was not saved.
+	"""
+	if (getattr(doc, "flags", None) or {}).get("auto_approving"):
+		if isinstance(exc, DARegistryUnavailable):
+			return _(
+				"The DA Registry could not be reached, so this change was not saved. "
+				"Please try again in a few minutes."
+			)
+		if isinstance(exc, DARegistryAuthError):
+			return _(
+				"The DA Registry did not accept your session, so this change was not saved. "
+				"Please sign in again and retry."
+			)
+		if isinstance(exc, DARegistryNotConfigured):
+			return _(
+				"The DA Registry connection is not set up, so this change was not saved. "
+				"Please contact your administrator."
+			)
+		if exc is None or code or isinstance(exc, DARegistryError):
+			reason = reason if reason and reason != str(REGISTRY_SYNC_UNABLE) else _("no reason was given")
+			return _("The DA Registry did not accept this change: {0}. The change was not saved.").format(
+				reason.rstrip(".")
+			)
+		if isinstance(exc, frappe.ValidationError) and reason:
+			return _("This change was not saved: {0}").format(reason)
+		return _(
+			"Something went wrong while sending this change to the DA Registry, so it was not "
+			"saved. Please try again; if it keeps failing, contact support."
+		)
 	if isinstance(exc, DARegistryUnavailable):
 		return _(
 			"The DA Registry could not be reached, so this change was not approved. "
@@ -550,11 +586,11 @@ def submit_change_request(
 	client_op_id: str | None = None,
 	user_id: str | None = None,
 ) -> dict:
-	"""Create one Pending PCR from FE-owned grouped ``changes``.
+	"""Create one PCR from FE-owned grouped ``changes``: Pending, or Approved when auto-approved.
 
 	Preferred body: ``changes: [{section, action, changes[{property,old,new}]}]``.
 	Legacy single-section body (top-level ``section`` + ``action`` + flat property
-	``changes``) is wrapped into one group. Does not call the registry (no ``get_da``).
+	``changes``) is wrapped into one group. Calls the registry only for auto-approval.
 	``user_id`` is required (DA User.name). ``da_id`` comes from DocType ``fetch_from``.
 	"""
 	client_op_id, done = _reuse_client_op(client_op_id)
@@ -969,9 +1005,10 @@ def _create_request(
 		entity_name=doc.name,
 		details={"sections": sections, "groups": groups},
 	)
-	label = sections[0].lower() if len(sections) == 1 else _("profile")
-	_tell_da(doc, _("A change to your {0} was requested").format(label))
-	_tell_administrators(doc)
+	if doc.status == PENDING:
+		label = sections[0].lower() if len(sections) == 1 else _("profile")
+		_tell_da(doc, _("A change to your {0} was requested").format(label))
+		_tell_administrators(doc)
 	return serialize_submit(doc)
 
 
@@ -1111,8 +1148,9 @@ def sync_approved_change(
 ) -> None:
 	"""Push this PCR to the DA Registry. Call only on Pending→Approved before save.
 
-	Uses the approving admin's FE Bearer + CSRF: ``credentials`` as passed by
-	POST /approvals/action, else the current request's headers (via ``get_client``).
+	Uses the approving admin's (or, on auto-approval, the submitter's) FE Bearer + CSRF:
+	``credentials`` as passed by POST /approvals/action, else the current request's headers
+	(via ``get_client``).
 	Reuses ``document_id`` already on the request. On failure logs and raises ValidationError
 	(``RegistrySyncBlocked``) saying why, so Approved is not persisted.
 	"""
