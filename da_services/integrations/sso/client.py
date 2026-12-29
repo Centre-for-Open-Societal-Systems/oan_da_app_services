@@ -14,7 +14,7 @@ oan_auth_service in this process, so this server never calls itself.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
@@ -35,6 +35,8 @@ class SSOLoginResult:
 	access_token: str
 	csrf_token: str
 	user: dict
+	# Every cookie the IAM callback set, by name: what a browser would send to log out.
+	cookies: dict = field(default_factory=dict)
 
 
 def _json(response) -> dict:
@@ -73,6 +75,17 @@ def _cookie(cookie_headers: list[str], name: str, prefix: str = "") -> str | Non
 				if value:
 					found = value
 	return found
+
+
+def _cookie_jar(cookie_headers: list[str]) -> dict[str, str]:
+	"""``{name: value}`` of the non-empty cookies in ``Set-Cookie`` headers (the last one wins)."""
+	jar = {}
+	for header in cookie_headers:
+		name, sep, rest = (header or "").strip().partition("=")
+		value = rest.split(";", 1)[0].strip().strip('"')
+		if sep and name and value:
+			jar[name.strip()] = value
+	return jar
 
 
 def _login_form_action(html: str, page_url: str) -> str:
@@ -169,9 +182,12 @@ def sso_login(
 	csrf_token = _cookie(cookies, "X-CSRF-Token", prefix)
 	if not access_token:
 		raise SSOLoginError("IAM callback did not set an access token")
+	callback_cookies = _cookie_jar(cookies)
 	if not csrf_token:
 		raise SSOLoginError("IAM callback did not set a CSRF token")
 
 	# 5. Who am I.
 	user = auth_service.whoami(access_token, revocation_check=revocation_check)
-	return SSOLoginResult(access_token=access_token, csrf_token=csrf_token, user=user)
+	return SSOLoginResult(
+		access_token=access_token, csrf_token=csrf_token, user=user, cookies=callback_cookies
+	)

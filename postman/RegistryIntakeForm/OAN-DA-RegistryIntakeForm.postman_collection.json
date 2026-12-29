@@ -31,6 +31,10 @@
           {
             "key": "Content-Type",
             "value": "application/json"
+          },
+          {
+            "key": "X-Client",
+            "value": "DA Web"
           }
         ],
         "body": {

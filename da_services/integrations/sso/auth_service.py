@@ -57,3 +57,18 @@ def whoami(access_token: str, revocation_check=None) -> dict:
 	if not isinstance(data, dict):
 		raise SSOLoginError("Whoami returned no user")
 	return data
+
+
+def end_login(key: str, cookies: dict[str, str]) -> None:
+	"""Log out of the IAM session of login option ``key`` that ``cookies`` belong to, and end the
+	Keycloak session behind it. Raises what oan_auth_service raises; callers treat it as best effort.
+	"""
+	from oan_auth_service.api import iam_tokens
+	from oan_auth_service.config import settings
+
+	service = settings.iam_service(key)
+	if service is None or not cookies:
+		return
+	_set_cookies, provider_logout_url = iam_tokens.logout(service, cookies)
+	if provider_logout_url:
+		iam_tokens.end_provider_session(provider_logout_url, service)

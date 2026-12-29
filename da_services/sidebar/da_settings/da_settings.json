@@ -100,9 +100,25 @@
    "link_to": "DA Portal Menu Item",
    "link_type": "DocType",
    "type": "Link"
+  },
+  {
+   "added": 0,
+   "hidden": 0,
+   "is_default_module": 0,
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "collapsible": 1,
+   "child": 1,
+   "icon": "monitor-smartphone",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "DA Clients",
+   "link_to": "DA Clients",
+   "link_type": "DocType",
+   "type": "Link"
   }
  ],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Settings",
  "name": "DA Settings",
