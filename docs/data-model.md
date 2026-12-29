@@ -879,7 +879,7 @@ as relations to the projection doctypes for readability.
 | Doctype | DA | Supervisor | Executive | Admin | Comms |
 |---|---|---|---|---|---|
 | DA Agent Reference | own row read | Woreda read | Region read | read | – |
-| DA Profile Change Request | create/read own | create/read (scope via User Permissions on `user`); decide via Workflow | read | all (incl. decide) | – |
+| DA Profile Change Request | create/read own | create/read (scope via User Permissions on `user`); decide via Workflow | create/read | all (incl. decide) | create/read |
 | DA Farmer Link, Visit, Task, Beneficiary | own create/read/write | Woreda read (+ manual link) | Region read | all | – |
 | DA Device Sync Operation / Conflict | own | Woreda read, flagged review | – | all | – |
 | DA Grievance Link | own create/read | Woreda read | Region counts | all | – |

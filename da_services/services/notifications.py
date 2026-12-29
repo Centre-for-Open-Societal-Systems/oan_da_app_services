@@ -233,7 +233,9 @@ APPROVAL_PENDING = "Pending"
 APPROVAL_APPROVED = "Approved"
 APPROVAL_REJECTED = "Rejected"
 # Immediate create-and-send (skip supervisor approval). DA-only creators wait for Approve.
-_PRIVILEGED_BROADCAST_ROLES = frozenset({C.ROLE_SUPERVISOR, C.ROLE_COMMS, C.ROLE_ADMIN, "System Manager"})
+_PRIVILEGED_BROADCAST_ROLES = frozenset(
+	{C.ROLE_SUPERVISOR, C.ROLE_COMMS, C.ROLE_EXECUTIVE, C.ROLE_ADMIN, "System Manager"}
+)
 BROADCAST_FIELDS = [
 	"name",
 	"owner",
@@ -528,7 +530,7 @@ def broadcast(
 
 	Development Agents submit for supervisor approval (``approval_status=Pending``); delivery
 	starts only after Approve and ``POST …/broadcast/<id>/send``. Privileged senders
-	(Comms / Admin / Supervisor / System Manager) create as Approved with ``delivery_status=Queued``;
+	(Comms / Admin / Supervisor / Executive / System Manager) create as Approved with ``delivery_status=Queued``;
 	``after_insert`` then queues ``broadcast_delivery`` jobs.
 
 	Returns {broadcast_id, region, zone, woreda, kebele, recipients, approval_status,

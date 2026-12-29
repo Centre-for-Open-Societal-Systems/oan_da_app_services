@@ -12,9 +12,10 @@ Postman: `postman/Broadcast/`. Approvals: [workflow-actions-integration.md](work
 | Development Agent | Yes → `Pending` | No | Own Approved row |
 | Supervisor | Yes → immediate `Approved` + Queued | Yes (Workflow only) | Respective DA's Approved row (hierarchy boss, else woreda UP) |
 | Communications Officer | Yes → immediate Queued | No | N/A (already queued) |
+| Executive | Yes → immediate Queued | No | N/A (already queued) |
 | OAN Administrator / System Manager | Yes → immediate Queued | No (not on Workflow) | Any Approved row not yet sent |
 
-A user who holds Development Agent **and** a privileged role (Supervisor / Comms / Admin / System Manager) is treated as privileged (create-and-send).
+A user who holds Development Agent **and** a privileged role (Supervisor / Comms / Executive / Admin / System Manager) is treated as privileged (create-and-send).
 
 **Respective Supervisor** for Send: the owner's DA Hierarchy parent (`parent_da_hierarchy`). If the owner has no hierarchy boss, a Supervisor with a User Permission on the broadcast's `woreda` (or the owner's hierarchy woreda).
 
@@ -84,15 +85,17 @@ Owner, respective Supervisor, or Admin / System Manager. Requires `approval_stat
 Adds `approval_status` and `can_send` (caller may Send: Approved && !delivery_status &&
 owner / respective Supervisor / Admin).
 
-## Site Workflow (ops)
+## Site Workflow
 
-Workflow is **site data** (not an app fixture), same as PCR:
+Patch `create_approval_workflows` creates **DA Broadcast Approval**:
 
 - DocType: `DA Broadcast`
 - `workflow_state_field`: `approval_status`
 - States: `Pending`, `Approved`, `Rejected`
 - Transitions from Pending: **Approve** → Approved, **Reject** → Rejected
-- Permitted roles: **Supervisor only** (do **not** add OAN Administrator)
+- A Development Agent's broadcast: **Supervisor only**
+- A broadcast of a Supervisor, OAN Administrator, Communications Officer or Executive: approved on
+  create (`services/workflow_levels.py`).
 - `send_email_alert` can stay off; in-app uses `DA Notification`
 
 Without this Workflow, DA Pending rows exist but do not appear in `/approvals`.

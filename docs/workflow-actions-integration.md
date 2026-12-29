@@ -18,13 +18,36 @@ own rules apply:
 - Frappe's Workflow Action permission query shows a user only the **Open** actions whose permitted roles
   they hold. Administrator sees every action.
 
+## Approval on create (every DA Services DocType)
+
+`services/workflow_levels.py` runs on `after_insert` of every DocType of this app that has an active
+Workflow. It approves the highest level whose role the creator holds and whose **Approve** row has
+**Allow Self Approval**. Untick it on a row to stop that. The level is a normal save, so the
+document's own hooks run, and one that fails refuses the create.
+
+Patch `create_approval_workflows` creates the Workflows of DA Profile Change Request and DA Broadcast
+(`docs/broadcast-integration.md`) on `bench migrate`. A site's earlier Workflow of the same DocType
+is kept, inactive.
+
+## DA Profile Change Request levels
+
+| Role of the person whose profile changes | Approvals |
+| --- | --- |
+| Development Agent | Supervisor, then OAN Administrator |
+| Supervisor | OAN Administrator |
+| OAN Administrator, Executive, Communications Officer | Approved on create |
+
+A Supervisor's request for their DA starts at the OAN Administrator, and an OAN Administrator's
+request for anyone is approved at once. The DA Registry push runs at the last level; one that fails
+on create refuses the request.
+
 ## Request
 
 | Query | Default | Notes |
 | --- | --- | --- |
 | `status` | `Open` | `Open`, `Completed` or `all`. Anything else is `400 VALIDATION_ERROR`. Administrator gets every action of that status. Anyone else gets the Open actions whose permitted roles they hold and, for `Completed` / `all`, the Completed actions they completed themselves (`completed_by` = the caller). |
 | `reference_doctype` | | Multi-select (comma-separated, JSON array or repeated): e.g. `DA Profile Change Request`. |
-| `workflow_state` | | Multi-select: values from each doctype's Workflow (PCR: `Pending`, `Approved`, `Rejected`, `Cancelled`; Broadcast: `Pending`, `Approved`, `Rejected`). |
+| `workflow_state` | | Multi-select: values from each doctype's Workflow (PCR: `Pending`, `Approved by Supervisor`, `Rejected by Supervisor`, `Approved by Admin`, `Rejected by Admin`; Broadcast: `Pending`, `Approved`, `Rejected`). |
 | `limit`, `start` | 50, 0 | `limit` at most 500. |
 
 ## Response
