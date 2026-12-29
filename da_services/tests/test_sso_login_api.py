@@ -139,6 +139,12 @@ class TestSSOLoginClient(IntegrationTestCase):
 		self.assertEqual(status, 403)
 		end.assert_called_once()
 
+	def test_da_app_refuses_a_development_agent_with_an_inactive_node(self):
+		frappe.db.set_value("DA Hierarchy", {"user": DA_USER}, "status", "Inactive")
+		_out, status, _login, end = self._login("DA App", user=DA_USER)
+		self.assertEqual(status, 403)
+		end.assert_called_once()
+
 	def test_a_failed_logout_still_refuses(self):
 		with patch.object(api.frappe, "log_error") as log_error:
 			out, status, _login, _end = self._login(
@@ -158,6 +164,21 @@ class TestSSOLoginClient(IntegrationTestCase):
 		self.assertEqual(status, 403)
 		_out, status, _login, _end = self._login(TEST_CLIENT, user=DA_USER)
 		self.assertIsNone(status)
+
+	def test_client_name_is_trimmed_and_stays_the_header_value(self):
+		doc = frappe.get_doc({"doctype": "DA Clients", "client_name": f"  {TEST_CLIENT} "}).insert(
+			ignore_permissions=True
+		)
+		self.assertEqual(doc.name, TEST_CLIENT)
+		self.assertTrue(frappe.get_meta("DA Clients").get_field("client_name").set_only_once)
+		# Frappe keeps a field-named DocType's field equal to its name, so an edit does not stick
+		doc.client_name = "Renamed Kiosk"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("DA Clients", TEST_CLIENT, "client_name"), TEST_CLIENT)
+		_out, status, _login, _end = self._login(TEST_CLIENT, user=DA_USER)
+		self.assertIsNone(status)
+		_out, status, _login, _end = self._login("Renamed Kiosk", user=DA_USER)
+		self.assertEqual(status, 400)
 
 	def test_unticking_restrict_opens_the_client(self):
 		doc = frappe.get_doc("DA Clients", "DA App")

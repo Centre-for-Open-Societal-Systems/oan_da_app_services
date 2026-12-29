@@ -73,7 +73,6 @@ def after_install():
 
 
 def after_migrate():
-	ensure_default_clients()
 	seed_roles()
 	seed_not_assigned_kebele()
 	seed_portal_menu()

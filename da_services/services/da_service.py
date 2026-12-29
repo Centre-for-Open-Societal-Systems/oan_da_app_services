@@ -450,10 +450,13 @@ def development_agent_positions() -> list[str]:
 
 
 def user_designation(user: str | None) -> str | None:
-	"""The DA Position code on ``user``'s DA Hierarchy node; None with no node or no designation."""
+	"""The DA Position code on ``user``'s DA Hierarchy node; None with no node, an Inactive node
+	(as elsewhere, an Inactive node counts as none) or no designation."""
 	if not user:
 		return None
-	return frappe.db.get_value("DA Hierarchy", {"user": user}, "designation") or None
+	return (
+		frappe.db.get_value("DA Hierarchy", {"user": user, "status": ("!=", INACTIVE)}, "designation") or None
+	)
 
 
 def is_development_agent_user(user: str | None) -> bool:

@@ -18,26 +18,44 @@ DEFAULT_CLIENTS = (
 
 
 class DAClients(Document):
+	def before_naming(self):
+		# The name is taken from client_name before validate runs: trim it first.
+		self.client_name = (self.client_name or "").strip()
+
 	def validate(self):
 		self.client_name = (self.client_name or "").strip()
 
 	def on_update(self):
-		frappe.cache.delete_value(CACHE_KEY)
+		_clear_cache()
 
 	def on_trash(self):
-		frappe.cache.delete_value(CACHE_KEY)
+		_clear_cache()
+
+
+def _clear_cache() -> None:
+	"""Drop the cached clients now and again once the transaction ends.
+
+	A login running during the save may rebuild the cache from the rows as they were before the
+	commit; clearing again after commit (or rollback) makes sure that stale copy does not stay.
+	"""
+	frappe.cache.delete_value(CACHE_KEY)
+	frappe.db.after_commit.add(lambda: frappe.cache.delete_value(CACHE_KEY))
+	frappe.db.after_rollback.add(lambda: frappe.cache.delete_value(CACHE_KEY))
 
 
 def _load_enabled() -> dict[str, dict]:
-	"""Enabled clients by lower-cased name: ``{name, restrict_to_development_agents}``."""
+	"""Enabled clients by lower-cased Client Name: ``{name, restrict_to_development_agents}``."""
 	return {
-		row.name.lower(): {
-			"name": row.name,
+		row.client_name.strip().lower(): {
+			"name": row.client_name.strip(),
 			"restrict_to_development_agents": bool(row.restrict_to_development_agents),
 		}
 		for row in frappe.get_all(
-			DOCTYPE, filters={"enabled": 1}, fields=["name", "restrict_to_development_agents"]
+			DOCTYPE,
+			filters={"enabled": 1},
+			fields=["client_name", "restrict_to_development_agents"],
 		)
+		if row.client_name
 	}
 
 
@@ -50,7 +68,11 @@ def enabled_client(value: str | None) -> dict | None:
 
 
 def ensure_default_clients() -> None:
-	"""Create the DEFAULT_CLIENTS that are missing; existing rows (and admins' edits) are left alone."""
+	"""Create the DEFAULT_CLIENTS that are missing; existing rows (and admins' edits) are left alone.
+
+	Run once, from the patch and from after_install, never on every migrate: a default an admin
+	deleted on purpose must stay deleted.
+	"""
 	for name, restrict, description in DEFAULT_CLIENTS:
 		if frappe.db.exists(DOCTYPE, name):
 			continue

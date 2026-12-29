@@ -15,12 +15,13 @@
  ],
  "fields": [
   {
-   "description": "The value the app sends in the X-Client header, e.g. DA Web or DA App. Matched ignoring case and surrounding spaces.",
+   "description": "The value the app sends in the X-Client header, e.g. DA Web or DA App. Matched ignoring case and surrounding spaces. Cannot be changed after saving: add a new client instead.",
    "fieldname": "client_name",
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Client Name",
    "reqd": 1,
+   "set_only_once": 1,
    "unique": 1
   },
   {
@@ -56,7 +57,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Settings",
  "name": "DA Clients",
