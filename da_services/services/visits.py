@@ -280,11 +280,9 @@ def plan_visit(
 	new_specializations = spec_svc.derive_visit_specializations(visit_type, "")
 	conflict = spec_svc.find_open_visit_conflict(farmer_id, plot_ref, new_specializations)
 	if conflict:
-		where = (
-			_("farmer {0} on plot {1}").format(farmer_id, conflict["plot_ref"])
-			if conflict["plot_ref"]
-			else _("farmer {0}").format(farmer_id)
-		)
+		plot = conflict.get("plot_name") or conflict["plot_ref"]
+		farmer = _("{0} ({1})").format(farmer_name, farmer_id)
+		where = _("farmer {0} on plot {1}").format(farmer, plot) if plot else _("farmer {0}").format(farmer)
 		frappe.throw(
 			_("A {0} visit ({1}) is already open for {2} ({3}).").format(
 				conflict["conflicting_visit_type"],
