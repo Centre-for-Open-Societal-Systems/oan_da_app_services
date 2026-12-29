@@ -158,6 +158,11 @@ doc_events = {
 		"after_insert": "da_services.services.da_registry_assignment_sync.on_user_update",
 		"on_update": "da_services.services.da_registry_assignment_sync.on_user_update",
 	},
+	"*": {
+		# DA Services DocTypes with an active Workflow only: approve the creator's own level
+		# (Approve rows with Allow Self Approval).
+		"after_insert": "da_services.services.workflow_levels.approve_creator_level",
+	},
 }
 
 # Scheduled Tasks

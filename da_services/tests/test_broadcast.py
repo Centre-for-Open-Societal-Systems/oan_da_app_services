@@ -152,7 +152,7 @@ def _post(user, da_id, kebele, woreda, state="Effective"):
 	)
 
 
-SENDERS = (COMMS_NATIONAL, COMMS_W01, SUP, "Administrator", DA_W01, DA_W02, DA_ET03)
+SENDERS = (COMMS_NATIONAL, COMMS_W01, SUP, EXEC, "Administrator", DA_W01, DA_W02, DA_ET03)
 
 
 class TestBroadcast(IntegrationTestCase):
@@ -1216,8 +1216,13 @@ class TestBroadcast(IntegrationTestCase):
 		self.assertEqual(api.broadcast()["status"], "error")
 		self.assertEqual(frappe.response.get("http_status_code"), 403)
 
-	def test_executive_reads_but_does_not_send(self):
+	def test_executive_broadcast_is_queued_without_approval(self):
 		frappe.set_user(EXEC)
-		frappe.form_dict.update({"title": "From Executive"})
-		self.assertEqual(api.broadcast()["status"], "error")
-		self.assertEqual(frappe.response.get("http_status_code"), 403)
+		frappe.form_dict.update({"title": "From Executive", "kebele": KEBELE_W01})
+		out = api.broadcast()
+		self.assertEqual(out["status"], "success", out)
+		self.assertEqual(
+			(out["data"]["approval_status"], out["data"]["delivery_status"]), ("Approved", "Queued")
+		)
+		self._run_jobs(out["data"]["broadcast_id"])
+		self.assertEqual([r.title for r in self._rows(DA_W01)], ["From Executive"])
