@@ -7,7 +7,7 @@ farmers; FE picker is kebele-scoped). Screen map: [api-da-screens.md](api-da-scr
 ## Auth and scope
 
 1. Login via `POST /api/v1/da-services/sso/login` with `username`, `password`,
-   `key`. Send `Authorization: Bearer <access_token>` on every gatherings call.
+   `key` and the `X-Client` header (an enabled DA Clients row such as `DA Web` or `DA App`, see [api-da-screens.md §1.2](api-da-screens.md#12-login)). Send `Authorization: Bearer <access_token>` on every gatherings call.
    Gatherings do not require `X-CSRF-Token` (native DocTypes, not staff registry).
 2. `oan_auth_service` verifies the Bearer token and sets the session user.
 3. **Access and row visibility** are Frappe DocType Role permissions + User

@@ -104,6 +104,17 @@ class TestScheduleBlocking(IntegrationTestCase):
 
 	# -- farmer rules ----------------------------------------------------------------
 
+	def test_conflict_names_the_plot_by_its_name(self):
+		first = self._plan(PLOT_A, plot_name="Plot near the river")
+		with self.assertRaises(spec_svc.VisitSchedulingConflict) as cm:
+			self._plan(PLOT_A, days=2, plot_name="Plot near the river")
+		message = str(cm.exception)
+		self.assertIn(f"for farmer Test Farmer ({self.farmer_id}) on plot Plot near the river", message)
+		self.assertNotIn(PLOT_A, message)
+		self.assertIn(first["name"], message)
+		conflict = spec_svc.find_open_visit_conflict(self.farmer_id, PLOT_A, ["Crop Production"])
+		self.assertEqual((conflict["plot_ref"], conflict["plot_name"]), (PLOT_A, "Plot near the river"))
+
 	def test_first_visit_for_a_farmer_is_allowed(self):
 		result = self._plan()
 		self.assertEqual((result["visit_type"], result["plot_ref"]), ("Crop Survey", PLOT_A))

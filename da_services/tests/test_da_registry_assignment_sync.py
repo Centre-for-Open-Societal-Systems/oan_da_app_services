@@ -266,6 +266,31 @@ class TestUserHook(IntegrationTestCase):
 		self.assertIsNotNone(sync.sync_user_assignments(doc.name, DA_ID, fetch=lambda _id: RECORD)["rbac"])
 		self.assertEqual(frappe.db.get_value(sync.RBAC, manual.name, "active"), 1)
 
+	def test_a_grant_written_with_the_old_note_is_ended_after_the_patch(self):
+		"""Rows the sync wrote before API_NOTE changed are rewritten, then ended like any of its own."""
+		from da_services.patches.v1_0 import rewrite_registry_sync_notes as patch_module
+
+		with patch(FETCH) as _:
+			doc = self._user(da_id=None)
+		frappe.db.set_value("User", doc.name, "da_registry_id", DA_ID)
+		old = frappe.get_doc(
+			{
+				"doctype": sync.RBAC,
+				"user": doc.name,
+				"role": C.ROLE_DA,
+				"active": 1,
+				"region_scope": "ET03",
+				"effective_from": today(),
+				"notes": patch_module.OLD_NOTE,
+			}
+		).insert(ignore_permissions=True)
+
+		patch_module.execute()
+		self.assertEqual(frappe.db.get_value(sync.RBAC, old.name, "notes"), sync.API_NOTE)
+
+		self.assertIsNotNone(sync.sync_user_assignments(doc.name, DA_ID, fetch=lambda _id: RECORD)["rbac"])
+		self.assertEqual(frappe.db.get_value(sync.RBAC, old.name, "active"), 0)
+
 	def test_the_same_record_twice_creates_nothing_new(self):
 		with patch(FETCH, return_value=RECORD):
 			user = self._user().name

@@ -1,0 +1,98 @@
+{
+ "actions": [],
+ "autoname": "field:client_name",
+ "creation": "2026-12-29 12:00:00.000000",
+ "description": "An app that may log in through POST /api/v1/da-services/sso/login. The app names itself in the X-Client request header; a header that matches no enabled row is refused as Unauthorized Application.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "client_name",
+  "enabled",
+  "col_break_1",
+  "restrict_to_development_agents",
+  "sec_description",
+  "description"
+ ],
+ "fields": [
+  {
+   "description": "The value the app sends in the X-Client header, e.g. DA Web or DA App. Matched ignoring case and surrounding spaces. Cannot be changed after saving: add a new client instead.",
+   "fieldname": "client_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Client Name",
+   "reqd": 1,
+   "set_only_once": 1,
+   "unique": 1
+  },
+  {
+   "default": "1",
+   "description": "A disabled client cannot log in.",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "col_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "description": "Only users whose DA Hierarchy designation is an active DA Position with Is Development Agent ticked may log in through this client.",
+   "fieldname": "restrict_to_development_agents",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Restrict to Development Agents"
+  },
+  {
+   "fieldname": "sec_description",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-29 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Settings",
+ "name": "DA Clients",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "OAN Administrator",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "client_name",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "client_name",
+ "track_changes": 1
+}

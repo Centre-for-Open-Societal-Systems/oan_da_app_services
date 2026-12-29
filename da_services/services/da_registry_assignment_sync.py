@@ -53,7 +53,7 @@ from da_services.services import constants as C
 from da_services.services import utils
 from da_services.services.kebele_user_permissions import sync_user_permissions
 
-API_NOTE = "it is created from api"
+API_NOTE = "Kebele Assigned as per Work Location in DA Registry"
 GET_SUBJECT_RECORD = "/register-data/get_subject_record"
 RBAC = "DA RBAC Assignment"
 KEBELE_ASSIGNMENT = "DA Kebele Assignment"

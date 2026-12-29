@@ -9,6 +9,7 @@ import frappe
 from frappe.core.doctype.user import user as user_module
 
 from da_services.da_services.doctype.da_hierarchy.da_hierarchy import set_missing_titles
+from da_services.da_settings.doctype.da_clients.da_clients import ensure_default_clients
 from da_services.integrations.da_registry import client as da_registry
 from da_services.services import constants as C
 from da_services.services.constants import NOT_ASSIGNED_KEBELE
@@ -63,6 +64,7 @@ PORTAL_MENU = (
 
 
 def after_install():
+	ensure_default_clients()
 	seed_roles()
 	seed_not_assigned_kebele()
 	seed_portal_menu()

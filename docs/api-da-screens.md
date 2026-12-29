@@ -59,10 +59,32 @@ disables items in the UI, but the frontend team should know these screens call D
 ### 1.2 Login
 
 The prototype matches `DEMO_ACCOUNTS` in the browser. Real flow:
-`POST /api/v1/da-services/sso/login` with `username`, `password`, `key` (IAM login key) →
+`POST /api/v1/da-services/sso/login` with `username`, `password`, `key` (IAM login key) and the
+`X-Client` header →
 `access_token` (+ `csrf_token` for staff/registry routes) →
 `GET /api/v1/da-services/me` (or auth whoami with `profiles.da_services`).
 Logout clears drafts client-side. Fayda sign-in is not in the prototype.
+
+`X-Client` names the app and is required. Its value must match an **enabled DA Clients** row (Desk →
+DA Settings → DA Clients; case and surrounding spaces are ignored). Every site starts with two rows
+(patch `create_default_da_clients`, also run on install); admins can add, disable or change them
+without a code change:
+
+| DA Clients row | Restrict to Development Agents | Who can log in |
+|----------------|--------------------------------|----------------|
+| `DA Web` (the portal, in any browser, desktop or mobile) | no | anyone the IAM lets in |
+| `DA App` (the mobile app's native build) | yes | only a user whose DA Hierarchy designation is an active DA Position with **Is Development Agent** ticked |
+
+- Missing header, or one that matches no enabled row → 400 `VALIDATION_ERROR` "Unauthorized
+  Application", before Keycloak is called.
+- A restricted client and any other user → 403 `ACCOUNT_NOT_ALLOWED` "This app is for Development
+  Agents only. Please sign in through the web portal.", no tokens; the session the login opened is
+  logged out and the refusal is audited (`sso_login`, denied).
+
+The mobile app sends `DA App` from its native build only (`Platform.OS !== "web"`); its web build and
+the portal send `DA Web`. The header is the app's own claim, not proof: it keeps non-DA users out of the
+official app, it does not stop someone calling the API directly. The gateway's CORS allows `X-Client`
+(`apisix/generate_apisix_config.py`, `EXTRA_CORS_HEADERS`).
 
 Password reset ([password-reset-integration.md](password-reset-integration.md)). Each flow sends an OTP to
 the user's mobile, and the new password is set in Keycloak:

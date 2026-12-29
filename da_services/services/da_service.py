@@ -449,6 +449,22 @@ def development_agent_positions() -> list[str]:
 	return frappe.get_all(POSITION, filters={"is_development_agent": 1, "is_active": 1}, pluck="name")
 
 
+def user_designation(user: str | None) -> str | None:
+	"""The DA Position code on ``user``'s DA Hierarchy node; None with no node, an Inactive node
+	(as elsewhere, an Inactive node counts as none) or no designation."""
+	if not user:
+		return None
+	return (
+		frappe.db.get_value("DA Hierarchy", {"user": user, "status": ("!=", INACTIVE)}, "designation") or None
+	)
+
+
+def is_development_agent_user(user: str | None) -> bool:
+	"""Whether ``user``'s designation is an active DA Position with Is Development Agent ticked."""
+	designation = user_designation(user)
+	return bool(designation) and designation in development_agent_positions()
+
+
 def list_hierarchy_da_geo(
 	*,
 	region: str | list[str] | None = None,

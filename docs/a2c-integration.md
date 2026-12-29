@@ -12,7 +12,7 @@ Use the **service** host (e.g. `a2c-service.development.oanstaging.com`), not th
 
 ## Auth
 
-Sign in with `POST /api/v1/da-services/sso/login` (`username`, `password`, `key` — e.g. `agent`). Forward the same `access_token` as `Authorization: Bearer …`. Local `/api/v1/auth/login` JWTs are rejected by A2C (401).
+Sign in with `POST /api/v1/da-services/sso/login` (`username`, `password`, `key` — e.g. `agent` — and the `X-Client` header (an enabled DA Clients row such as `DA Web` or `DA App`, see [api-da-screens.md §1.2](api-da-screens.md#12-login))). Forward the same `access_token` as `Authorization: Bearer …`. Local `/api/v1/auth/login` JWTs are rejected by A2C (401).
 
 ## Routes
 
