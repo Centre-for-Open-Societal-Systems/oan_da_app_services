@@ -23,6 +23,7 @@ record are not sent back.
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.model.workflow import get_workflow_name
 
 from da_services.integrations.da_registry.client import DARegistryError, get_client
 from da_services.integrations.da_registry.schemas import ProfileUpdate
@@ -156,6 +157,9 @@ class DAKebeleAssignment(Document):
 			# Set where the row is not a user's decision: the DA Registry assignment sync (the row
 			# comes from the registry record), seed_demo and test setup.
 			return
+		if self.flags.registry_pushed == self.kebele:
+			# An OAN Administrator's row is approved, and sent, in a save inside its own insert.
+			return
 		# On insert there is no earlier version, though a db_set in after_insert loads one.
 		before = None if self.flags.in_insert else self.get_doc_before_save()
 		if before and before.state == "Effective" and before.kebele == self.kebele:
@@ -187,6 +191,7 @@ class DAKebeleAssignment(Document):
 			},
 			update_modified=False,
 		)
+		self.flags.registry_pushed = self.kebele
 
 	def _registry_push_failed(self, error: str | None):
 		"""Log the failure and stop the save: the whole save is rolled back."""
@@ -218,13 +223,21 @@ class DAKebeleAssignment(Document):
 			order_by="creation asc",
 			pluck="name",
 		)
+		values = {"state": "Superseded", "superseded_by": self.name}
+		if get_workflow_name("DA Kebele Assignment"):
+			values["workflow_state"] = "Superseded"
+			# A replaced row must not be approved any more.
+			if prior:
+				frappe.db.delete(
+					"Workflow Action",
+					{
+						"reference_doctype": "DA Kebele Assignment",
+						"reference_name": ("in", prior),
+						"status": "Open",
+					},
+				)
 		for name in prior:
-			frappe.db.set_value(
-				"DA Kebele Assignment",
-				name,
-				{"state": "Superseded", "superseded_by": self.name},
-				update_modified=True,
-			)
+			frappe.db.set_value("DA Kebele Assignment", name, values, update_modified=True)
 		if prior:
 			self.db_set("supersedes", prior[-1], update_modified=False)
 		return prior

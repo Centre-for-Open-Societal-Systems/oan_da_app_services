@@ -1,5 +1,7 @@
 """DA Kebele Assignment -> User Permission on DA Kebele (services/kebele_user_permissions.py)."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, nowdate
@@ -47,6 +49,11 @@ def _assign(kebele=KEBELE_A, **values):
 
 class TestKebeleUserPermissions(IntegrationTestCase):
 	def setUp(self):
+		# These rows are made as Administrator, whose assignments a site Workflow approves on create
+		# (test_kebele_assignment_workflow covers that).
+		no_workflow = patch("da_services.services.workflow_levels.get_workflow_name", return_value=None)
+		no_workflow.start()
+		self.addCleanup(no_workflow.stop)
 		frappe.set_user("Administrator")
 		self._clear()
 		if not frappe.db.exists("User", USER):
