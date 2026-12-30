@@ -648,7 +648,6 @@ spec:
 {{- end }}
 {{- end }}
       paths:
-      - /v1/da-services/charts/visits
       - /v1/da-services/health
       methods:
       - GET
@@ -775,6 +774,7 @@ spec:
       - /v1/da-services/attendance-punches/today
       - /v1/da-services/beneficiary-segments
       - /v1/da-services/broadcasts
+      - /v1/da-services/charts/visits
       - /v1/da-services/crop-sown/intake-form
       - /v1/da-services/dashboard/geography-breakdown
       - /v1/da-services/dashboard/summary
