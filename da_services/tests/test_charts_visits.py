@@ -236,7 +236,7 @@ class TestChartsVisits(IntegrationTestCase):
 		self.assertEqual(rows[0]["total"], 6)
 
 	def test_api_returns_raw_list_without_envelope(self):
-		frappe.set_user("Guest")
+		frappe.set_user(_user("charts-viewer@da.local", [C.ROLE_DASHBOARD_VIEWER]))
 		out = charts_api.visits_chart()
 		self.assertIsInstance(out, list)
 		self.assertEqual(len(out), 1)
