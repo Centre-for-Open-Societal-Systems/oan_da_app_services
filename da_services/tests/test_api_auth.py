@@ -14,7 +14,7 @@ from da_services.api.v1 import me as me_api
 from da_services.api.v1 import profile as profile_api
 from da_services.api.v1 import rbac as rbac_api
 from da_services.services import constants as C
-from da_services.tests.fixtures import ensure_geo_masters
+from da_services.tests.fixtures import as_user, ensure_geo_masters
 
 ADMIN = "test-oan-admin@da.local"
 SUP = "test-sup-auth@da.local"
@@ -189,6 +189,39 @@ class TestMe(_Base):
 			frappe.set_user("Administrator")
 			frappe.db.delete("DA Hierarchy", {"user": SUP})
 			frappe.db.set_value("User", SUP, "mobile_no", saved, update_modified=False)
+
+	def test_reports_to_is_the_user_of_the_parent_da_hierarchy_node(self):
+		from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
+
+		def reports_to():
+			with as_user(DA_USER):
+				return me_api.get_me()["data"]["reports_to"]
+
+		def drop_nodes():
+			for user in (DA_USER, SUP):  # the child first
+				frappe.db.delete("DA Hierarchy", {"user": user})
+
+		frappe.set_user("Administrator")
+		ensure_root()
+		drop_nodes()
+		self.addCleanup(drop_nodes)
+		self.addCleanup(frappe.set_user, "Administrator")
+		self.assertIsNone(reports_to())  # no node
+
+		boss = frappe.get_doc(
+			{"doctype": "DA Hierarchy", "user": SUP, "is_group": 1, "mobile_number": "0911223344"}
+		).insert(ignore_permissions=True)
+		node = frappe.get_doc(
+			{"doctype": "DA Hierarchy", "user": DA_USER, "parent_da_hierarchy": ROOT}
+		).insert(ignore_permissions=True)
+		self.assertIsNone(reports_to())  # straight under the root
+
+		node.parent_da_hierarchy = boss.name
+		node.save(ignore_permissions=True)
+		with as_user(SUP):
+			expected = me_api.get_me()["data"]["user"]
+		self.assertEqual(expected["mobile_number"], "0911223344")
+		self.assertEqual(reports_to(), expected)
 
 	def test_designation_and_location_come_from_the_da_hierarchy(self):
 		from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ensure_root
