@@ -1,16 +1,17 @@
-{{- if .Values.iamServices }}
+{{- if or .Values.iamServices .Values.chartsAuth }}
 {{- /*
-Writes iamServices (`OAN IAM Service` rows) into the DB of the site on every install and upgrade, the
+Writes iamServices (`OAN IAM Service` rows) and chartsAuth (the Charts Auth fields of `DA Services
+Settings`) into the DB of the site on every install and upgrade, the
 way the OpenG2P IAM seeds its login_providers table from its values. Nothing goes into site_config.json.
 
-The Secret holds the rows after tpl, so hosts follow global.baseDomain. The Job waits until create-site
+The Secret holds both values after tpl, so hosts follow global.baseDomain. The Job waits until create-site
 has installed da_services, then runs da_services.setup.site_settings.sync. The
 site-config job migrates at the same time, so a failed run is retried: a field added in this release
 exists only once that migrate is done.
 
 The Job reuses the image, service account, security context and sites volume of the frappe subchart.
 */ -}}
-{{- $_ := required "global.baseDomain is required: iamServices builds its hosts from it" .Values.global.baseDomain }}
+{{- $_ := required "global.baseDomain is required: iamServices and chartsAuth build their hosts from it" .Values.global.baseDomain }}
 {{- $frappe := dict "Values" .Values.frappe "Release" .Release "Chart" (dict "Name" "frappe") }}
 {{- $fullname := include "frappe.fullname" $frappe }}
 {{- $job := .Values.siteSettingsJob }}
@@ -24,6 +25,7 @@ metadata:
 type: Opaque
 stringData:
   iam_services.json: {{ tpl (toJson (default list .Values.iamServices)) . | quote }}
+  charts_auth.json: {{ tpl (toJson (default dict .Values.chartsAuth)) . | quote }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -74,6 +76,11 @@ spec:
             secretKeyRef:
               name: {{ $fullname }}-site-settings
               key: iam_services.json
+        - name: OAN_CHARTS_AUTH
+          valueFrom:
+            secretKeyRef:
+              name: {{ $fullname }}-site-settings
+              key: charts_auth.json
         volumeMounts:
         - name: sites-dir
           mountPath: /home/frappe/frappe-bench/sites

@@ -8,6 +8,13 @@
 global:
   baseDomain: development.oanstaging.com
 
+# Chart feeders need a token. The Keycloak client and its charts:read role, and the grant to the
+# oan-reports-central service account, are in oan-helm (charts/openg2p-commons-services).
+chartsAuth:
+  charts_auth_enabled: 1
+  charts_auth_issuer: "https://keycloak.{{ .Values.global.baseDomain }}/realms/staff"
+  charts_auth_audience: da-services-dashboard-api
+
 frappe:
   image:
     # Jenkinsfile ECR_REPO, pushed by "Push image" on develop. The node pulls from ECR with its IAM role

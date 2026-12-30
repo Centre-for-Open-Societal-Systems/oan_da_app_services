@@ -146,6 +146,12 @@ frappe:
 global:
   baseDomain: ""
 
+# Charts Auth fields of DA Services Settings, written by the site-settings Job on every install and upgrade.
+# When enabled, /api/v1/da-services/charts/* needs a staff-realm service-account token with the client role
+# charts:read of charts_auth_audience (docs/charts-visits-integration.md). Values are templates.
+# Empty: the Job leaves the settings as they are. Turning it off again needs charts_auth_enabled: 0, not removal.
+chartsAuth: {}
+
 # `OAN IAM Service` rows (the login options) the site-settings Job writes into the DB on every install and
 # upgrade, matched by `key` (templates/site-settings.yaml, da_services.setup.site_settings.sync). Entries
 # use the DocType's field names; `default_roles` is a list of role names. Values are templates, so hosts

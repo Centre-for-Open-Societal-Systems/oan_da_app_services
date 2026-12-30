@@ -32,6 +32,8 @@ Health stays open: `GET /api/v1/da-services/health` (no token).
 | Charts Auth Issuer | `https://<keycloak>/realms/staff` |
 | Charts Auth Audience | `da-services-dashboard-api` |
 
+Dev sets these three fields from Helm (`chartsAuth` in `helm/environments/dev/oan-da-services.yaml`), so a change made in Desk is overwritten on the next deploy.
+
 Role is fixed as **`charts:read`**. JWKS is `{issuer}/protocol/openid-connect/certs`. Audience may appear as JWT `aud` or Keycloak `azp`; role is read from `resource_access[<audience>].roles`.
 
 ## Filters
