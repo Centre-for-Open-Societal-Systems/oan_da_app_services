@@ -9,7 +9,7 @@ goes to, and none filled is every area. Who sent it and when are Frappe's own ``
 
 A Development Agent submission starts ``Pending`` and waits for Supervisor Approve/Reject
 (Frappe Workflow / Approvals). Delivery starts only after an explicit Send once ``Approved``,
-or immediately for privileged senders (Comms / Admin / Supervisor) who insert as ``Approved``
+or immediately for privileged senders (Comms / Admin / Supervisor / Executive) who insert as ``Approved``
 with ``delivery_status=Queued``.
 
 Rows are history; no role has delete permission.

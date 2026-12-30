@@ -971,7 +971,8 @@ def _create_request(
 	)
 	label = sections[0].lower() if len(sections) == 1 else _("profile")
 	_tell_da(doc, _("A change to your {0} was requested").format(label))
-	_tell_administrators(doc)
+	if doc.status == PENDING:  # else the Workflow approved it on insert (workflow_levels)
+		_tell_administrators(doc)
 	return serialize_submit(doc)
 
 

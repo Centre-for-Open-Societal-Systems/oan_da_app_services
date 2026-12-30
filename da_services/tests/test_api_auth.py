@@ -196,6 +196,7 @@ class TestMe(_Base):
 		frappe.set_user(SUP)
 		d = me_api.get_me()["data"]
 		self.assertIsNone(d["designation"])  # no DA Hierarchy node yet
+		self.assertIsNone(d["designation_code"])
 		self.assertNotIn("location", d)
 		for level in ("country", "region", "zone", "woreda", "kebele"):
 			self.assertIsNone(d[level])
@@ -225,7 +226,8 @@ class TestMe(_Base):
 
 		frappe.set_user(SUP)
 		d = me_api.get_me()["data"]
-		self.assertEqual(d["designation"], "ZZTEST_WOREDA_SUPERVISOR")
+		self.assertEqual(d["designation"], "Woreda Supervisor")
+		self.assertEqual(d["designation_code"], "ZZTEST_WOREDA_SUPERVISOR")
 		self.assertEqual(d["region"], {"id": "ET04", "name": "Oromia"})
 		self.assertEqual(d["zone"], {"id": "ET04-Z01", "name": "West Shewa"})
 		self.assertEqual(d["woreda"], {"id": "ET04-W01", "name": "Bako Tibe"})

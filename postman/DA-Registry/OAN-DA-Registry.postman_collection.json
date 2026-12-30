@@ -635,7 +635,7 @@
                 "me"
               ]
             },
-            "description": "Roles, scope, DA-ID and menu. For a DA, `agent` is the DA's record read from the DA Registry with the user's token. `user.mobile_number`: the number on the user's DA Hierarchy node (from the DA Registry), else the account's own (from IAM); null when neither has one."
+            "description": "Roles, scope, DA-ID and menu. For a DA, `agent` is the DA's record read from the DA Registry with the user's token. `user.mobile_number`: the number on the user's DA Hierarchy node (from the DA Registry), else the account's own (from IAM); null when neither has one. `designation`: the DA Position name of the user's DA Hierarchy node; `designation_code`: its code. Both null without one."
           },
           "event": [
             {
@@ -656,6 +656,9 @@
                   "if (body.user && body.user.id) save('user_id', body.user.id);",
                   "pm.test('user carries mobile_number', function () {",
                   "    pm.expect(body.user || {}).to.have.property('mobile_number');",
+                  "});",
+                  "pm.test('designation name and code', function () {",
+                  "    pm.expect(body).to.include.keys('designation', 'designation_code');",
                   "});"
                 ]
               }
