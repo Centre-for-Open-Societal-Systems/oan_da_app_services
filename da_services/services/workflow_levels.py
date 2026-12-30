@@ -2,8 +2,8 @@
 
 Frappe starts every document in the Workflow's first state, whoever creates it. The levels
 and who may approve their own come from the site Workflow: an Approve transition with
-``allow_self_approval`` whose role the creator holds. Applies to every DocType of this app
-that has an active Workflow.
+``allow_self_approval`` whose role the creator holds. Applies to every DocType of the
+DA Services module that has an active Workflow.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from frappe.model.workflow import (
 	is_transition_condition_satisfied,
 )
 
-APP = "da_services"
+MODULE = "DA Services"
 APPROVE = "Approve"
 
 
@@ -28,10 +28,8 @@ def approve_creator_level(doc, method: str | None = None) -> None:
 	field update and the document's save hooks run. As in ``workflow_actions.apply_action``, the
 	transition's role is the approval right: the creator need not have write permission.
 	"""
-	# Runs on every insert of the site. A module no app owns (a custom one) is not in module_app.
-	if frappe.local.module_app.get(frappe.scrub(doc.meta.module or "")) != APP:
-		return
-	if not get_workflow_name(doc.doctype):
+	# hooks.py runs this on every insert of the site: doc_events cannot name a module.
+	if doc.meta.module != MODULE or not get_workflow_name(doc.doctype):
 		return
 	workflow = get_workflow(doc.doctype)
 	field = workflow.workflow_state_field

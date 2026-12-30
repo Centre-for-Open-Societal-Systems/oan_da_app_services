@@ -58,7 +58,7 @@ HIERARCHY_GEO_FIELDS = (
 
 
 def hierarchy_for(user: str) -> tuple[str | None, dict]:
-	"""(designation, location) from the user's DA Hierarchy node. Each location level is
+	"""(designation code, location) from the user's DA Hierarchy node. Each location level is
 	{"id", "name"}, or None when the node does not set it (or the user has no node)."""
 	row = frappe.db.get_value(
 		"DA Hierarchy",
@@ -85,7 +85,10 @@ def profile_for() -> dict:
 		if frappe.session.user
 		else None
 	) or frappe._dict()
-	designation, location = hierarchy_for(frappe.session.user)
+	designation_code, location = hierarchy_for(frappe.session.user)
+	designation = (
+		frappe.db.get_value("DA Position", designation_code, "position_name") if designation_code else None
+	)
 	return {
 		"user": {
 			"id": frappe.session.user,
@@ -102,7 +105,9 @@ def profile_for() -> dict:
 			or None,
 		},
 		"role": role,
-		"designation": designation,
+		# DA Position's name (its code when it has no name) and code; None without a DA Hierarchy node.
+		"designation": designation or designation_code,
+		"designation_code": designation_code,
 		**location,  # country, region, zone, woreda, kebele: {"id", "name"} or None
 		"roles": sorted(r for r in frappe.get_roles() if r in ROLE_CODES),
 		"menu": menu_for(),

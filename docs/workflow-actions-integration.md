@@ -18,10 +18,10 @@ own rules apply:
 - Frappe's Workflow Action permission query shows a user only the **Open** actions whose permitted roles
   they hold. Administrator sees every action.
 
-## Approval on create (every DA Services DocType)
+## Approval on create (DA Services module)
 
-`services/workflow_levels.py` runs on `after_insert` of every DocType of this app that has an active
-Workflow. It approves the highest level whose role the creator holds and whose **Approve** row has
+`services/workflow_levels.py` runs on `after_insert` of every DocType of the **DA Services** module
+(not DA Master or DA Settings) that has an active Workflow. It approves the highest level whose role the creator holds and whose **Approve** row has
 **Allow Self Approval**. Untick it on a row to stop that. The level is a normal save, so the
 document's own hooks run, and one that fails refuses the create.
 
