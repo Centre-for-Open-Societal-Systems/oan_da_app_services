@@ -14,25 +14,22 @@ Portal `GET /api/v1/da-services/dashboard/*` is unchanged (DA/Supervisor session
 
 Health stays open: `GET /api/v1/da-services/health` (no token).
 
-## Auth (staff Keycloak client-credentials)
+## Auth
+
+The same as the A2C and Grievance chart APIs: a bearer token whose user may **read `DA Visit`**,
+which the DocType's permissions give the role **`DA Dashboard Viewer`** (read only) among others. That role can
+therefore also read visit records through the other DA APIs that read `DA Visit`, not only this chart.
+No token is answered 401; a user without the permission, 403.
 
 | Rule | Detail |
 |------|--------|
-| Who calls | Dashboard **service account**, not a DA/Supervisor user |
-| Grant | Keycloak **client-credentials** in the **staff** realm |
-| Role | Client role **`charts:read`** on this API’s charts client |
-| Local | Charts Auth Enabled unchecked on **DA Services Settings** — Confluence “empty clientId” |
-| Fail closed | When enabled: missing / invalid token → 401; wrong role → 403 |
+| Who calls | A dashboard service account (`oan-reports-central`, `oan-dashboards`), not a DA or Supervisor |
+| Grant | Keycloak client-credentials in the **staff** realm |
+| Role | Client role `DA Dashboard Viewer` on the `application` client of the staff login option (`oan-client`) |
+| Verification | `oan_auth_service`: the IAM of the login option whose issuer signed the token; its client roles become Frappe roles |
 
-### DA Services Settings → Charts Auth
-
-| Field | Example |
-|-------|---------|
-| Charts Auth Enabled | checked in shared/staging |
-| Charts Auth Issuer | `https://<keycloak>/realms/staff` |
-| Charts Auth Audience | `da-services-dashboard-api` |
-
-Role is fixed as **`charts:read`**. JWKS is `{issuer}/protocol/openid-connect/certs`. Audience may appear as JWT `aud` or Keycloak `azp`; role is read from `resource_access[<audience>].roles`.
+The client role has to exist in Keycloak and be granted to the service account; DA services creates only the
+Frappe role of the same name. `oan_auth_service` maps one to the other by name at sign-in.
 
 ## Filters
 
@@ -79,7 +76,7 @@ Aggregates only — no PII, GPS, or visit ids.
 
 ## BFF handoff
 
-1. Keycloak client for DA charts + role `charts:read`
+1. Client role `DA Dashboard Viewer` granted to the caller's service account
 2. BFF config: add DA Services base URL (today registries + a2c only)
 3. Map `charts=visits` → `GET {da_base}/api/v1/da-services/charts/visits`
 4. Forward geo / date query params

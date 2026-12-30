@@ -31,10 +31,6 @@
   "master_sync_password",
   "col_master_sync",
   "master_sync_login_key",
-  "sec_charts_auth",
-  "charts_auth_enabled",
-  "charts_auth_issuer",
-  "charts_auth_audience",
   "sec_password_reset",
   "password_reset_login_key",
   "use_fixed_otp",
@@ -150,31 +146,6 @@
    "fieldname": "farmer_registry_form_register_id",
    "fieldtype": "Data",
    "label": "Farmer Registry Form Register ID"
-  },
-  {
-   "description": "Staff-realm Keycloak client-credentials for the central dashboard Visit chart feeder. Leave Enabled unchecked for local / empty clientId.",
-   "fieldname": "sec_charts_auth",
-   "fieldtype": "Section Break",
-   "label": "Charts Auth"
-  },
-  {
-   "default": "0",
-   "description": "When checked, GET /charts/visits requires a staff-realm Bearer token with client role charts:read.",
-   "fieldname": "charts_auth_enabled",
-   "fieldtype": "Check",
-   "label": "Charts Auth Enabled"
-  },
-  {
-   "description": "Staff-realm issuer URL, e.g. https://keycloak.example/realms/staff. JWKS is {issuer}/protocol/openid-connect/certs.",
-   "fieldname": "charts_auth_issuer",
-   "fieldtype": "Data",
-   "label": "Charts Auth Issuer"
-  },
-  {
-   "description": "Charts API client id (JWT aud or azp), e.g. da-services-dashboard-api",
-   "fieldname": "charts_auth_audience",
-   "fieldtype": "Data",
-   "label": "Charts Auth Audience"
   },
   {
    "description": "Crop Sown staff host (e.g. staff-crop.development.oanstaging.com). Required.",
@@ -317,7 +288,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Settings",
  "name": "DA Services Settings",

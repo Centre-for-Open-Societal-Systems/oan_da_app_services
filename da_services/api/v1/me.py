@@ -75,35 +75,44 @@ def hierarchy_for(user: str) -> tuple[str | None, dict]:
 	return (row.designation if row else None), location
 
 
+def user_detail(user_id: str) -> dict:
+	"""{"id", "name", "email", "mobile_number"} of one user."""
+	user = (
+		frappe.db.get_value("User", user_id, ["full_name", "oan_login_email", "mobile_no"], as_dict=True)
+		or frappe._dict()
+	)
+	return {
+		"id": user_id,
+		"name": user.full_name or user_id,
+		# The address the account signs in with (oan_auth_service fills it from IAM);
+		# the user id for an account without one, as before.
+		"email": user.oan_login_email or user_id,
+		# The DA Registry's number on the user's DA Hierarchy node (the registry sync fills
+		# it), else the account's own (from IAM); None when neither has one.
+		"mobile_number": frappe.db.get_value("DA Hierarchy", {"user": user_id}, "mobile_number")
+		or user.mobile_no
+		or None,
+	}
+
+
+def reports_to_for(user: str) -> dict | None:
+	"""``user_detail`` of the person ``user`` reports to: the user of their DA Hierarchy node's
+	parent. None without a node, or straight under the root (which has no user)."""
+	parent = frappe.db.get_value("DA Hierarchy", {"user": user}, "parent_da_hierarchy")
+	boss = frappe.db.get_value("DA Hierarchy", parent, "user") if parent else None
+	return user_detail(boss) if boss else None
+
+
 def profile_for() -> dict:
 	codes = role_codes_for()
 	role = codes[0] if codes else None
-	user = (
-		frappe.db.get_value(
-			"User", frappe.session.user, ["full_name", "oan_login_email", "mobile_no"], as_dict=True
-		)
-		if frappe.session.user
-		else None
-	) or frappe._dict()
 	designation_code, location = hierarchy_for(frappe.session.user)
 	designation = (
 		frappe.db.get_value("DA Position", designation_code, "position_name") if designation_code else None
 	)
 	return {
-		"user": {
-			"id": frappe.session.user,
-			"name": user.full_name or frappe.session.user,
-			# The address the account signs in with (oan_auth_service fills it from IAM);
-			# the user id for an account without one, as before.
-			"email": user.oan_login_email or frappe.session.user,
-			# The DA Registry's number on the user's DA Hierarchy node (the registry sync fills
-			# it), else the account's own (from IAM); None when neither has one.
-			"mobile_number": frappe.db.get_value(
-				"DA Hierarchy", {"user": frappe.session.user}, "mobile_number"
-			)
-			or user.mobile_no
-			or None,
-		},
+		"user": user_detail(frappe.session.user),
+		"reports_to": reports_to_for(frappe.session.user),
 		"role": role,
 		# DA Position's name (its code when it has no name) and code; None without a DA Hierarchy node.
 		"designation": designation or designation_code,

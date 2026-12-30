@@ -12,6 +12,8 @@ ROLE_SUPERVISOR = "Supervisor"
 ROLE_EXECUTIVE = "Executive"
 ROLE_ADMIN = "OAN Administrator"
 ROLE_COMMS = "Communications Officer"
+# Read on DA Visit: the service accounts of the central dashboards and reports.
+ROLE_DASHBOARD_VIEWER = "DA Dashboard Viewer"
 
 # The sender name on every request DA Services makes to a staff API (the OpenG2P envelope's
 # sender_app_mnemonic). The same on every site.
@@ -30,6 +32,3 @@ ACTIVE_STATUSES = (ACTIVE_STATUS_ACTIVE, ACTIVE_STATUS_ON_LEAVE, ACTIVE_STATUS_S
 
 # Approval Status (FSD 3.2.1 column 9).
 APPROVAL_STATUSES = ("Draft", "Awaiting review", "Approved", "Published")
-
-# Keycloak staff-realm client role for central dashboard chart feeders (not a Frappe Role).
-CHARTS_READ_ROLE = "charts:read"
