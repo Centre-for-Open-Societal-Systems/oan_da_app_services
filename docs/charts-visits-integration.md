@@ -16,8 +16,10 @@ Health stays open: `GET /api/v1/da-services/health` (no token).
 
 ## Auth
 
-The same as the A2C and Grievance chart APIs: a bearer token whose user may **read `DA Visit Chart`**,
-which the role **`DA Dashboard Viewer`** grants. No token is answered 401; a user without the permission, 403.
+The same as the A2C and Grievance chart APIs: a bearer token whose user may **read `DA Visit`**,
+which the DocType's permissions give the role **`DA Dashboard Viewer`** (read only) among others. That role can
+therefore also read visit records through the other DA APIs that read `DA Visit`, not only this chart.
+No token is answered 401; a user without the permission, 403.
 
 | Rule | Detail |
 |------|--------|
@@ -26,8 +28,8 @@ which the role **`DA Dashboard Viewer`** grants. No token is answered 401; a use
 | Role | Client role `DA Dashboard Viewer` on the `application` client of the staff login option (`oan-client`) |
 | Verification | `oan_auth_service`: the IAM of the login option whose issuer signed the token; its client roles become Frappe roles |
 
-oan-helm (`charts/openg2p-commons-services`, `dashboardViewerGrants`) creates the client role and grants it
-to the service accounts. It must be delivered to an environment before this version of DA services is.
+The client role has to exist in Keycloak and be granted to the service account; DA services creates only the
+Frappe role of the same name. `oan_auth_service` maps one to the other by name at sign-in.
 
 ## Filters
 

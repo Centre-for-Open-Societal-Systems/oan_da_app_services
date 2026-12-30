@@ -2,7 +2,7 @@
 
 ``GET /api/v1/da-services/charts/visits`` returns a raw JSON array of aggregate
 rows — not ``success_response`` / ``{status,data}``. The route needs a bearer token whose user may
-read DA Visit Chart (the "DA Dashboard Viewer" role), the same way A2C and Grievance guard their charts.
+read DA Visit (its DocPerms, among them the "DA Dashboard Viewer" role), as A2C and Grievance guard their charts.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ def _query(*names: str) -> dict:
 	summary="Visit KPI aggregate for central dashboard (raw JSON array)",
 )
 @frappe.whitelist()
-@require_permission("DA Visit Chart", "read")
+@require_permission("DA Visit", "read")
 def visits_chart(**_kwargs):
 	"""Feeder for BFF chart id ``visits``.
 

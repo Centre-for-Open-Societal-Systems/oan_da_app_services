@@ -518,7 +518,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-21 20:00:00.000000",
+ "modified": "2026-12-30 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "DA Services",
  "name": "DA Visit",
@@ -566,6 +566,10 @@
    "read": 1,
    "report": 1,
    "role": "Executive"
+  },
+  {
+   "read": 1,
+   "role": "DA Dashboard Viewer"
   }
  ],
  "row_format": "Dynamic",

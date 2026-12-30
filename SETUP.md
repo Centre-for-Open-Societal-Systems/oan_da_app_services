@@ -273,7 +273,7 @@ bench --site da-services.localhost set-config jwt_refresh_token_ttl_remember_me 
 | `jwt_refresh_token_ttl_remember_me` | `int` | Refresh TTL when "remember me" is set (default: 7776000) |
 
 The charts feeder (`GET /api/v1/da-services/charts/visits`) needs a bearer token of a user who may read
-`DA Visit Chart` (role `DA Dashboard Viewer`) — see `docs/charts-visits-integration.md`.
+`DA Visit` (role `DA Dashboard Viewer`) — see `docs/charts-visits-integration.md`.
 
 No secrets are stored in the repository. Keys and configuration live in `site_config.json`
 and the site's `keys/` directory, both of which are gitignored.

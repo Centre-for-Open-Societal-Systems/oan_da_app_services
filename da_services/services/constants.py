@@ -12,7 +12,7 @@ ROLE_SUPERVISOR = "Supervisor"
 ROLE_EXECUTIVE = "Executive"
 ROLE_ADMIN = "OAN Administrator"
 ROLE_COMMS = "Communications Officer"
-# Read on DA Visit Chart and nothing else: the service accounts of the central dashboards and reports.
+# Read on DA Visit: the service accounts of the central dashboards and reports.
 ROLE_DASHBOARD_VIEWER = "DA Dashboard Viewer"
 
 # The sender name on every request DA Services makes to a staff API (the OpenG2P envelope's
