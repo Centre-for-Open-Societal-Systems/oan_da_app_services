@@ -10,7 +10,7 @@ from frappe.tests import IntegrationTestCase
 
 from da_services.patches.v1_0 import create_approval_workflows
 from da_services.services import constants as C
-from da_services.services import workflow_actions
+from da_services.services import workflow_actions, workflow_levels
 from da_services.tests.fixtures import as_user, ensure_doctype_schema
 
 PCR = "DA Profile Change Request"
@@ -211,3 +211,11 @@ class TestApprovalWorkflows(IntegrationTestCase):
 		state, status = self._state(names["Rejected"])  # MariaDB keeps a site's own letter case
 		self.assertEqual((state.lower(), status), ("rejected by admin", "Rejected"))
 		self.assertEqual(self._state(names["Cancelled"]), ("Cancelled", "Cancelled"))
+
+	def test_only_the_da_services_module_is_approved_on_create(self):
+		with patch.object(workflow_levels, "get_workflow_name", return_value=None) as lookup:
+			for doctype in ("DA Position", "DA Clients", "ToDo"):  # DA Master, DA Settings, Frappe
+				workflow_levels.approve_creator_level(frappe.new_doc(doctype))
+			lookup.assert_not_called()
+			workflow_levels.approve_creator_level(frappe.new_doc(BROADCAST))
+			lookup.assert_called_once()
