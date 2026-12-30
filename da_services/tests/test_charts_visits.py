@@ -1,10 +1,9 @@
-"""Central dashboard visits chart feeder: row contract, filters, auth on/off."""
+"""Central dashboard visits chart feeder: row contract, filters, permission."""
 
 from __future__ import annotations
 
 from calendar import monthrange
 from datetime import date
-from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -19,7 +18,7 @@ from da_services.da_services.doctype.da_visit.da_visit import (
 	MISSED,
 	PLANNED,
 )
-from da_services.services import charts_auth, charts_visits
+from da_services.services import charts_visits
 from da_services.services import constants as C
 from da_services.tests.fixtures import (
 	cleanup_test_rows,
@@ -37,20 +36,6 @@ DA_ID_2 = "DA-CHARTS-002"
 FARMER_A = "FR-CHARTS-A"
 FARMER_B = "FR-CHARTS-B"
 KPI_KEYS = list(charts_visits.KPI_KEYS)
-SETTINGS = "DA Services Settings"
-CHARTS_AUTH_FIELDS = (
-	"charts_auth_enabled",
-	"charts_auth_issuer",
-	"charts_auth_audience",
-)
-
-
-def _set_charts_auth(**values) -> None:
-	settings = frappe.get_single(SETTINGS)
-	for key, value in values.items():
-		settings.set(key, value)
-	settings.save()
-	frappe.clear_document_cache(SETTINGS, SETTINGS)
 
 
 def _month_bounds() -> tuple[str, str]:
@@ -81,13 +66,6 @@ class TestChartsVisits(IntegrationTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
-		settings = frappe.get_single(SETTINGS)
-		self._saved_charts_auth = {k: settings.get(k) for k in CHARTS_AUTH_FIELDS}
-		_set_charts_auth(
-			charts_auth_enabled=0,
-			charts_auth_issuer="",
-			charts_auth_audience="",
-		)
 		cleanup_test_rows(users=(DA_USER,), da_ids=(DA_ID, DA_ID_2), farmer_ids=(FARMER_A, FARMER_B))
 		_user(DA_USER, [C.ROLE_DA])
 		set_da_registry_id(DA_USER, DA_ID)
@@ -98,11 +76,6 @@ class TestChartsVisits(IntegrationTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		cleanup_test_rows(users=(DA_USER,), da_ids=(DA_ID, DA_ID_2), farmer_ids=(FARMER_A, FARMER_B))
-		restored = {
-			k: (v or 0) if k == "charts_auth_enabled" else (v or "")
-			for k, v in self._saved_charts_auth.items()
-		}
-		_set_charts_auth(**restored)
 
 	def _insert(
 		self,
@@ -271,55 +244,7 @@ class TestChartsVisits(IntegrationTestCase):
 		for key in KPI_KEYS:
 			self.assertIn(key, out[0])
 
-	def test_auth_off_allows_missing_token(self):
-		_set_charts_auth(charts_auth_enabled=0)
-		self.assertIsNone(charts_auth.require_charts_read())
-
-	def test_auth_on_rejects_missing_token(self):
-		_set_charts_auth(
-			charts_auth_enabled=1,
-			charts_auth_issuer="https://kc.example/realms/staff",
-			charts_auth_audience="da-services-dashboard-api",
-		)
-		with self.assertRaises(frappe.AuthenticationError):
-			charts_auth.require_charts_read()
-
-	def test_auth_on_accepts_valid_token(self):
-		_set_charts_auth(
-			charts_auth_enabled=1,
-			charts_auth_issuer="https://kc.example/realms/staff",
-			charts_auth_audience="da-services-dashboard-api",
-		)
-		claims = {
-			"iss": "https://kc.example/realms/staff",
-			"azp": "da-services-dashboard-api",
-			"resource_access": {"da-services-dashboard-api": {"roles": [C.CHARTS_READ_ROLE]}},
-		}
-		with (
-			patch.object(charts_auth, "_bearer_token", return_value="tok"),
-			patch.object(charts_auth, "verify_charts_token", return_value=claims) as verify,
-		):
-			self.assertEqual(charts_auth.require_charts_read(), claims)
-			verify.assert_called_once_with("tok")
-
-	def test_role_check_rejects_missing_charts_read(self):
-		claims = {
-			"azp": "da-services-dashboard-api",
-			"resource_access": {"da-services-dashboard-api": {"roles": ["other"]}},
-		}
-		self.assertFalse(
-			charts_auth._has_charts_role(claims, "da-services-dashboard-api", C.CHARTS_READ_ROLE)
-		)
-
-	def test_audience_accepts_azp(self):
-		self.assertTrue(
-			charts_auth._audience_matches(
-				{"aud": "account", "azp": "da-services-dashboard-api"},
-				"da-services-dashboard-api",
-			)
-		)
-
-	def test_route_registered_and_guest_exempt(self):
+	def test_route_registered(self):
 		router.ensure_routes_registered()
 		import frappe.api
 

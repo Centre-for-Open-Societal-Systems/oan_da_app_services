@@ -32,6 +32,7 @@ ROLES = [
 	(C.ROLE_EXECUTIVE, 1),
 	(C.ROLE_ADMIN, 1),
 	(C.ROLE_COMMS, 1),
+	(C.ROLE_DASHBOARD_VIEWER, 0),
 ]
 
 
@@ -218,7 +219,7 @@ def seed_da_registry_config_for_tests():
 
 
 def seed_roles():
-	"""Create the five DA Services roles if missing and enforce their Desk access.
+	"""Create the DA Services roles if missing and enforce their Desk access.
 
 	Another app on the bench may have created a role with the same name first
 	(oan_auth_service seeds roles too, with Frappe's default desk_access = 1), so the

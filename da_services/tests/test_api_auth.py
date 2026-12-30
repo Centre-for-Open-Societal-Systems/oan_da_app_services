@@ -127,11 +127,10 @@ class TestJwtMiddleware(_Base):
 		with configured_keys():
 			self.assertEqual(self._run("/api/v1/da-services/health", None), "Guest")
 
-	def test_charts_visits_is_public_at_middleware(self):
-		"""Charts verifies Keycloak charts:read itself; middleware must not demand a user JWT."""
+	def test_charts_visits_needs_a_token(self):
 		router.ensure_routes_registered()
-		with configured_keys():
-			self.assertEqual(self._run("/api/v1/da-services/charts/visits", None), "Guest")
+		with configured_keys(), self.assertRaises(Exception):
+			self._run("/api/v1/da-services/charts/visits", None)
 
 
 class TestMe(_Base):

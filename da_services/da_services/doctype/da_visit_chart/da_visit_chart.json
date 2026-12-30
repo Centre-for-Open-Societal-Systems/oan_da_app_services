@@ -1,0 +1,37 @@
+{
+ "actions": [],
+ "creation": "2026-12-30 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "about"
+ ],
+ "fields": [
+  {
+   "fieldname": "about",
+   "fieldtype": "HTML",
+   "label": "About",
+   "options": "<p>Read access to this opens the visits chart feeder. It holds no data.</p>"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-30 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "DA Visit Chart",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "role": "DA Dashboard Viewer"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}
