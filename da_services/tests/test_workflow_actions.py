@@ -13,6 +13,7 @@ from da_services.tests.fixtures import as_user, ensure_geo_masters, ensure_kebel
 DA_ID = "ZZWF-000001"
 SUP = "zztest-wf-sup@da.local"
 KEBELE = "ET04-W01-K01"  # Bako 01
+OTHER_KEBELE = "ET04-W01-K02"  # Bako 02
 
 
 def _action(
@@ -134,6 +135,66 @@ class TestWorkflowActions(IntegrationTestCase):
 		with as_user(SUP):  # the other filters still apply
 			out = api.list_workflow_actions(status="Completed", reference_doctype="Note")
 		self.assertNotIn(mine, {i["name"] for i in out["data"]})
+
+	def _restrict_sup_to(self, kebele):
+		permission = frappe.get_doc(
+			{"doctype": "User Permission", "user": SUP, "allow": "DA Kebele", "for_value": kebele}
+		).insert(ignore_permissions=True)
+		self.addCleanup(
+			frappe.delete_doc, "User Permission", permission.name, ignore_permissions=True, force=True
+		)
+
+	def test_open_actions_on_documents_outside_the_callers_area_are_hidden(self):
+		mine = _action(
+			"DA Kebele Assignment", self.assignment, C.ROLE_SUPERVISOR, "Applied", "Completed", SUP
+		)
+		self._restrict_sup_to(OTHER_KEBELE)
+		with as_user(SUP):
+			items, meta = self._items()
+			self.assertNotIn(self.sup_action, items)
+			self.assertEqual(meta["total"], len(items))
+			items, meta = self._items(status="all")
+		self.assertNotIn(self.sup_action, items)
+		self.assertIn(mine, items)  # what they completed stays in their history
+		self.assertEqual(meta["total"], len(items))
+
+	def test_open_actions_on_documents_in_the_callers_area_are_listed(self):
+		self._restrict_sup_to(KEBELE)
+		for status in ("Open", "all"):
+			with self.subTest(status), as_user(SUP):
+				items, meta = self._items(status=status)
+				self.assertIn(self.sup_action, items)
+				self.assertEqual(meta["total"], len(items))
+
+	def test_open_actions_on_a_doctype_the_caller_cannot_read_are_hidden(self):
+		self.assertFalse(frappe.has_permission("User Type", "read", user=SUP))
+		unreadable = _action("User Type", "System User", C.ROLE_SUPERVISOR)
+		self.addCleanup(frappe.db.delete, "Workflow Action", {"name": unreadable})
+		for status in ("Open", "all"):
+			with self.subTest(status), as_user(SUP):
+				out = api.list_workflow_actions(status=status, limit=500)
+				self.assertEqual(out["status"], "success", out)  # not a 403 for the whole inbox
+				names = {i["name"] for i in out["data"]}
+				self.assertNotIn(unreadable, names)
+				self.assertIn(self.sup_action, names)
+
+	def test_open_actions_on_documents_with_a_numeric_name_are_listed(self):
+		# An autoincrement name is a bigint: PostgreSQL (CI) refuses to compare it with reference_name.
+		doctype = "DA Password Reset OTP"
+		frappe.get_doc("User", SUP).add_roles("System Manager")  # the role that reads it
+		self.addCleanup(lambda: frappe.get_doc("User", SUP).remove_roles("System Manager"))
+		otp = frappe.get_doc({"doctype": doctype, "user": SUP, "otp_hash": "zztest"}).insert(
+			ignore_permissions=True
+		)
+		self.addCleanup(frappe.db.delete, doctype, {"name": otp.name})
+		action = _action(doctype, str(otp.name), C.ROLE_SUPERVISOR)
+		self.addCleanup(frappe.db.delete, "Workflow Action", {"name": action})
+		for status in ("Open", "all"):
+			with self.subTest(status), as_user(SUP):
+				out = api.list_workflow_actions(status=status, reference_doctype=doctype)
+				self.assertEqual(out["status"], "success", out)
+				self.assertEqual([i["name"] for i in out["data"]], [action])
+				self.assertEqual(out["meta"]["total"], 1)
 
 	def test_a_user_without_desk_access_is_refused(self):
 		with as_user(self.da_user):
