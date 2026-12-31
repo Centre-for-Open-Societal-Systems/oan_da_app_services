@@ -1,0 +1,529 @@
+{
+  "info": {
+    "_postman_id": "oan-da-attendance-punches",
+    "name": "OAN DA Attendance Punches",
+    "description": "Punch-in / punch-out and daily attendance list for DA, Supervisor, and Executive.\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login\n2. GET today → use data.next_action for the button\n3. POST punch with action, punched_date, punched_time; optional geo Links and lat/lng\n4. GET list → daily rows with user_name, kebele, check_in/out, hours_logged (kebele display name is FE)\n\n## Auth\nSSO Login → Bearer. Native DocType — no staff CSRF.\nAccess = Role DocPerm + User Permissions on DA Attendance Punch (no require_roles in handlers).\n\n## Notes\n- user stamped from session; da_id via fetch_from User.username\n- region / zone / woreda / kebele all optional Links\n- lat / lng optional → gps_lat / gps_lng (punch time is capture time)\n- GET today always returns {next_action, id, punched_date, punched_time}\n- GET list returns one row per user per punched_date (punch-derived only); date filter is from_date+to_date only\n- POST returns message only (no punch payload)\n- One Punch In and one Punch Out per user per punched_date: a duplicate → 409 DUPLICATE_ENTRY; Punch Out without that day's Punch In or earlier than it → 400\n- GET today next_action: Punch In → Punch Out → null (day complete)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8200" },
+    { "key": "usr", "value": "" },
+    { "key": "pwd", "value": "" },
+    { "key": "sso_key", "value": "" },
+    { "key": "access_token", "value": "" },
+    { "key": "region", "value": "" },
+    { "key": "zone", "value": "" },
+    { "key": "woreda", "value": "" },
+    { "key": "kebele", "value": "" },
+    { "key": "lat", "value": "9.032" },
+    { "key": "lng", "value": "38.7469" },
+    { "key": "punched_date", "value": "" },
+    { "key": "punched_time", "value": "" },
+    { "key": "from_date", "value": "" },
+    { "key": "to_date", "value": "" },
+    { "key": "da_id", "value": "" },
+    { "key": "user", "value": "" },
+    { "key": "punch_id", "value": "" },
+    { "key": "next_action", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "0. Auth",
+      "item": [
+        {
+          "name": "SSO Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"SSO Login returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "if (data.access_token) { pm.collectionVariables.set(\"access_token\", data.access_token); pm.environment.set(\"access_token\", data.access_token); }",
+                  "if (data.csrf_token) { pm.collectionVariables.set(\"csrf_token\", data.csrf_token); pm.environment.set(\"csrf_token\", data.csrf_token); }",
+                  "const sessionUser = (data.user || {}).user;",
+                  "if (sessionUser) { pm.collectionVariables.set(\"user\", sessionUser); pm.environment.set(\"user\", sessionUser); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Client", "value": "DA Web" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{usr}}\",\n  \"password\": \"{{pwd}}\",\n  \"key\": \"{{sso_key}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/sso/login",
+            "description": "Stores access_token and session user (required for list) for subsequent calls."
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Today latest",
+      "item": [
+        {
+          "name": "GET today latest",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"GET today returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"envelope has data object\", function () { pm.expect(body.data).to.be.an(\"object\"); });",
+                  "const data = body.data || {};",
+                  "pm.test(\"next_action is Punch In, Punch Out or null (day complete)\", function () {",
+                  "  pm.expect([\"Punch In\", \"Punch Out\", null]).to.include(data.next_action);",
+                  "});",
+                  "if (data.next_action) { pm.collectionVariables.set(\"next_action\", data.next_action); pm.environment.set(\"next_action\", data.next_action); }",
+                  "if (data.id) { pm.collectionVariables.set(\"punch_id\", data.id); pm.environment.set(\"punch_id\", data.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches/today",
+            "description": "Always returns {next_action, id, punched_date, punched_time}. Null id/date/time when none today. next_action is null after today's Punch Out (day complete)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. List attendance",
+      "item": [
+        {
+          "name": "GET list today",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date();",
+                  "const pad = (n) => String(n).padStart(2, \"0\");",
+                  "const date = d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate());",
+                  "pm.collectionVariables.set(\"from_date\", date);",
+                  "pm.collectionVariables.set(\"to_date\", date);",
+                  "pm.environment.set(\"from_date\", date);",
+                  "pm.environment.set(\"to_date\", date);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"GET list returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"data is array\", function () { pm.expect(body.data).to.be.an(\"array\"); });",
+                  "pm.test(\"meta has total limit start\", function () {",
+                  "  pm.expect(body.meta).to.include.keys([\"total\", \"limit\", \"start\"]);",
+                  "});",
+                  "if ((body.data || []).length) {",
+                  "  const row = body.data[0];",
+                  "  pm.test(\"row has user_name and hours fields\", function () {",
+                  "    pm.expect(row).to.include.keys([\"user\", \"user_name\", \"kebele\", \"status\", \"check_in\", \"check_out\", \"hours_logged\", \"punched_date\"]);",
+                  "    pm.expect(row).to.not.have.property(\"kebele_name\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/attendance-punches?user={{user}}&from_date={{from_date}}&to_date={{to_date}}&limit=50&start=0",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "da-services", "attendance-punches"],
+              "query": [
+                { "key": "user", "value": "{{user}}" },
+                { "key": "from_date", "value": "{{from_date}}" },
+                { "key": "to_date", "value": "{{to_date}}" },
+                { "key": "limit", "value": "50" },
+                { "key": "start", "value": "0" },
+                { "key": "da_id", "value": "", "disabled": true },
+                { "key": "region", "value": "{{region}}", "disabled": true },
+                { "key": "zone", "value": "{{zone}}", "disabled": true },
+                { "key": "woreda", "value": "{{woreda}}", "disabled": true },
+                { "key": "kebele", "value": "{{kebele}}", "disabled": true }
+              ]
+            },
+            "description": "Daily attendance for required user. Date filter: from_date+to_date only (same day for a single day). Optional: da_id, region, zone, woreda, kebele, limit, start."
+          }
+        },
+        {
+          "name": "GET list by kebele",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"GET list by kebele returns 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/attendance-punches?user={{user}}&from_date={{from_date}}&to_date={{to_date}}&kebele={{kebele}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "da-services", "attendance-punches"],
+              "query": [
+                { "key": "user", "value": "{{user}}" },
+                { "key": "from_date", "value": "{{from_date}}" },
+                { "key": "to_date", "value": "{{to_date}}" },
+                { "key": "kebele", "value": "{{kebele}}" }
+              ]
+            },
+            "description": "Required user + from_date/to_date + kebele get_list filter."
+          }
+        },
+        {
+          "name": "GET list date range",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"GET list date range returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"data is array\", function () { pm.expect(body.data).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/attendance-punches?user={{user}}&from_date={{from_date}}&to_date={{to_date}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "da-services", "attendance-punches"],
+              "query": [
+                { "key": "user", "value": "{{user}}" },
+                { "key": "from_date", "value": "{{from_date}}" },
+                { "key": "to_date", "value": "{{to_date}}" }
+              ]
+            },
+            "description": "Required user + from_date/to_date range (both required)."
+          }
+        },
+        {
+          "name": "GET list export XLSX",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date();",
+                  "const pad = (n) => String(n).padStart(2, \"0\");",
+                  "const date = d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate());",
+                  "pm.collectionVariables.set(\"from_date\", date);",
+                  "pm.collectionVariables.set(\"to_date\", date);",
+                  "pm.environment.set(\"from_date\", date);",
+                  "pm.environment.set(\"to_date\", date);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"GET list export returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"export is an xlsx attachment\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Disposition\") || \"\").to.include(\"attachment\");",
+                  "  pm.expect(pm.response.headers.get(\"Content-Disposition\") || \"\").to.include(\".xlsx\");",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\") || \"\").to.include(\"spreadsheetml.sheet\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/attendance-punches?user={{user}}&from_date={{from_date}}&to_date={{to_date}}&export=xlsx",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "da-services", "attendance-punches"],
+              "query": [
+                { "key": "user", "value": "{{user}}" },
+                { "key": "from_date", "value": "{{from_date}}" },
+                { "key": "to_date", "value": "{{to_date}}" },
+                { "key": "export", "value": "xlsx" },
+                { "key": "da_id", "value": "", "disabled": true },
+                { "key": "region", "value": "{{region}}", "disabled": true },
+                { "key": "zone", "value": "{{zone}}", "disabled": true },
+                { "key": "woreda", "value": "{{woreda}}", "disabled": true },
+                { "key": "kebele", "value": "{{kebele}}", "disabled": true }
+              ]
+            },
+            "description": "Same list filters + export=xlsx → Excel download of ALL filtered daily rows (limit/start ignored). Columns mirror the JSON list. export=pdf/csv → 400. Empty result → headers-only workbook."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Create punch",
+      "description": "Run in order on a day with no punches yet for the signed-in user: Out without In (400), In (201), In again (409), Out (201), Out again (409), then GET today (next_action null).",
+      "item": [
+        {
+          "name": "POST Punch Out without Punch In (400)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date();",
+                  "const pad = (n) => String(n).padStart(2, \"0\");",
+                  "const date = d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate());",
+                  "const time = pad(d.getHours()) + \":\" + pad(d.getMinutes()) + \":\" + pad(d.getSeconds());",
+                  "pm.collectionVariables.set(\"punched_date\", date);",
+                  "pm.collectionVariables.set(\"punched_time\", time);",
+                  "pm.environment.set(\"punched_date\", date);",
+                  "pm.environment.set(\"punched_time\", time);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Punch Out without Punch In returns 400\", function () { pm.response.to.have.status(400); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"code is VALIDATION_ERROR\", function () { pm.expect(body.code).to.eql(\"VALIDATION_ERROR\"); });",
+                  "pm.test(\"message asks for Punch In first\", function () { pm.expect(body.message).to.include(\"Punch In is required before Punch Out\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"Punch Out\",\n  \"punched_date\": \"{{punched_date}}\",\n  \"punched_time\": \"{{punched_time}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches",
+            "description": "Denial: a Punch Out needs that day's Punch In. Run before POST Punch In on a day with no punches. Nothing is stored."
+          }
+        },
+        {
+          "name": "POST Punch In",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date();",
+                  "const pad = (n) => String(n).padStart(2, \"0\");",
+                  "const date = d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate());",
+                  "const time = pad(d.getHours()) + \":\" + pad(d.getMinutes()) + \":\" + pad(d.getSeconds());",
+                  "pm.collectionVariables.set(\"punched_date\", date);",
+                  "pm.collectionVariables.set(\"punched_time\", time);",
+                  "pm.environment.set(\"punched_date\", date);",
+                  "pm.environment.set(\"punched_time\", time);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"POST Punch In returns 201\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"message recorded\", function () { pm.expect(body.message).to.eql(\"Attendance punch recorded\"); });",
+                  "pm.test(\"no punch payload\", function () { pm.expect(body.data == null || Object.keys(body.data || {}).length === 0).to.be.true; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"Punch In\",\n  \"punched_date\": \"{{punched_date}}\",\n  \"punched_time\": \"{{punched_time}}\",\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"lat\": {{lat}},\n  \"lng\": {{lng}}\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches",
+            "description": "Create Punch In. Geo Links and lat/lng optional. Response is message-only."
+          }
+        },
+        {
+          "name": "POST Punch In again (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"second Punch In returns 409\", function () { pm.response.to.have.status(409); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"code is DUPLICATE_ENTRY\", function () { pm.expect(body.code).to.eql(\"DUPLICATE_ENTRY\"); });",
+                  "pm.test(\"message says already punched in\", function () { pm.expect(body.message).to.include(\"already punched in\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"Punch In\",\n  \"punched_date\": \"{{punched_date}}\",\n  \"punched_time\": \"{{punched_time}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches",
+            "description": "Denial: one Punch In per day. Reuses the date/time of POST Punch In. Nothing is stored."
+          }
+        },
+        {
+          "name": "POST Punch Out",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date();",
+                  "const pad = (n) => String(n).padStart(2, \"0\");",
+                  "const date = d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate());",
+                  "const time = pad(d.getHours()) + \":\" + pad(d.getMinutes()) + \":\" + pad(d.getSeconds());",
+                  "pm.collectionVariables.set(\"punched_date\", date);",
+                  "pm.collectionVariables.set(\"punched_time\", time);",
+                  "pm.environment.set(\"punched_date\", date);",
+                  "pm.environment.set(\"punched_time\", time);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"POST Punch Out returns 201\", function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"message recorded\", function () { pm.expect(body.message).to.eql(\"Attendance punch recorded\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"Punch Out\",\n  \"punched_date\": \"{{punched_date}}\",\n  \"punched_time\": \"{{punched_time}}\",\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"lat\": {{lat}},\n  \"lng\": {{lng}}\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches",
+            "description": "Create Punch Out. Example omits kebele."
+          }
+        },
+        {
+          "name": "POST Punch Out again (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"second Punch Out returns 409\", function () { pm.response.to.have.status(409); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"code is DUPLICATE_ENTRY\", function () { pm.expect(body.code).to.eql(\"DUPLICATE_ENTRY\"); });",
+                  "pm.test(\"message says already punched out\", function () { pm.expect(body.message).to.include(\"already punched out\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"Punch Out\",\n  \"punched_date\": \"{{punched_date}}\",\n  \"punched_time\": \"{{punched_time}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches",
+            "description": "Denial: one Punch Out per day. Reuses the date/time of POST Punch Out. Nothing is stored."
+          }
+        },
+        {
+          "name": "GET today after both (day complete)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"GET today returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"next_action is null after Punch In and Punch Out\", function () { pm.expect(data.next_action).to.be.null; });",
+                  "pm.test(\"latest punch is still returned\", function () { pm.expect(data.id).to.be.a(\"string\"); pm.expect(data.punched_time).to.be.a(\"string\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/da-services/attendance-punches/today",
+            "description": "After today's Punch In and Punch Out, next_action is null; id/date/time are the Punch Out's."
+          }
+        }
+      ]
+    }
+  ]
+}

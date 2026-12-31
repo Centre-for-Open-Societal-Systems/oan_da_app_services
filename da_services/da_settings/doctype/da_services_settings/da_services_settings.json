@@ -1,0 +1,320 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "creation": "2026-11-05 16:09:58.716410",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "master_data_domain",
+  "farmer_registry_domain",
+  "farmer_registry_form_register_id",
+  "crop_registry_domain",
+  "crop_registry_register_id",
+  "crop_registry_form_register_id",
+  "livestock_registry_domain",
+  "livestock_registry_register_id",
+  "column_break_cciq",
+  "da_registry_domain",
+  "da_registry_form_register_id",
+  "da_registry_tab_id",
+  "da_registry_timeout_seconds",
+  "da_registry_intake_form_id",
+  "da_registry_import_data_model_id",
+  "grievance_base_url",
+  "a2c_api_domain",
+  "grievance_max_files",
+  "grievance_max_file_size_mb",
+  "grievance_timeout_seconds",
+  "grievance_transfer_timeout_seconds",
+  "sec_master_sync",
+  "master_sync_username",
+  "master_sync_password",
+  "col_master_sync",
+  "master_sync_login_key",
+  "sec_password_reset",
+  "password_reset_login_key",
+  "use_fixed_otp",
+  "fixed_otp",
+  "otp_valid_minutes",
+  "otp_max_attempts",
+  "col_password_reset",
+  "otp_resend_seconds",
+  "otp_max_per_hour",
+  "keycloak_admin_timeout_seconds",
+  "sso_return_url",
+  "sso_timeout_seconds"
+ ],
+ "fields": [
+  {
+   "fieldname": "master_data_domain",
+   "fieldtype": "Data",
+   "label": "Master Data Domain",
+   "description": "Master Data host (e.g. master-data.development.oanstaging.com). Used for the geography and code lists, and by the DA Registry profile changes."
+  },
+  {
+   "description": "Account the daily syncs log in with through SSO. The geo master sync (DA Country / Region / Zone / Woreda / Kebele) sends its access token and CSRF token to Master Data; the farmer count sync (DA Kebele, then DA Hierarchy) sends them to the Farmer Registry.",
+   "fieldname": "sec_master_sync",
+   "fieldtype": "Section Break",
+   "label": "Master Data Sync"
+  },
+  {
+   "fieldname": "master_sync_username",
+   "fieldtype": "Data",
+   "label": "Username"
+  },
+  {
+   "fieldname": "master_sync_password",
+   "fieldtype": "Password",
+   "label": "Password"
+  },
+  {
+   "fieldname": "col_master_sync",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Login key of the IAM service (the key of /sso/login), e.g. agent.",
+   "fieldname": "master_sync_login_key",
+   "fieldtype": "Data",
+   "label": "Login Key"
+  },
+  {
+   "fieldname": "column_break_cciq",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "da_registry_domain",
+   "fieldtype": "Data",
+   "label": "DA Registry Domain"
+  },
+  {
+   "fieldname": "da_registry_form_register_id",
+   "fieldtype": "Data",
+   "label": "DA Registry Form Register ID"
+  },
+  {
+   "description": "Tab of the DA register that holds a DA's record with its education records and family members (the tab_id of register-data/get_tab_records), e.g. da_details_tab.",
+   "fieldname": "da_registry_tab_id",
+   "fieldtype": "Data",
+   "label": "DA Registry Tab ID"
+  },
+  {
+   "description": "Grievance APISIX gateway host only (e.g. https://grievance-service.development.oanstaging.com). Public paths are /v1/... rewritten to /api/v1/... . Do not use the Desk hostname and do not append /api.",
+   "fieldname": "grievance_base_url",
+   "fieldtype": "Data",
+   "label": "Grievance Base URL"
+  },
+  {
+   "description": "A2C (Access to Credit) API host (e.g. a2c-service.development.oanstaging.com or https://…). Loan list calls use /v1/loan-applications.",
+   "fieldname": "a2c_api_domain",
+   "fieldtype": "Data",
+   "label": "A2C API Domain"
+  },
+  {
+   "default": "10",
+   "description": "Maximum evidence files accepted in one grievance create or attachment upload request. The Grievance Service may still refuse a case that already carries files.",
+   "fieldname": "grievance_max_files",
+   "fieldtype": "Int",
+   "label": "Grievance Max Files Per Request"
+  },
+  {
+   "default": "10",
+   "description": "Maximum size of one evidence file, in MB, accepted by grievance create or attachment upload requests before they are sent to the Grievance Service.",
+   "fieldname": "grievance_max_file_size_mb",
+   "fieldtype": "Int",
+   "label": "Grievance Max File Size (MB)"
+  },
+  {
+   "default": "20",
+   "description": "Timeout in seconds for Grievance Service calls that do not move evidence files.",
+   "fieldname": "grievance_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Grievance Timeout (Seconds)"
+  },
+  {
+   "default": "120",
+   "description": "Timeout in seconds for Grievance Service calls that upload or download evidence files.",
+   "fieldname": "grievance_transfer_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Grievance Transfer Timeout (Seconds)"
+  },
+  {
+   "fieldname": "farmer_registry_domain",
+   "fieldtype": "Data",
+   "label": "Farmer Registry Domain"
+  },
+  {
+   "fieldname": "farmer_registry_form_register_id",
+   "fieldtype": "Data",
+   "label": "Farmer Registry Form Register ID"
+  },
+  {
+   "description": "Crop Sown staff host (e.g. staff-crop.development.oanstaging.com). Required.",
+   "fieldname": "crop_registry_domain",
+   "fieldtype": "Data",
+   "label": "Crop Registry Domain"
+  },
+  {
+   "description": "Crop Sown register UUID (register_id) of the registry intake form. Required for /registry_intake_form?form_name=cropsown; returned with the intake form. The form_id is sent by the caller.",
+   "fieldname": "crop_registry_register_id",
+   "fieldtype": "Data",
+   "label": "Crop Registry Register ID"
+  },
+  {
+   "description": "CropSown register UUID (register_id). Required; no get_all_registers discovery.",
+   "fieldname": "crop_registry_form_register_id",
+   "fieldtype": "Data",
+   "label": "Crop Registry Form Register ID"
+  },
+  {
+   "description": "Livestock staff host (e.g. staff-livestock.development.oanstaging.com). Required for GET /registry_intake_form?form_name=livestock.",
+   "fieldname": "livestock_registry_domain",
+   "fieldtype": "Data",
+   "label": "Livestock Registry Domain"
+  },
+  {
+   "description": "Livestock register UUID (register_id). Required; returned with the intake form. The form_id is sent by the caller.",
+   "fieldname": "livestock_registry_register_id",
+   "fieldtype": "Data",
+   "label": "Livestock Registry Register ID"
+  },
+  {
+   "collapsible": 1,
+   "description": "Forgot password and change password for portal users. The new password is set in Keycloak by the admin client (admin_client_id / admin_client_secret) of the login option below.",
+   "fieldname": "sec_password_reset",
+   "fieldtype": "Section Break",
+   "label": "Password Reset"
+  },
+  {
+   "description": "IAM login option (OAN IAM Service) whose Keycloak realm holds the portal users. Its admin client sets the password; the old password is checked through its login.",
+   "fieldname": "password_reset_login_key",
+   "fieldtype": "Link",
+   "label": "Login Key",
+   "options": "OAN IAM Service"
+  },
+  {
+   "default": "0",
+   "description": "Development only. When checked, every OTP is the Fixed OTP below and no SMS is sent. Never enable on staging or production: anyone who knows a username could reset that password. When unchecked and SMS is not available, the password APIs answer 503.",
+   "fieldname": "use_fixed_otp",
+   "fieldtype": "Check",
+   "label": "Use Fixed OTP"
+  },
+  {
+   "default": "000000",
+   "depends_on": "eval:doc.use_fixed_otp",
+   "description": "The OTP used while Use Fixed OTP is checked (4 to 8 digits).",
+   "fieldname": "fixed_otp",
+   "fieldtype": "Data",
+   "label": "Fixed OTP"
+  },
+  {
+   "default": "5",
+   "description": "How long an OTP (and its SMS) is valid, in minutes. At most 30: OAN Messaging refuses a longer-lived OTP SMS.",
+   "fieldname": "otp_valid_minutes",
+   "fieldtype": "Int",
+   "label": "OTP Valid Minutes",
+   "non_negative": 1
+  },
+  {
+   "default": "5",
+   "description": "Wrong tries allowed before the OTP is blocked.",
+   "fieldname": "otp_max_attempts",
+   "fieldtype": "Int",
+   "label": "OTP Max Attempts",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "col_password_reset",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "60",
+   "description": "Seconds before a new OTP can be requested; a request inside this window keeps the open OTP.",
+   "fieldname": "otp_resend_seconds",
+   "fieldtype": "Int",
+   "label": "OTP Resend Seconds",
+   "non_negative": 1
+  },
+  {
+   "default": "5",
+   "description": "OTPs one user can be sent per hour (forgot and change together); further requests get 429 TOO_MANY_OTPS.",
+   "fieldname": "otp_max_per_hour",
+   "fieldtype": "Int",
+   "label": "OTP Max Per Hour",
+   "non_negative": 1
+  },
+  {
+   "default": "15",
+   "description": "Timeout of each Keycloak admin API call.",
+   "fieldname": "keycloak_admin_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Keycloak Admin Timeout Seconds",
+   "non_negative": 1
+  },
+  {
+   "description": "Return URL of the IAM login used to check the old password (absolute http(s) URL). Empty: this site's URL.",
+   "fieldname": "sso_return_url",
+   "fieldtype": "Data",
+   "label": "SSO Return URL"
+  },
+  {
+   "default": "20",
+   "description": "Timeout of each call of the old-password check.",
+   "fieldname": "sso_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "SSO Timeout Seconds",
+   "non_negative": 1
+  },
+  {
+   "description": "Seconds a call to the DA Registry or Master Data may take before it is given up. Empty: 10.",
+   "fieldname": "da_registry_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "DA Registry Timeout (seconds)",
+   "non_negative": 1
+  },
+  {
+   "description": "Intake form of the DA register that the bulk agent import files are queued for (the intake_form_id of input-mechanism-data/enqueue_import_file). Required for the import.",
+   "fieldname": "da_registry_intake_form_id",
+   "fieldtype": "Data",
+   "label": "DA Registry Intake Form ID"
+  },
+  {
+   "description": "Data model of the bulk agent import file (the data_model_id of input-mechanism-data/enqueue_import_file). Required for the import.",
+   "fieldname": "da_registry_import_data_model_id",
+   "fieldtype": "Data",
+   "label": "DA Registry Import Data Model ID"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-30 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Settings",
+ "name": "DA Services Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "OAN Administrator",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

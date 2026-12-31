@@ -1,0 +1,1233 @@
+{
+  "info": {
+    "_postman_id": "51a5b11e-9bb2-4558-8bcd-10ba106580a8",
+    "name": "DA Services",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "59157441",
+    "_collection_link": "https://go.postman.co/collection/59157441-51a5b11e-9bb2-4558-8bcd-10ba106580a8?source=collection_link"
+  },
+  "item": [
+    {
+      "name": "0. Auth",
+      "item": [
+        {
+          "name": "SSO Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const jsonData = pm.response.json();\n\nif (jsonData && jsonData.data) {\n    pm.environment.set(\"access_token\", jsonData.data.access_token);\n    pm.environment.set(\"csrf_token\", jsonData.data.csrf_token);\n    console.log(\"access_token and csrf_token stored in environment.\");\n} else {\n    console.error(\"Unexpected response structure:\", jsonData);\n}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Client",
+                "value": "DA Web"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"username\": \"da-supervisor@services.com\",\n    \"password\": \"Super@123\",\n    \"key\": \"agent\"\n  }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/sso/login",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "sso",
+                "login"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1. Master Data & Attribute",
+      "item": [
+        {
+          "name": "Get Master Data",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/get_master_data?data_type=geo&field_name=region&parent=ET&current_page=1&page_size=100&search",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "get_master_data"
+              ],
+              "query": [
+                {
+                  "key": "data_type",
+                  "value": "geo",
+                  "description": "geo or attribute"
+                },
+                {
+                  "key": "field_name",
+                  "value": "region",
+                  "description": "CROP_COMMODITY"
+                },
+                {
+                  "key": "parent",
+                  "value": "ET"
+                },
+                {
+                  "key": "current_page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "100"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Master Data (POST)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrf_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/get_master_data",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "get_master_data"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data_type\": \"attribute\",\n  \"attribute_id\": \"LIVESTOCK_SEX\",\n  \"page_size\": 500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "POST /get_master_data: the same fields as the GET query, as a JSON body. For data_type=attribute the list can be named attribute_id instead of field_name (the registry intake form's code-list sources send {page_size, data_type, attribute_id}). Each row also carries attributes: for data_type=attribute, the value's extra columns as Master Data sends them (an object or null); null for geo."
+          },
+          "response": []
+        },
+        {
+          "name": "Get KB Category",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Get KB Category returns 2xx\", function () {",
+                  "    pm.expect(pm.response.code).to.be.within(200, 299);",
+                  "});",
+                  "const rows = ((pm.response.json() || {}).data) || [];",
+                  "if (rows[0] && rows[0].category_id) {",
+                  "    pm.collectionVariables.set(\"category_id\", rows[0].category_id);",
+                  "    if (pm.environment.name) pm.environment.set(\"category_id\", rows[0].category_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/categories?enabled=1",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "categories"
+              ],
+              "query": [
+                {
+                  "key": "enabled",
+                  "value": "1",
+                  "description": "Optional. 1 = enabled only, 0 = disabled only. Omit for all."
+                }
+              ]
+            },
+            "description": "Optional query enabled=0|1 (omit for all). Each row includes category_id and enabled."
+          },
+          "response": []
+        },
+        {
+          "name": "Create KB Category",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Create KB Category returns 2xx\", function () {",
+                  "    pm.expect(pm.response.code).to.be.within(200, 299);",
+                  "});",
+                  "const created = (pm.response.json() || {}).data || {};",
+                  "if (created.category_id) {",
+                  "    pm.collectionVariables.set(\"category_id\", created.category_id);",
+                  "    if (pm.environment.name) pm.environment.set(\"category_id\", created.category_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category_name\": \"{{category}}\",\n  \"category_name_am\": \"\",\n  \"color\": \"#4CAF50\",\n  \"sort_order\": 0,\n  \"enabled\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/categories",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "categories"
+              ]
+            },
+            "description": "Requires write on KB Category. category_name is required and unique. Server assigns category_id (KB-CAT-#####)."
+          },
+          "response": []
+        },
+        {
+          "name": "Update KB Category",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Update KB Category returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category_name_am\": \"Updated Amharic\",\n  \"color\": \"#2196F3\",\n  \"sort_order\": 1,\n  \"enabled\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/categories/{{category_id}}",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "categories",
+                "{{category_id}}"
+              ]
+            },
+            "description": "Update by category_id from GET/create. All body fields optional. Changing category_name does not change category_id."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Articles",
+      "item": [
+        {
+          "name": "List articles",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List articles returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Each listed item has who created and last changed it\", function () { var d = pm.response.json().data; var row = Array.isArray(d) ? d[0] : d; if (!row) { return; } pm.expect(row).to.have.property(\"owner\"); pm.expect(row).to.have.property(\"owner_full_name\"); pm.expect(row).to.have.property(\"creation\"); pm.expect(row).to.have.property(\"modified\"); pm.expect(row).to.have.property(\"modified_by\"); pm.expect(row).to.have.property(\"modified_by_full_name\"); });",
+                  "if ((pm.request.url.query.toObject() || {}).status === \"Published\") { pm.test(\"Published rows say whether the caller may archive them\", function () { (pm.response.json().data || []).forEach(function (row) { pm.expect(row.can_archive).to.be.a(\"boolean\"); }); }); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/articles?category={{category_id}}&language=EN&limit=20&start=0",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "articles"
+              ],
+              "query": [
+                {
+                  "key": "category",
+                  "value": "{{category_id}}"
+                },
+                {
+                  "key": "source",
+                  "value": "{{source}}",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "Published",
+                  "disabled": true
+                },
+                {
+                  "key": "language",
+                  "value": "EN"
+                },
+                {
+                  "key": "search",
+                  "value": "teff",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "start",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Readers see only Published items whose audience covers them; writers see every audience and every Published item, but Draft / Archived items only when their `owner` is allowed by the writer's User Permissions on User (themselves and their DA Hierarchy team; no User Permission on User = no limit) (optionally filter with status). Response meta: count, total, limit (max 100), start. Disabled query params are optional filters. `language` returns that language's title/summary (fallback to default). Each item also has `owner`, `owner_full_name`, `creation`, `modified`, `modified_by` and `modified_by_full_name` (the full names are null for a User without one). With `status=Published` each row also has `can_archive`: true when the caller is a writer and the row's `owner` is allowed by their User Permissions on User (themselves and their DA Hierarchy team; no User Permission on User = every owner); readers get false."
+          },
+          "response": []
+        },
+        {
+          "name": "Get article",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Get article returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Item has who created and last changed it\", function () { var d = pm.response.json().data; var row = Array.isArray(d) ? d[0] : d; if (!row) { return; } pm.expect(row).to.have.property(\"owner\"); pm.expect(row).to.have.property(\"owner_full_name\"); pm.expect(row).to.have.property(\"creation\"); pm.expect(row).to.have.property(\"modified\"); pm.expect(row).to.have.property(\"modified_by\"); pm.expect(row).to.have.property(\"modified_by_full_name\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/articles/{{article_id}}",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "articles",
+                "{{article_id}}"
+              ]
+            },
+            "description": "One article with every language version (title, summary, body) and its audience scopes. Each item also has `owner`, `owner_full_name`, `creation`, `modified`, `modified_by` and `modified_by_full_name` (the full names are null for a User without one). A Draft / Archived item whose `owner` the caller's User Permissions on User do not allow is answered 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Create article",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Create article returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });\nconst data = (pm.response.json() || {}).data || {};\nif (data.name) { pm.collectionVariables.set(\"article_id\", data.name); if (pm.environment.name) pm.environment.set(\"article_id\", data.name); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Teff row-planting: spacing and seed rate\",\n  \"summary\": \"Row planting at 20 cm spacing cuts seed rate to 5-8 kg/ha.\",\n  \"category\": \"{{category_id}}\",\n  \"source\": \"{{source}}\",\n  \"published_on\": \"2026-09-11\",\n  \"status\": \"Draft\",\n  \"languages\": [\n    {\n      \"language\": \"EN\",\n      \"title\": \"Teff row-planting: spacing and seed rate\",\n      \"summary\": \"Row planting at 20 cm spacing ...\",\n      \"body\": \"<p>Plant in rows 20 cm apart.</p>\"\n    },\n    {\n      \"language\": \"አማ\",\n      \"title\": \"የጤፍ በመስመር መዝራት\",\n      \"summary\": \"በ20 ሴ.ሜ ርቀት መዝራት ...\",\n      \"body\": \"<p>በመስመር ይዘሩ።</p>\"\n    }\n  ],\n  \"audience_scopes\": [\n    {\n      \"region\": \"{{region}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/articles",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "articles"
+              ]
+            },
+            "description": "Writers only. Required: title, category, and at least one language version. status defaults to Draft."
+          },
+          "response": []
+        },
+        {
+          "name": "Update article",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Update article returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"summary\": \"Updated summary\",\n  \"status\": \"Published\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/articles/{{article_id}}",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "articles",
+                "{{article_id}}"
+              ]
+            },
+            "description": "Writers only. Send only the keys to change. A table key (languages, audience_scopes) replaces the whole table."
+          },
+          "response": []
+        },
+        {
+          "name": "Archive article",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Archive article returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Archived\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/articles/{{article_id}}",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "articles",
+                "{{article_id}}"
+              ]
+            },
+            "description": "Archive instead of delete."
+          },
+          "response": []
+        },
+        {
+          "name": "Send article to farmers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Send to farmers returns 201\", function () { pm.expect(pm.response.code).to.eql(201); });\nconst data = (pm.response.json() || {}).data || {};\npm.test(\"Send request is queued\", function () { pm.expect(data.delivery_status).to.eql(\"Queued\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Daily update on weather\",\n  \"language\": \"EN\",\n  \"channels\": [\n    \"sms\",\n    \"telegram\"\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/articles/{{article_id}}/send-to-farmers",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "articles",
+                "{{article_id}}",
+                "send-to-farmers"
+              ]
+            },
+            "description": "Send to Farmers modal: records a KB Send Request; background jobs log each farmer of the area (KB Send Log) and queue one SMS each. message must fit one SMS part; channels must include sms (telegram is stored, not sent); language is one of the article's versions; area within the caller's User Permissions."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Videos",
+      "item": [
+        {
+          "name": "List videos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List videos returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Each listed item has who created and last changed it\", function () { var d = pm.response.json().data; var row = Array.isArray(d) ? d[0] : d; if (!row) { return; } pm.expect(row).to.have.property(\"owner\"); pm.expect(row).to.have.property(\"owner_full_name\"); pm.expect(row).to.have.property(\"creation\"); pm.expect(row).to.have.property(\"modified\"); pm.expect(row).to.have.property(\"modified_by\"); pm.expect(row).to.have.property(\"modified_by_full_name\"); });",
+                  "if ((pm.request.url.query.toObject() || {}).status === \"Published\") { pm.test(\"Published rows say whether the caller may archive them\", function () { (pm.response.json().data || []).forEach(function (row) { pm.expect(row.can_archive).to.be.a(\"boolean\"); }); }); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/videos?category={{category_id}}&limit=20&start=0",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "videos"
+              ],
+              "query": [
+                {
+                  "key": "category",
+                  "value": "{{category_id}}"
+                },
+                {
+                  "key": "source",
+                  "value": "{{source}}",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "Published",
+                  "disabled": true
+                },
+                {
+                  "key": "search",
+                  "value": "poultry",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "start",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Readers see only Published items whose audience covers them; writers see every audience and every Published item, but Draft / Archived items only when their `owner` is allowed by the writer's User Permissions on User (themselves and their DA Hierarchy team; no User Permission on User = no limit) (optionally filter with status). Response meta: count, total, limit (max 100), start. Disabled query params are optional filters. Each item also has `owner`, `owner_full_name`, `creation`, `modified`, `modified_by` and `modified_by_full_name` (the full names are null for a User without one). With `status=Published` each row also has `can_archive`: true when the caller is a writer and the row's `owner` is allowed by their User Permissions on User (themselves and their DA Hierarchy team; no User Permission on User = every owner); readers get false."
+          },
+          "response": []
+        },
+        {
+          "name": "Get video",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Get video returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });",
+                  "pm.test(\"Item has who created and last changed it\", function () { var d = pm.response.json().data; var row = Array.isArray(d) ? d[0] : d; if (!row) { return; } pm.expect(row).to.have.property(\"owner\"); pm.expect(row).to.have.property(\"owner_full_name\"); pm.expect(row).to.have.property(\"creation\"); pm.expect(row).to.have.property(\"modified\"); pm.expect(row).to.have.property(\"modified_by\"); pm.expect(row).to.have.property(\"modified_by_full_name\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/videos/{{video_id}}",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "videos",
+                "{{video_id}}"
+              ]
+            },
+            "description": "One video with its audience scopes. Each item also has `owner`, `owner_full_name`, `creation`, `modified`, `modified_by` and `modified_by_full_name` (the full names are null for a User without one). A Draft / Archived item whose `owner` the caller's User Permissions on User do not allow is answered 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Create video",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Create video returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });\nconst data = (pm.response.json() || {}).data || {};\nif (data.name) { pm.collectionVariables.set(\"video_id\", data.name); if (pm.environment.name) pm.environment.set(\"video_id\", data.name); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Profitable poultry farming started by a returnee\",\n  \"description\": \"Profitable poultry farming started by a returnee after migration.\",\n  \"youtube_url\": \"https://youtu.be/dQw4w9WgXcQ\",\n  \"category\": \"{{category_id}}\",\n  \"source\": \"{{source}}\",\n  \"published_on\": \"2026-10-07\",\n  \"status\": \"Draft\",\n  \"audience_scopes\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/videos",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "videos"
+              ]
+            },
+            "description": "Writers only. Required: title, youtube_url, category. youtube_id is parsed from the URL; thumbnail defaults to the YouTube thumbnail."
+          },
+          "response": []
+        },
+        {
+          "name": "Update video",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Update video returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Updated description\",\n  \"status\": \"Published\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/videos/{{video_id}}",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "videos",
+                "{{video_id}}"
+              ]
+            },
+            "description": "Writers only. Send only the keys to change."
+          },
+          "response": []
+        },
+        {
+          "name": "Archive video",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Archive video returns 2xx\", function () { pm.expect(pm.response.code).to.be.within(200, 299); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Archived\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/knowledge-base/videos/{{video_id}}",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "knowledge-base",
+                "videos",
+                "{{video_id}}"
+              ]
+            },
+            "description": "Archive instead of delete."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Beneficiary",
+      "item": [
+        {
+          "name": "Get Beneficiary Segments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": ""
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Farmer Beneficiaries",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/farmer-beneficiaries?limit=50&start=0",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "farmer-beneficiaries"
+              ],
+              "query": [
+                {
+                  "key": "farmer_id",
+                  "value": "FR-123",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "start",
+                  "value": "0"
+                },
+                {
+                  "key": "beneficiary_segment",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "region",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "zone",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "woreda",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "kebele",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "user",
+                  "value": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Rows include `farmer_id` and `farmer_name`."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Farmer Beneficiaries",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer $TOKEN"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"farmers\": [\n        {\"farmer_id\": \"FR-125\", \"farmer_name\": \"Abebe Kebede\"}\n    ],\n    \"region\": \"ET01\",\n    \"zone\": \"ET0101\",\n    \"woreda\": \"ET010108\",\n    \"kebele\": \"ET01010805\",\n    \"beneficiary_segment\": \"BS-00001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}api/v1/da-services/farmer-beneficiaries",
+              "host": [
+                "{{base_url}}api"
+              ],
+              "path": [
+                "v1",
+                "da-services",
+                "farmer-beneficiaries"
+              ]
+            },
+            "description": "Body `farmers`: 1-500 `{farmer_id, farmer_name}` objects, both required (the former `farmer_ids` is refused), plus `region`, `zone`, `woreda`, `kebele`, `beneficiary_segment`. Created rows include `farmer_name`."
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "article_id",
+      "value": ""
+    },
+    {
+      "key": "category_id",
+      "value": ""
+    },
+    {
+      "key": "region",
+      "value": ""
+    },
+    {
+      "key": "zone",
+      "value": ""
+    },
+    {
+      "key": "woreda",
+      "value": ""
+    }
+  ]
+}

@@ -1,0 +1,193 @@
+{
+ "actions": [],
+ "autoname": "format:FA-{YYYY}-{#######}",
+ "creation": "2026-12-03 15:00:00",
+ "description": "A farmer assigned to a Development Agent posted to the farmer's Kebele (Assign Farmer form).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sec_location",
+  "region",
+  "zone",
+  "col_location",
+  "woreda",
+  "kebele",
+  "sec_assignment",
+  "agent",
+  "da_id",
+  "agent_name",
+  "col_assignment",
+  "farmer_id",
+  "farmer_name",
+  "sec_audit",
+  "assigned_by",
+  "col_audit",
+  "assigned_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "sec_location",
+   "fieldtype": "Section Break",
+   "label": "Location"
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Region",
+   "options": "DA Region",
+   "reqd": 1
+  },
+  {
+   "fieldname": "zone",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Zone",
+   "options": "DA Zone",
+   "reqd": 1
+  },
+  {
+   "fieldname": "col_location",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "woreda",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Woreda",
+   "options": "DA Woreda",
+   "reqd": 1
+  },
+  {
+   "fieldname": "kebele",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Kebele",
+   "options": "DA Kebele",
+   "reqd": 1
+  },
+  {
+   "fieldname": "sec_assignment",
+   "fieldtype": "Section Break",
+   "label": "Assignment"
+  },
+  {
+   "description": "The Development Agent posted to the Kebele (DA Kebele Assignment).",
+   "fieldname": "agent",
+   "fieldtype": "Link",
+   "label": "Agent",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fetch_from": "agent.username",
+   "fieldname": "da_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "DA-ID",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fetch_from": "agent.full_name",
+   "fieldname": "agent_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Agent Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_assignment",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "The farmer's internal_record_id in the Farmer Registry (GET /farmers).",
+   "fieldname": "farmer_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Farmer ID",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "farmer_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Farmer Name"
+  },
+  {
+   "fieldname": "sec_audit",
+   "fieldtype": "Section Break",
+   "label": "Audit"
+  },
+  {
+   "fieldname": "assigned_by",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "label": "Assigned By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_audit",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "assigned_at",
+   "fieldtype": "Datetime",
+   "label": "Assigned At",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-08 11:34:15.068972",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "Farmer Assignment",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "OAN Administrator",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Supervisor"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Executive"
+  },
+  {
+   "read": 1,
+   "role": "Development Agent"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "farmer_name",
+ "track_changes": 1
+}

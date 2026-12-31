@@ -1,0 +1,303 @@
+{
+ "actions": [],
+ "autoname": "format:DA-BCT-{YYYY}-{#######}",
+ "creation": "2026-10-26 12:00:00",
+ "description": "One broadcast to the Development Agents or farmers of an area. DA submissions wait for Supervisor Approve then explicit Send; privileged senders queue delivery on insert.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+  "field_order": [
+  "title",
+  "region",
+  "zone",
+  "woreda",
+  "kebele",
+  "col_main",
+  "recipients",
+  "recipient_group",
+  "approval_status",
+  "delivery_status",
+  "logs_ready",
+  "logs_ready_at",
+  "sec_channels",
+  "in_app",
+  "col_channels_sms",
+  "sms",
+  "col_channels_telegram",
+  "telegram",
+  "sec_content",
+  "body",
+  "href",
+  "source",
+  "sec_evidence",
+  "evidence",
+  "sec_delivery",
+  "delivery_log"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title",
+   "length": 140,
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Region",
+   "options": "DA Region",
+   "read_only": 1
+  },
+  {
+   "fieldname": "zone",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Zone",
+   "options": "DA Zone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "woreda",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Woreda",
+   "options": "DA Woreda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kebele",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Kebele",
+   "options": "DA Kebele",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "recipients",
+   "fieldtype": "Int",
+   "label": "Recipients",
+   "read_only": 1
+  },
+  {
+   "default": "Development Agents",
+   "fieldname": "recipient_group",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Recipient Group",
+   "options": "Development Agents\nFarmers",
+   "read_only": 1
+  },
+  {
+   "default": "Pending",
+   "description": "Supervisor Approve / Reject for Development Agent submissions. Privileged senders start Approved. Delivery starts only after Send when Approved.",
+   "fieldname": "approval_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Approval Status",
+   "options": "Pending\nApproved\nRejected",
+   "read_only": 1
+  },
+  {
+   "description": "Empty until Send (or privileged create). Queued until the recipient logs are built, Sending while their SMS are queued, then Completed. Failed is taken up again every hour.",
+   "fieldname": "delivery_status",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Delivery Status",
+   "options": "\nQueued\nSending\nCompleted\nFailed",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Every recipient has a log row, so the SMS can be queued.",
+   "fieldname": "logs_ready",
+   "fieldtype": "Check",
+   "label": "Logs Ready for SMS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "logs_ready_at",
+   "fieldtype": "Datetime",
+   "label": "Logs Ready At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_channels",
+   "fieldtype": "Section Break",
+   "label": "Channels"
+  },
+  {
+   "default": "1",
+   "fieldname": "in_app",
+   "fieldtype": "Check",
+   "label": "In-App",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_channels_sms",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "sms",
+   "fieldtype": "Check",
+   "label": "SMS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_channels_telegram",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "telegram",
+   "fieldtype": "Check",
+   "label": "Telegram",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_content",
+   "fieldtype": "Section Break",
+   "label": "Content"
+  },
+  {
+   "fieldname": "body",
+   "fieldtype": "Small Text",
+   "label": "Body",
+   "read_only": 1
+  },
+  {
+   "description": "Portal path the notification navigates to, e.g. /notifications.",
+   "fieldname": "href",
+   "fieldtype": "Data",
+   "label": "Link",
+   "read_only": 1
+  },
+  {
+   "description": "Signal source the sender chose: Knowledge, Emergency, Weather or Informational.",
+   "fieldname": "source",
+   "fieldtype": "Data",
+   "label": "Signal source",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_evidence",
+   "fieldtype": "Section Break",
+   "label": "Evidence"
+  },
+  {
+   "description": "Garage evidence blobs (s3:// pointers). Child row name is the document_id for GET /documents?registry=da-services.",
+   "fieldname": "evidence",
+   "fieldtype": "Table",
+   "label": "Evidence",
+   "options": "DA Broadcast Attachment"
+  },
+  {
+   "fieldname": "sec_delivery",
+   "fieldtype": "Section Break",
+   "label": "Delivery Log",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "delivery_log",
+   "fieldtype": "Table",
+   "label": "Delivery Log",
+   "options": "DA Broadcast Delivery Log",
+   "permlevel": 1,
+   "read_only": 1
+  }
+ ],
+ "links": [
+  {
+   "group": "Delivery",
+   "link_doctype": "DA Broadcast Farmer Log",
+   "link_fieldname": "broadcast"
+  }
+ ],
+ "modified": "2026-12-29 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "DA Broadcast",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "OAN Administrator",
+   "share": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Communications Officer",
+   "create": 1
+  },
+  {
+   "role": "Development Agent",
+   "read": 1,
+   "create": 1
+  },
+  {
+   "role": "Supervisor",
+   "read": 1,
+   "create": 1
+  },
+  {
+   "role": "Executive",
+   "read": 1,
+   "create": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "OAN Administrator"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Communications Officer"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Supervisor"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

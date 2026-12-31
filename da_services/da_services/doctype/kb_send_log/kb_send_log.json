@@ -1,0 +1,238 @@
+{
+ "actions": [],
+ "autoname": "format:KB-SND-{#######}",
+ "creation": "2026-11-09 12:00:00",
+ "description": "One send of a KB Article to one recipient: a farmer of a KB Send Request, with the state of their SMS. KB Article.send_count is derived from these rows.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "article",
+  "recipient",
+  "channel",
+  "col_a",
+  "sent_by",
+  "sent_on",
+  "send_request",
+  "status",
+  "oan_message",
+  "telegram_status",
+  "telegram_message",
+  "sec_farmer",
+  "farmer_id",
+  "reg_id",
+  "farmer_name",
+  "phone",
+  "col_farmer",
+  "region",
+  "zone",
+  "woreda",
+  "kebele"
+ ],
+ "fields": [
+  {
+   "fieldname": "article",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Article",
+   "options": "KB Article",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "Phone number, Telegram id or farmer reference.",
+   "fieldname": "recipient",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Recipient",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "channel",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Channel",
+   "options": "SMS\nTelegram\nWhatsApp",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "col_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sent_by",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Sent By",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "sent_on",
+   "fieldtype": "Datetime",
+   "label": "Sent On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "send_request",
+   "fieldtype": "Link",
+   "label": "Send Request",
+   "options": "KB Send Request",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "\nQueued\nSent\nDelivered\nFailed\nUnknown\nNot sent",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "The SMS state, copied from its OAN Message. Empty when the send had no SMS."
+  },
+  {
+   "fieldname": "oan_message",
+   "fieldtype": "Data",
+   "label": "OAN Message",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "telegram_status",
+   "fieldtype": "Select",
+   "label": "Telegram Status",
+   "options": "\nQueued\nSent\nFailed\nUnknown\nNot sent",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "The Telegram state, copied from its OAN Message. Not sent: no phone, or no Telegram chat linked to it. Empty when the send had no Telegram.",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "telegram_message",
+   "fieldtype": "Data",
+   "label": "Telegram OAN Message",
+   "read_only": 1,
+   "search_index": 1,
+   "description": "The OAN Message row of the Telegram message."
+  },
+  {
+   "fieldname": "sec_farmer",
+   "fieldtype": "Section Break",
+   "label": "Farmer"
+  },
+  {
+   "fieldname": "farmer_id",
+   "fieldtype": "Data",
+   "label": "Farmer ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reg_id",
+   "fieldtype": "Data",
+   "label": "Registration ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "farmer_name",
+   "fieldtype": "Data",
+   "label": "Farmer Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "phone",
+   "fieldtype": "Data",
+   "label": "Phone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_farmer",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Link",
+   "label": "Region",
+   "options": "DA Region",
+   "read_only": 1
+  },
+  {
+   "fieldname": "zone",
+   "fieldtype": "Link",
+   "label": "Zone",
+   "options": "DA Zone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "woreda",
+   "fieldtype": "Link",
+   "label": "Woreda",
+   "options": "DA Woreda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kebele",
+   "fieldtype": "Link",
+   "label": "Kebele",
+   "options": "DA Kebele",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-23 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "KB Send Log",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "create": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "OAN Administrator"
+  },
+  {
+   "create": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Communications Officer"
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Development Agent"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Supervisor"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Executive"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "article",
+ "track_changes": 1
+}

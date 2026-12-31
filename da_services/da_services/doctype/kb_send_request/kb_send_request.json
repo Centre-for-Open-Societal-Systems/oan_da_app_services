@@ -1,0 +1,205 @@
+{
+ "actions": [],
+ "autoname": "format:KB-REQ-{YYYY}-{#######}",
+ "creation": "2026-12-17 12:00:00",
+ "description": "One Send to Farmers of a KB Article: the form as submitted. The farmers it reached are its KB Send Log rows.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "article",
+  "language",
+  "col_main",
+  "recipients",
+  "delivery_status",
+  "logs_ready",
+  "logs_ready_at",
+  "sec_area",
+  "region",
+  "zone",
+  "col_area",
+  "woreda",
+  "kebele",
+  "sec_channels",
+  "sms",
+  "col_channels",
+  "telegram",
+  "sec_message",
+  "message"
+ ],
+ "fields": [
+  {
+   "fieldname": "article",
+   "fieldtype": "Link",
+   "label": "Article",
+   "options": "KB Article",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "language",
+   "fieldtype": "Data",
+   "label": "Language",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "recipients",
+   "fieldtype": "Int",
+   "label": "Recipients",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "delivery_status",
+   "fieldtype": "Select",
+   "label": "Delivery Status",
+   "options": "\nQueued\nSending\nCompleted\nFailed",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "logs_ready",
+   "fieldtype": "Check",
+   "label": "Logs Ready",
+   "read_only": 1,
+   "description": "The farmer rows are all written; the SMS job may run."
+  },
+  {
+   "fieldname": "logs_ready_at",
+   "fieldtype": "Datetime",
+   "label": "Logs Ready At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_area",
+   "fieldtype": "Section Break",
+   "label": "Area"
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Link",
+   "label": "Region",
+   "options": "DA Region",
+   "read_only": 1
+  },
+  {
+   "fieldname": "zone",
+   "fieldtype": "Link",
+   "label": "Zone",
+   "options": "DA Zone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_area",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "woreda",
+   "fieldtype": "Link",
+   "label": "Woreda",
+   "options": "DA Woreda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kebele",
+   "fieldtype": "Link",
+   "label": "Kebele",
+   "options": "DA Kebele",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_channels",
+   "fieldtype": "Section Break",
+   "label": "Channels"
+  },
+  {
+   "fieldname": "sms",
+   "fieldtype": "Check",
+   "label": "SMS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_channels",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "telegram",
+   "fieldtype": "Check",
+   "label": "Telegram",
+   "read_only": 1,
+   "description": "Asked for by the sender; not delivered until farmers have a Telegram chat id."
+  },
+  {
+   "fieldname": "sec_message",
+   "fieldtype": "Section Break",
+   "label": "Message"
+  },
+  {
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "Message",
+   "reqd": 1,
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-17 12:00:00",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "KB Send Request",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "create": 1,
+   "export": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "OAN Administrator",
+   "create": 1,
+   "export": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Communications Officer",
+   "create": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Supervisor",
+   "create": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Executive",
+   "create": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Development Agent",
+   "create": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "article",
+ "track_changes": 1
+}

@@ -1,0 +1,944 @@
+{
+  "info": {
+    "_postman_id": "oan-da-beneficiary-segments",
+    "name": "OAN DA Beneficiary Segments",
+    "description": "Create, update, switch on / off and list Beneficiary Segments (the Model Farmer packages).\n\nBase path: /api/v1/da-services\n\n## Run order\n1. SSO Login (or Local Login on a local site) with an account whose role may create segments\n2. Create segment: stores `segment_id`\n3. Update / Switch off / Switch on\n4. List\n\n## Auth\nBearer token from the login request.\n\n## Who may do what\nWho may create and update is the Beneficiary Segment DocType's role permission in Frappe; a role without it gets 403 PERMISSION_DENIED. Every signed-in role may list the active segments. `include_inactive` is honoured for a caller with write permission on the DocType.\n\n## Notes\n`title` is required and unique; Frappe validates the fields (required, unique, field length) and answers 400 VALIDATION_ERROR. There is no delete: a segment is switched off with `is_active: false`.\n\nAdding farmers to a segment is `POST /farmer-beneficiaries` (DA Services collection).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8200"
+    },
+    {
+      "key": "usr",
+      "value": ""
+    },
+    {
+      "key": "pwd",
+      "value": ""
+    },
+    {
+      "key": "sso_key",
+      "value": ""
+    },
+    {
+      "key": "access_token",
+      "value": ""
+    },
+    {
+      "key": "csrf_token",
+      "value": ""
+    },
+    {
+      "key": "segment_id",
+      "value": ""
+    },
+    {
+      "key": "segment_title",
+      "value": ""
+    },
+    {
+      "key": "region",
+      "value": "ET04"
+    },
+    {
+      "key": "zone",
+      "value": "ET04-Z01"
+    },
+    {
+      "key": "woreda",
+      "value": "ET04-W01"
+    },
+    {
+      "key": "kebele",
+      "value": "ET04-W01-K01"
+    },
+    {
+      "key": "farmer_id",
+      "value": ""
+    },
+    {
+      "key": "farmer_name",
+      "value": "Abebe Kebede"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Auth",
+      "item": [
+        {
+          "name": "SSO Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"SSO Login returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "if (data.access_token) { pm.collectionVariables.set(\"access_token\", data.access_token); pm.environment.set(\"access_token\", data.access_token); }",
+                  "if (data.csrf_token) { pm.collectionVariables.set(\"csrf_token\", data.csrf_token); pm.environment.set(\"csrf_token\", data.csrf_token); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Client",
+                "value": "DA Web"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/sso/login",
+            "description": "Signs in through IAM and stores access_token. Use an account whose role may create and update segments.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{usr}}\",\n  \"password\": \"{{pwd}}\",\n  \"key\": \"{{sso_key}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Local Login (Frappe user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Login returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "if (data.access_token) { pm.collectionVariables.set(\"access_token\", data.access_token); pm.environment.set(\"access_token\", data.access_token); }",
+                  "if (data.csrf_token) { pm.collectionVariables.set(\"csrf_token\", data.csrf_token); pm.environment.set(\"csrf_token\", data.csrf_token); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/auth/login",
+            "description": "For a local site whose users are not in IAM: signs in with a Frappe user and password and stores access_token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"usr\": \"{{usr}}\",\n  \"pwd\": \"{{pwd}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Create",
+      "item": [
+        {
+          "name": "Create segment",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"segment_title\", \"Postman Package \" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Create returns 201\", function () { pm.response.to.have.status(201); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Returns the new segment, active\", function () {",
+                  "  pm.expect(data).to.have.all.keys(\"name\", \"title\", \"short_desc\", \"long_desc\", \"eligibility_criteria\", \"criteria_document_name\", \"is_active\");",
+                  "  pm.expect(data.name).to.match(/^BS-/);",
+                  "  pm.expect(data.is_active).to.eql(1);",
+                  "});",
+                  "if (data.name) { pm.collectionVariables.set(\"segment_id\", data.name); pm.environment.set(\"segment_id\", data.name); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments",
+            "description": "POST /beneficiary-segments: creates a package (201). Allowed by the DocType's role permission.\n\n### Body\n| Field | Required | Notes |\n| --- | --- | --- |\n| title | yes | Unique |\n| short_desc | no | Short text |\n| long_desc | no | Free text |\n| is_active | no | Default true |\n\nThe id (`BS-00001`) is set by the backend and stored in `segment_id`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"{{segment_title}}\",\n  \"is_active\": true,\n  \"eligibility_criteria\": \"Attended the training\\nFollows the practice\",\n  \"short_desc\": \"Row planting steps for Meher-season teff\",\n  \"long_desc\": \"Seed rate, row spacing, weeding and urea top-dressing steps.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create with the same title (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Duplicate title returns 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Says the title must be unique\", function () { pm.expect(pm.response.json().message).to.include(\"unique\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments",
+            "description": "Title is unique on the DocType: Frappe refuses a second segment with the same title, 400 VALIDATION_ERROR.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"{{segment_title}}\",\n  \"eligibility_criteria\": \"Attended the training\\nFollows the practice\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create without a title (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Missing title returns 400\", function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments",
+            "description": "title is required: 400 VALIDATION_ERROR.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"short_desc\": \"No title\",\n  \"eligibility_criteria\": \"Attended the training\\nFollows the practice\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create without eligibility criteria (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Missing criteria returns 400\", function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"{{segment_title}} no criteria\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Update",
+      "item": [
+        {
+          "name": "Update title and descriptions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Update returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Text changed, on / off state kept\", function () {",
+                  "  pm.expect(data.short_desc).to.eql(\"Updated short description\");",
+                  "  pm.expect(data.is_active).to.eql(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments/{{segment_id}}",
+            "description": "PATCH /beneficiary-segments/{id}: only the fields sent change. A description sent as \"\" is cleared. Allowed by the DocType's role permission.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"{{segment_title}} v2\",\n  \"short_desc\": \"Updated short description\",\n  \"long_desc\": \"Updated long description\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Change to a criteria document (multipart)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Upload returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"The row names the document\", function () { pm.expect(pm.response.json().data.criteria_document_name).to.be.a(\"string\").and.not.empty; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments/{{segment_id}}",
+            "description": "PATCH /beneficiary-segments/{id} as multipart/form-data: the `file` part becomes the segment's criteria document (PDF, JPG or PNG; a new one replaces the former) and `eligibility_criteria` sent empty clears the written criteria. A segment has written criteria or a document, not both. Choose a file for `file` before sending. Needs Garage configured in DA Storage Settings.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "eligibility_criteria",
+                  "value": "",
+                  "type": "text",
+                  "description": "Empty: the document takes the place of the written criteria"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "PDF, JPG or PNG"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Open the criteria document",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Open returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Returns a short-lived URL\", function () { pm.expect(pm.response.json().data.url).to.match(/^https?:/); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/documents/{{segment_id}}?registry=da-services",
+            "description": "GET /documents/{segment id}?registry=da-services: the common document API with a Beneficiary Segment id returns `{document_id, url, registry}` for its criteria document. Needs read permission on the segment; 404 when the segment has no document."
+          }
+        },
+        {
+          "name": "Change back to written criteria",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Remove returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"The row has no document\", function () { pm.expect(pm.response.json().data.criteria_document_name).to.eql(null); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments/{{segment_id}}",
+            "description": "PATCH /beneficiary-segments/{id} with `eligibility_criteria` and `remove_document: true`: the segment has written criteria again and the document is deleted from storage. `remove_document` alone is refused: a segment cannot be left with neither.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eligibility_criteria\": \"Attended the training\\nFollows the practice\",\n  \"remove_document\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Switch off (toggle)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Toggle returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Segment is inactive\", function () { pm.expect(pm.response.json().data.is_active).to.eql(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments/{{segment_id}}",
+            "description": "Switches the segment off. It leaves the active list; its Farmer Beneficiaries stay as they are.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_active\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Switch on (toggle)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Toggle returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Segment is active\", function () { pm.expect(pm.response.json().data.is_active).to.eql(1); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments/{{segment_id}}",
+            "description": "Switches the segment back on.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Update with an empty body (no change)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Empty body returns 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments/{{segment_id}}",
+            "description": "Nothing is sent, so nothing changes: 200 with the segment as it is.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Update an unknown id (not found)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Unknown id returns 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments/BS-NOPE",
+            "description": "404 NOT_FOUND.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_active\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. List",
+      "item": [
+        {
+          "name": "List active segments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Data is a list\", function () { pm.expect(pm.response.json().data).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments?limit=100&start=0&get_count=true",
+            "description": "GET /beneficiary-segments: the active segments, newest first. `get_count=true` adds `farmer_beneficiary_count`. Rows carry no `is_active` here (every row is active)."
+          }
+        },
+        {
+          "name": "List with inactive segments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Rows carry is_active when inactive segments are included\", function () {",
+                  "  if (body.meta.include_inactive && body.data.length) { pm.expect(body.data[0]).to.have.property(\"is_active\"); }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments?limit=500&get_count=true&include_inactive=true",
+            "description": "`include_inactive=true` adds the switched-off segments and `is_active` (1 / 0) to each row. Honoured for a caller with write permission on the DocType; for anyone else it is ignored and `meta.include_inactive` is false."
+          }
+        },
+        {
+          "name": "Search segments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Search returns 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/beneficiary-segments?search=Postman&include_inactive=true",
+            "description": "`search` matches the title or the short description."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Farmer Beneficiaries",
+      "item": [
+        {
+          "name": "Create farmer beneficiaries",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"farmer_id\")) { pm.collectionVariables.set(\"farmer_id\", \"FR-\" + Date.now()); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Create returns 201\", function () { pm.response.to.have.status(201); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Every created row has its farmer_name\", function () {",
+                  "  pm.expect(data).to.have.all.keys(\"created\", \"skipped\");",
+                  "  (data.created || []).forEach(function (row) { pm.expect(row.farmer_name).to.be.a(\"string\").and.not.empty; });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries",
+            "description": "POST /farmer-beneficiaries: one Farmer Beneficiary per farmer (201), all in the same segment and area; `user` is the caller. A farmer already in the segment is listed in `skipped`.\n\n### Body\n| Field | Required | Notes |\n| --- | --- | --- |\n| farmers | yes | 1-500 objects `{farmer_id, farmer_name}`, both non-blank; a repeated `farmer_id` keeps its first entry |\n| region, zone, woreda, kebele | yes | Shared by every row |\n| beneficiary_segment | yes | An active segment |\n\nThe former `farmer_ids` (ids without names) is refused with 400: every row needs a Farmer Name.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmers\": [\n    {\"farmer_id\": \"{{farmer_id}}\", \"farmer_name\": \"{{farmer_name}}\", \"confirmed_criteria\": \"Attended the training\\nFollows the practice\"}\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create with a farmer without a name (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Names the item without a name\", function () { pm.expect(pm.response.json().message).to.include(\"needs a farmer_name\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries",
+            "description": "Every item of `farmers` needs a non-blank `farmer_name`: 400, and nothing is created.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmers\": [\n    {\"farmer_id\": \"{{farmer_id}}\"}\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create without the criteria confirmed (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Says the criteria must be confirmed\", function () { pm.expect(pm.response.json().message).to.include(\"must be confirmed\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmers\": [\n    {\"farmer_id\": \"{{farmer_id}}-X\", \"farmer_name\": \"{{farmer_name}}\"}\n  ],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create with the former farmer_ids (refused)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Says to send farmers\", function () { pm.expect(pm.response.json().message).to.include(\"farmer_ids is no longer accepted\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries",
+            "description": "`farmer_ids` without names is no longer accepted: 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmer_ids\": [\"{{farmer_id}}\"],\n  \"region\": \"{{region}}\",\n  \"zone\": \"{{zone}}\",\n  \"woreda\": \"{{woreda}}\",\n  \"kebele\": \"{{kebele}}\",\n  \"beneficiary_segment\": \"{{segment_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List farmer beneficiaries",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Rows have farmer_name\", function () {",
+                  "  (pm.response.json().data || []).forEach(function (row) { pm.expect(row).to.have.property(\"farmer_name\"); });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmer-beneficiaries?beneficiary_segment={{segment_id}}&limit=50&start=0",
+            "description": "GET /farmer-beneficiaries: optional exact-match filters `farmer_id`, `beneficiary_segment`, `region`, `zone`, `woreda`, `kebele`, `user`; `limit` (1-500, default 100), `start`. Rows: `name, user, farmer_id, farmer_name, region, zone, woreda, kebele, beneficiary_segment, creation, modified`. Role permissions and User Permissions decide which rows come back."
+          }
+        }
+      ]
+    }
+  ]
+}

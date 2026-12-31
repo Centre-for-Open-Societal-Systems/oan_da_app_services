@@ -1,0 +1,258 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "creation": "2026-11-20 21:54:27.583849",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "full_name",
+  "da_id",
+  "designation",
+  "title",
+  "status",
+  "farmer_count",
+  "sec_location",
+  "country",
+  "region",
+  "zone",
+  "col_break_location",
+  "woreda",
+  "kebele",
+  "sec_da_record",
+  "fayda_id",
+  "mobile_number",
+  "col_break_da_record",
+  "specialisation",
+  "reports_to",
+  "section_break_c7ae",
+  "lft",
+  "rgt",
+  "is_group",
+  "old_parent",
+  "parent_da_hierarchy"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_break_c7ae",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "lft",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "Left",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "rgt",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "Right",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_group",
+   "fieldtype": "Check",
+   "label": "Is Group"
+  },
+  {
+   "fieldname": "old_parent",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "ignore_user_permissions": 1,
+   "label": "Old Parent",
+   "options": "DA Hierarchy"
+  },
+  {
+   "fieldname": "parent_da_hierarchy",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "label": "Parent DA Hierarchy",
+   "options": "DA Hierarchy"
+  },
+  {
+   "description": "Empty only on the root, All DA Hierarchy.",
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "in_list_view": 1,
+   "label": "User",
+   "options": "User",
+   "unique": 1
+  },
+  {
+   "fetch_from": "user.full_name",
+   "fieldname": "full_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Full Name",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "user.username",
+   "fieldname": "da_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "DA-ID",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Designation",
+   "link_filters": "[[\"DA Position\",\"is_active\",\"=\",1]]",
+   "options": "DA Position"
+  },
+  {
+   "description": "Full name and designation, kept on every save: the node's title in Desk.",
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Title",
+   "read_only": 1
+  },
+  {
+   "default": "Active",
+   "description": "From the DA Registry record's record_status at each login sync: ACTIVE is Active, anything else Inactive. An Inactive node stays in the tree but is left out of team lists, and its user sees only themselves.",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Active\nInactive",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "The DA Kebele farmer counts summed for this node's Kebele, else its Woreda / Zone / Region. Updated daily by the farmer count sync.",
+   "fieldname": "farmer_count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Farmer Count",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_location",
+   "fieldtype": "Section Break",
+   "label": "Location"
+  },
+  {
+   "fieldname": "country",
+   "fieldtype": "Link",
+   "label": "Country",
+   "options": "DA Country"
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Region",
+   "options": "DA Region"
+  },
+  {
+   "fieldname": "zone",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Zone",
+   "options": "DA Zone"
+  },
+  {
+   "fieldname": "col_break_location",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "woreda",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Woreda",
+   "options": "DA Woreda"
+  },
+  {
+   "fieldname": "kebele",
+   "fieldtype": "Link",
+   "label": "Kebele",
+   "options": "DA Kebele"
+  },
+  {
+   "fieldname": "sec_da_record",
+   "fieldtype": "Section Break",
+   "label": "DA Record"
+  },
+  {
+   "description": "The DA's Fayda (National ID) number, from the DA Registry record.",
+   "fieldname": "fayda_id",
+   "fieldtype": "Data",
+   "label": "Fayda ID"
+  },
+  {
+   "description": "The DA's mobile number, from the DA Registry record.",
+   "fieldname": "mobile_number",
+   "fieldtype": "Data",
+   "label": "Mobile Number"
+  },
+  {
+   "description": "The DA_SPECIALISATION Master Data code, from the DA Registry record.",
+   "fieldname": "specialisation",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Specialisation"
+  },
+  {
+   "description": "The boss's DA-ID from the DA Registry record. The node is placed under the node of the User with that username, as soon as that User exists.",
+   "fieldname": "reports_to",
+   "fieldtype": "Data",
+   "label": "Reports To (DA-ID)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_break_da_record",
+   "fieldtype": "Column Break"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "is_tree": 1,
+ "links": [],
+ "modified": "2026-12-23 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "DA Services",
+ "name": "DA Hierarchy",
+ "naming_rule": "By script",
+ "nsm_parent_field": "parent_da_hierarchy",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "All"
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "search_fields": "full_name,designation",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 1
+}

@@ -1,0 +1,1635 @@
+{
+  "info": {
+    "_postman_id": "oan-da-visits",
+    "name": "OAN DA Visits",
+    "description": "Plan / list / reschedule / cancel / start / submit farm visits with a farmer.\n\nBase path: /api/v1/da-services\n\n## Run order (happy path)\n1. SSO Login — `POST /api/v1/da-services/sso/login` with `username`, `password`, `key`. Set `user` to the DA's Frappe User (email), usually the same as `usr` when a DA self-plans\n2. (Optional) GET farmer profile — confirms farmer exists in DA Farmer Reference / registry cache\n3. (Optional, Manual kebele mode only) Create farmer link — Supervisor\n4. Plan a visit (requires `user`) → stores visit_id\n4b. (Optional) Plan visits batch — body `{ user, visits: [1..5] }` same route\n5. Get visit / List visits\n6. Start visit → Submit outcome → (optional) Attachments\n7. Activity report\n\n## Auth\nSign in with SSO Login only (`POST /api/v1/da-services/sso/login`). Visits are DA Services native DocTypes — send `Authorization: Bearer {{access_token}}`. No staff CSRF pair is required for these routes (unlike Crop / Livestock / Grievance registry intake); `csrf_token` is stored from SSO for other collections that need it.\n\n## Scope\nAccess and row visibility: DA Visit DocType permissions + permission hooks + User Permissions (`get_list` / `check_permission` / create). No hardcoded `require_roles` on visit handlers. List query args only narrow the permitted set (date, status, farmer_id, da_id, region, zone, woreda, kebele).\n\n## Farmer registry before link / schedule\n- **Manual farmer link** (`POST /farmer-links`): farmer must already exist in **DA Farmer Reference** (synced from Farmer Registry), `registration_state=APPROVED`, same Kebele as the DA's Effective Manual assignment. It does **not** call the live Farmer Registry API at link time.\n- **Plan visit** (`POST /visits`): requires `farmer_id`, `user` (User Link for the assigned DA), `scheduled_date`, `scheduled_time`, `visit_type`, `duration_min` and `region_code` / `zone_code` / `woreda_code` / `kebele_code` (no server defaults); `plot_ref` is optional. Does **not** verify the farmer against Farmer Registry or require an active DA Farmer Link. Does **not** fall back to session user when `user` is omitted. An open visit with an overlapping specialization → 409 `DUPLICATE_ENTRY`, checked on the farmer first, then the plot: without `plot_ref` any open visit of the farmer conflicts; with `plot_ref`, an open visit on the same plot or one with no plot conflicts.\n\nDatetimes are site-local (Africa/Addis_Ababa in prod), ISO without offset.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8200"
+    },
+    {
+      "key": "usr",
+      "value": ""
+    },
+    {
+      "key": "pwd",
+      "value": ""
+    },
+    {
+      "key": "sso_key",
+      "value": ""
+    },
+    {
+      "key": "access_token",
+      "value": ""
+    },
+    {
+      "key": "csrf_token",
+      "value": ""
+    },
+    {
+      "key": "farmer_id",
+      "value": "FR-427495614351"
+    },
+    {
+      "key": "farmer_name",
+      "value": "Postman Visit Farmer"
+    },
+    {
+      "key": "user",
+      "value": ""
+    },
+    {
+      "key": "da_id",
+      "value": ""
+    },
+    {
+      "key": "visit_id",
+      "value": ""
+    },
+    {
+      "key": "attachment_id",
+      "value": ""
+    },
+    {
+      "key": "client_op_id",
+      "value": ""
+    },
+    {
+      "key": "week",
+      "value": "2026-W44"
+    },
+    {
+      "key": "visit_date",
+      "value": "2026-11-10"
+    },
+    {
+      "key": "visit_time",
+      "value": "09:00"
+    },
+    {
+      "key": "plot_ref",
+      "value": "BT-0472"
+    },
+    {
+      "key": "plot_name",
+      "value": "Riverside plot"
+    },
+    {
+      "key": "region_code",
+      "value": "ET01"
+    },
+    {
+      "key": "zone_code",
+      "value": "ET0101"
+    },
+    {
+      "key": "woreda_code",
+      "value": "ET010101"
+    },
+    {
+      "key": "kebele_code",
+      "value": "ET01010101"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Auth",
+      "item": [
+        {
+          "name": "SSO Login",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Client",
+                "value": "DA Web"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{usr}}\",\n  \"password\": \"{{pwd}}\",\n  \"key\": \"{{sso_key}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/sso/login",
+            "description": "Required login. POST /api/v1/da-services/sso/login with username, password, key (IAM login key, e.g. agent). Stores access_token and csrf_token. If `user` is empty, copies `usr` into `user` for plan bodies (DA self-plan). Override `user` when a Supervisor plans for another DA. On 401, re-run SSO Login."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"SSO Login returns 200\", function () { pm.response.to.have.status(200); });",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"SSO Login returns access_token\", function () {",
+                  "    pm.expect(data.access_token, \"data.access_token\").to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "function save(key, value) {",
+                  "    if (!value) return;",
+                  "    pm.collectionVariables.set(key, value);",
+                  "    if (pm.environment.name) pm.environment.set(key, value);",
+                  "}",
+                  "save(\"access_token\", data.access_token);",
+                  "save(\"csrf_token\", data.csrf_token);",
+                  "// Plan bodies need the Frappe User Link from whoami (often *@iam.internal), not the Keycloak username.",
+                  "const who = data.user || {};",
+                  "const frappeUser = who.user || who.email || who.name;",
+                  "if (frappeUser) {",
+                  "  save(\"user\", frappeUser);",
+                  "} else {",
+                  "  const usr = pm.environment.get(\"usr\") || pm.collectionVariables.get(\"usr\");",
+                  "  const existingUser = pm.environment.get(\"user\") || pm.collectionVariables.get(\"user\");",
+                  "  if (usr && !existingUser) save(\"user\", usr);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1. Farmer check (optional before plan / link)",
+      "description": "Recommended before scheduling: confirm the farmer is visible to the caller. Profile resolves FR-… to the registry internal id and enforces scope (DA must be linked / in assigned kebele; Supervisor/Executive by geography).",
+      "item": [
+        {
+          "name": "Get farmer profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/profile",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "farmers",
+                "{{farmer_id}}",
+                "profile"
+              ]
+            },
+            "description": "Path: farmer_id (FR-… or registry internal id).\n\nUses Farmer Registry via DA Farmer Reference cache. Returns profile + is_linked + last visit.\n\nDependency: farmer must be syncable into DA Farmer Reference; caller must have scope."
+          },
+          "response": []
+        },
+        {
+          "name": "Get farmer permissions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/permissions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "farmers",
+                "{{farmer_id}}",
+                "permissions"
+              ]
+            },
+            "description": "Returns can_edit, is_linked, link_type for this farmer."
+          },
+          "response": []
+        },
+        {
+          "name": "Get farmer visit history",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/visits?limit=50&start=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "farmers",
+                "{{farmer_id}}",
+                "visits"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "description": "Page size (default 50)"
+                },
+                {
+                  "key": "start",
+                  "value": "0",
+                  "description": "Offset (default 0)"
+                }
+              ]
+            },
+            "description": "Visit history for one farmer. First loads farmer profile for scope check (registry/cache)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get farmer advisory (questions and answers)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/advisory?limit=50&start=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "farmers",
+                "{{farmer_id}}",
+                "advisory"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "description": "Page size in questions (default 50, max 500)"
+                },
+                {
+                  "key": "start",
+                  "value": "0",
+                  "description": "Offset (default 0)"
+                }
+              ]
+            },
+            "description": "Questions and answers of the farmer's Advisory visits (farmer profile, Advisory tab). One row per question, newest first: { question, answer, creation, modified }. Every Advisory Q&A of the farmer is returned, with no permission or scope filter; an Advisory visit with no questions gives no row. Meta: { total, limit, start } (total is len of returned page). Each row includes assigned_by: \"you\" when owner is the session user, otherwise User.full_name of owner.\n\nQuestions are saved with POST /visits (advisory_qa[]) and answered with POST /visits/{id}/submit (advisory_qa[])."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Farmer links (Manual kebele mode)",
+      "description": "Only when DA Kebele Assignment mode=Manual. Supervisor/Admin. Farmer must be in DA Farmer Reference, APPROVED, same Kebele as the DA.",
+      "item": [
+        {
+          "name": "Create farmer link",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"da_id\": \"{{da_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/farmer-links",
+            "description": "Body:\n- da_id (required) — DA with Effective Manual kebele assignment\n- farmer_id (required) — must exist in DA Farmer Reference\n- client_op_id (optional) — idempotency key\n\nRoles: Supervisor, Admin.\n\nDoes not call live Farmer Registry; validates against DA Farmer Reference + Kebele assignment."
+          },
+          "response": []
+        },
+        {
+          "name": "List farmer links",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/farmer-links?da_id={{da_id}}&farmer_id={{farmer_id}}&link_type=Manual&is_active=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "farmer-links"
+              ],
+              "query": [
+                {
+                  "key": "da_id",
+                  "value": "{{da_id}}",
+                  "description": "Filter by DA"
+                },
+                {
+                  "key": "farmer_id",
+                  "value": "{{farmer_id}}",
+                  "description": "Filter by farmer"
+                },
+                {
+                  "key": "link_type",
+                  "value": "Manual",
+                  "description": "Automatic | Manual"
+                },
+                {
+                  "key": "is_active",
+                  "value": "true",
+                  "description": "default true when omitted in service"
+                }
+              ]
+            },
+            "description": "Roles: Supervisor, Admin, DA."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Plan and manage visits",
+      "item": [
+        {
+          "name": "Plan a visit",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now();",
+                  "const lifeFarmer = \"FRM-POSTMAN-LIFE-\" + stamp;",
+                  "pm.collectionVariables.set(\"client_op_id\", \"visit-\" + stamp);",
+                  "pm.collectionVariables.set(\"farmer_id\", lifeFarmer);",
+                  "if (pm.environment.name) {",
+                  "  pm.environment.set(\"client_op_id\", \"visit-\" + stamp);",
+                  "  pm.environment.set(\"farmer_id\", lifeFarmer);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Plan returns 201 or 200\", function () {",
+                  "  pm.expect([200, 201]).to.include(pm.response.code);",
+                  "});",
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "const visitId = data.name || data.id;",
+                  "if (visitId) {",
+                  "  pm.collectionVariables.set(\"visit_id\", visitId);",
+                  "  if (pm.environment.name) pm.environment.set(\"visit_id\", visitId);",
+                  "}",
+                  "if (data.da_id) {",
+                  "  pm.collectionVariables.set(\"da_id\", data.da_id);",
+                  "  if (pm.environment.name) pm.environment.set(\"da_id\", data.da_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"{{visit_time}}\",\n  \"visit_type\": \"Crop Survey\",\n  \"purpose\": \"Field check — crop stand and input uptake\",\n  \"duration_min\": 45,\n  \"priority\": \"Medium\",\n  \"priority_reason\": \"Routine seasonal follow-up\",\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"plot_name\": \"{{plot_name}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"location\": {\n    \"lat\": 9.0320,\n    \"lng\": 38.7469\n  },\n  \"notify_farmer_sms\": false,\n  \"da_id\": \"{{da_id}}\",\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits",
+            "description": "POST /visits — plan a visit (201).\n\n### Body fields\n| Field | Required | Notes |\n| --- | --- | --- |\n| farmer_id | yes | FR-… or registry id; **not** verified against Farmer Registry today |\n| farmer_name | yes | FE display-name snapshot; required DocType field; no registry lookup |\n| user | yes | Frappe User name (email) for the assigned DA; da_id is fetched from User.da_registry_id. No session-user fallback |\n| scheduled_date | yes | YYYY-MM-DD, site-local |\n| scheduled_time | yes | HH:MM or HH:MM:SS, site-local; invalid → 400 |\n| visit_type | yes | Crop Survey / Livestock Survey / Services / Advisory / Follow-up (no default; omit → 400) |\n| duration_min | yes | positive whole minutes (no default; omit or 0 → 400) |\n| plot_ref | no | farmer plot id; omitted → conflict check is farmer-wide, given → same plot (or plot-less visits) only |\n| plot_name | no | plot display name |\n| region_code, zone_code, woreda_code, kebele_code | yes | one DA Region / Zone / Woreda / Kebele chain; stored on region / zone / woreda / kebele; checked with apply_geo_user_permissions: outside the caller's User Permissions → 403; missing / unknown / mismatched → 400 |\n| purpose | no | |\n| priority | no | Low / Medium / High; omitted → null (no default) |\n| priority_reason | no | |\n| location | no | { lat, lng } → response latitude / longitude (null when not captured) |\n| notify_farmer_sms | yes | required true/false; queue_sms in create request |\n| farmer_mobile | when SMS | required when notify_farmer_sms is true |\n| advisory_qa | no | Advisory visits only: [{ question, answer }] |\n| da_id | Supervisor | when Supervisor plans for a DA; DA self-plans omit or own id |\n| client_op_id | no | idempotency — same key returns existing visit |\n\nCreate allowed by DA Visit DocType permissions (DA / Supervisor / Admin).\n\nSet `user` in the environment (often same as `usr` for DA self-plan). Omitting `user` → validation error.\n\nAn open visit (Planned / Confirmed / In progress) for the same farmer_id with an overlapping specialization → 409 DUPLICATE_ENTRY: without plot_ref any open visit of the farmer; with plot_ref, one on the same plot or one with no plot. `scheduled_at` / `date` / `time` are no longer accepted.\n\nStores visit_id from response `data.name`."
+          },
+          "response": [
+            {
+              "name": "Plan success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{access_token}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/da-services/visits",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"{{visit_time}}\",\n  \"visit_type\": \"Crop Survey\",\n  \"purpose\": \"Field check — crop stand and input uptake\",\n  \"duration_min\": 45,\n  \"priority\": \"Medium\",\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"plot_name\": \"{{plot_name}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"notify_farmer_sms\": false,\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Visit planned\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_date\": \"2026-11-19\",\n    \"scheduled_time\": \"09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"plot_name\": \"Riverside plot\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": \"ET01\",\n    \"zone\": \"ET0101\",\n    \"woreda\": \"ET010101\",\n    \"kebele\": \"ET01010101\",\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"latitude\": 9.032,\n    \"longitude\": 38.7469,\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Plan an Advisory visit (another farmer)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now();",
+                  "pm.collectionVariables.set(\"client_op_id\", \"visit-date-\" + stamp);",
+                  "pm.collectionVariables.set(\"adv_farmer_id\", \"FRM-POSTMAN-ADV-\" + stamp);",
+                  "if (pm.environment.name) {",
+                  "  pm.environment.set(\"client_op_id\", \"visit-date-\" + stamp);",
+                  "  pm.environment.set(\"adv_farmer_id\", \"FRM-POSTMAN-ADV-\" + stamp);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Plan date+time returns 201 or 200\", function () {",
+                  "  pm.expect([200, 201]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmer_id\": \"{{adv_farmer_id}}\",\n  \"farmer_name\": \"Advisory Postman Farmer\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"10:00\",\n  \"visit_type\": \"Advisory\",\n  \"purpose\": \"Advisory Q&A on fertilizer timing\",\n  \"duration_min\": 30,\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"priority\": \"High\",\n  \"priority_reason\": \"Overdue advisory\",\n  \"notify_farmer_sms\": true,\n  \"farmer_mobile\": \"0911234567\",\n  \"advisory_qa\": [\n    {\n      \"question\": \"When should top-dressing be applied?\",\n      \"answer\": \"At tillering, if moisture is adequate.\"\n    }\n  ],\n  \"client_op_id\": \"{{client_op_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits",
+            "description": "Same contract as Plan a visit, for an Advisory visit with SMS on and advisory_qa. Uses a distinct farmer_id so it does not conflict with the lifecycle visit. Does not overwrite visit_id."
+          },
+          "response": []
+        },
+        {
+          "name": "Plan visits batch (up to 5)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now();",
+                  "pm.collectionVariables.set(\"client_op_id\", \"batch-\" + stamp);",
+                  "pm.collectionVariables.set(\"batch_farmer_id\", \"FRM-POSTMAN-BATCH-\" + stamp);",
+                  "if (pm.environment.name) {",
+                  "  pm.environment.set(\"client_op_id\", \"batch-\" + stamp);",
+                  "  pm.environment.set(\"batch_farmer_id\", \"FRM-POSTMAN-BATCH-\" + stamp);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Batch plan creates at least one visit\", function () {",
+                  "  pm.expect([200, 201]).to.include(pm.response.code);",
+                  "  const data = (pm.response.json() || {}).data || {};",
+                  "  pm.expect(data.created || []).to.be.an(\"array\").that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": \"{{user}}\",\n  \"visits\": [\n    {\n      \"farmer_id\": \"{{batch_farmer_id}}\",\n      \"farmer_name\": \"Batch Postman Farmer\",\n      \"scheduled_date\": \"{{visit_date}}\",\n      \"scheduled_time\": \"11:00\",\n      \"visit_type\": \"Crop Survey\",\n      \"purpose\": \"Batch plan item\",\n      \"duration_min\": 45,\n      \"priority\": \"Medium\",\n      \"plot_ref\": \"{{plot_ref}}\",\n      \"region_code\": \"{{region_code}}\",\n      \"zone_code\": \"{{zone_code}}\",\n      \"woreda_code\": \"{{woreda_code}}\",\n      \"kebele_code\": \"{{kebele_code}}\",\n      \"notify_farmer_sms\": false,\n      \"client_op_id\": \"{{client_op_id}}-a\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits",
+            "description": "Batch plan on the same POST /visits route (`visits: [...]`, length 1-5, unique farmer_id). Envelope `user` (required User Link) applies when an item omits `user`. Add more objects in `visits` for multi-farmer runs. Response: `{ created[], failed[], summary }`. Partial success: HTTP 201 if any created; 400 if none. A plot conflict fails only that item with `code: conflict`. No session-user fallback. Supervisors may also send envelope `da_id`."
+          },
+          "response": [
+            {
+              "name": "Batch plan success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{access_token}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/da-services/visits",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user\": \"{{user}}\",\n  \"visits\": [\n    {\n      \"farmer_id\": \"{{batch_farmer_id}}\",\n      \"farmer_name\": \"Batch Postman Farmer\",\n      \"scheduled_date\": \"{{visit_date}}\",\n      \"scheduled_time\": \"11:00\",\n      \"visit_type\": \"Crop Survey\",\n      \"duration_min\": 45,\n      \"plot_ref\": \"{{plot_ref}}\",\n      \"region_code\": \"{{region_code}}\",\n      \"zone_code\": \"{{zone_code}}\",\n      \"woreda_code\": \"{{woreda_code}}\",\n      \"kebele_code\": \"{{kebele_code}}\",\n      \"notify_farmer_sms\": false,\n      \"purpose\": \"Batch plan item\",\n      \"client_op_id\": \"{{client_op_id}}-a\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Visits planned\",\n  \"data\": {\n    \"created\": [\n      {\n        \"name\": \"DA-VIS-2026-0000002\",\n        \"da_id\": \"DA-000001\",\n        \"farmer_id\": \"{{batch_farmer_id}}\",\n        \"farmer_name\": \"Batch Postman Farmer\",\n        \"visit_type\": \"Crop Survey\",\n        \"physical_status\": \"Planned\",\n        \"purpose\": \"Batch plan item\",\n        \"scheduled_date\": \"2026-11-19\",\n        \"scheduled_time\": \"11:00:00\",\n        \"plot_ref\": \"BT-0472\",\n        \"latitude\": null,\n        \"longitude\": null,\n        \"ui_status\": \"Planned\",\n        \"planner_status\": \"scheduled\"\n      }\n    ],\n    \"failed\": [],\n    \"summary\": {\n      \"total\": 1,\n      \"created\": 1,\n      \"failed\": 0\n    }\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Plan conflict — same farmer + plot + specialization (409)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"conflict_op_id\", \"visit-conflict-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Conflict returns 409 DUPLICATE_ENTRY\", function () {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json() || {};",
+                  "  pm.expect(body.code).to.eql(\"DUPLICATE_ENTRY\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"farmer_name\": \"{{farmer_name}}\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"14:00\",\n  \"visit_type\": \"Crop Survey\",\n  \"duration_min\": 30,\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"notify_farmer_sms\": false,\n  \"client_op_id\": \"{{conflict_op_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits",
+            "description": "Run after Plan a visit while that visit is still open. Same farmer_id + same plot_ref + an overlapping specialization (Crop Survey → Crop Production) → 409. Omitting plot_ref also → 409 (farmer-wide check). Change `plot_ref` to another plot (or pick a visit type whose specialization does not overlap) and the same request returns 201."
+          },
+          "response": [
+            {
+              "name": "Plot conflict",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/da-services/visits"
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"A Crop Survey visit is already planned for plot BT-0472 (Crop Production).\",\n  \"code\": \"DUPLICATE_ENTRY\",\n  \"details\": {},\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Plan without visit_type (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Missing visit_type returns 400\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"farmer_id\": \"FRM-POSTMAN-NOTYPE\",\n  \"farmer_name\": \"No Type Farmer\",\n  \"user\": \"{{user}}\",\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"15:00\",\n  \"duration_min\": 30,\n  \"plot_ref\": \"{{plot_ref}}\",\n  \"region_code\": \"{{region_code}}\",\n  \"zone_code\": \"{{zone_code}}\",\n  \"woreda_code\": \"{{woreda_code}}\",\n  \"kebele_code\": \"{{kebele_code}}\",\n  \"notify_farmer_sms\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits",
+            "description": "No server defaults: omitting visit_type (or duration_min, scheduled_date, scheduled_time, or any of the four geo codes) → 400 VALIDATION_ERROR, e.g. `visit_type is required.`"
+          },
+          "response": []
+        },
+        {
+          "name": "List visits",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/visits?from={{visit_date}}&to={{visit_date}}&farmer_id={{farmer_id}}&da_id={{da_id}}&limit=50&start=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "visits"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "",
+                  "description": "Single calendar day (alternative to from/to). Use today for today's plan.",
+                  "disabled": true
+                },
+                {
+                  "key": "from",
+                  "value": "{{visit_date}}",
+                  "description": "Range start date"
+                },
+                {
+                  "key": "to",
+                  "value": "{{visit_date}}",
+                  "description": "Range end date"
+                },
+                {
+                  "key": "status",
+                  "value": "",
+                  "description": "physical_status filter e.g. Planned, In progress, Physical Visit Complete",
+                  "disabled": true
+                },
+                {
+                  "key": "farmer_id",
+                  "value": "{{farmer_id}}",
+                  "description": "Filter by farmer"
+                },
+                {
+                  "key": "da_id",
+                  "value": "{{da_id}}",
+                  "description": "Filter by DA (Supervisor/Executive)"
+                },
+                {
+                  "key": "region",
+                  "value": "",
+                  "description": "Optional equality filter on visit.region (within permitted rows)",
+                  "disabled": true
+                },
+                {
+                  "key": "zone",
+                  "value": "",
+                  "description": "Optional equality filter on visit.zone",
+                  "disabled": true
+                },
+                {
+                  "key": "woreda",
+                  "value": "",
+                  "description": "Optional equality filter on visit.woreda",
+                  "disabled": true
+                },
+                {
+                  "key": "kebele",
+                  "value": "",
+                  "description": "Optional equality filter on visit.kebele",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "description": "Page size (default 50)"
+                },
+                {
+                  "key": "start",
+                  "value": "0",
+                  "description": "Offset (default 0)"
+                }
+              ]
+            },
+            "description": "GET /visits — visits the caller may see via Role DocPerm + User Permissions. Query args only narrow that set. Meta: { total, limit, start } (total is len of returned page). Each row includes assigned_by: \"you\" when owner is the session user, otherwise User.full_name of owner.\n\nRead allowed by DA Visit DocType Role permissions + User Permissions."
+          },
+          "response": [
+            {
+              "name": "List success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{access_token}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/da-services/visits?from={{visit_date}}&to={{visit_date}}&farmer_id={{farmer_id}}&limit=50&start=0"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": [\n    {\n      \"name\": \"DA-VIS-2026-0000001\",\n      \"da_id\": \"DA-000001\",\n      \"farmer_id\": \"{{farmer_id}}\",\n      \"farmer_name\": \"{{farmer_name}}\",\n      \"visit_type\": \"Crop Survey\",\n      \"physical_status\": \"Planned\",\n      \"purpose\": \"Field check — crop stand and input uptake\",\n      \"scheduled_date\": \"2026-11-19\",\n      \"scheduled_time\": \"09:00:00\",\n      \"duration_min\": 45,\n      \"priority\": \"Medium\",\n      \"farmer_confirmation\": \"Unknown\",\n      \"plot_ref\": \"BT-0472\",\n      \"plot_name\": \"Riverside plot\",\n      \"location_lat\": 9.032,\n      \"location_lng\": 38.7469,\n      \"latitude\": 9.032,\n      \"longitude\": 38.7469,\n      \"kebele\": \"ET01010101\"\n    }\n  ],\n  \"meta\": {\n    \"total\": 1,\n    \"limit\": 50,\n    \"start\": 0,\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Visit summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json() || {};",
+                  "pm.test(\"Envelope success\", function () { pm.expect(body.status).to.eql(\"success\"); });",
+                  "const data = body.data || {};",
+                  "pm.test(\"Count keys present\", function () {",
+                  "  [\"total\", \"planned\", \"completed\", \"missed\", \"cancelled\", \"rescheduled\", \"in_progress\", \"superseded\"].forEach(function (k) {",
+                  "    pm.expect(data).to.have.property(k);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/visits/summary?from_date={{visit_date}}&to_date={{visit_date}}&farmer_id={{farmer_id}}&da_id={{da_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "visits",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "",
+                  "description": "Single calendar day (alternative to from_date/to_date)",
+                  "disabled": true
+                },
+                {
+                  "key": "from_date",
+                  "value": "{{visit_date}}",
+                  "description": "Range start date (summary uses from_date/to_date, not from/to)"
+                },
+                {
+                  "key": "to_date",
+                  "value": "{{visit_date}}",
+                  "description": "Range end date"
+                },
+                {
+                  "key": "status",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "farmer_id",
+                  "value": "{{farmer_id}}"
+                },
+                {
+                  "key": "da_id",
+                  "value": "{{da_id}}"
+                },
+                {
+                  "key": "region",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "zone",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "woreda",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "kebele",
+                  "value": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "GET /visits/summary — permission-aware status counts with the same filters as list (date range params are from_date/to_date). Returns total, planned, completed, missed (status Missed OR is_missed=1), cancelled, rescheduled (is_reschedule=1), in_progress, superseded."
+          },
+          "response": [
+            {
+              "name": "Summary success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{access_token}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/da-services/visits/summary?from_date={{visit_date}}&to_date={{visit_date}}&da_id={{da_id}}"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"total\": 4,\n    \"planned\": 2,\n    \"completed\": 1,\n    \"missed\": 0,\n    \"cancelled\": 0,\n    \"rescheduled\": 1,\n    \"in_progress\": 0,\n    \"superseded\": 1\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get visit",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "visits",
+                "{{visit_id}}"
+              ]
+            },
+            "description": "One visit + derived ui_status / planner_status + timeline[] built from visit timestamps."
+          },
+          "response": [
+            {
+              "name": "Get success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{access_token}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Success\",\n  \"data\": {\n    \"name\": \"DA-VIS-2026-0000001\",\n    \"da_id\": \"DA-000001\",\n    \"farmer_id\": \"{{farmer_id}}\",\n    \"farmer_name\": \"{{farmer_name}}\",\n    \"visit_type\": \"Crop Survey\",\n    \"physical_status\": \"Planned\",\n    \"purpose\": \"Field check — crop stand and input uptake\",\n    \"scheduled_date\": \"2026-11-19\",\n    \"scheduled_time\": \"09:00:00\",\n    \"duration_min\": 45,\n    \"priority\": \"Medium\",\n    \"priority_reason\": \"Routine seasonal follow-up\",\n    \"source\": \"Planned\",\n    \"farmer_confirmation\": \"Unknown\",\n    \"confirmation_note\": null,\n    \"plot_ref\": \"BT-0472\",\n    \"plot_name\": \"Riverside plot\",\n    \"location_lat\": 9.032,\n    \"location_lng\": 38.7469,\n    \"rescheduled_from\": null,\n    \"arrived_at\": null,\n    \"started_at\": null,\n    \"completed_at\": null,\n    \"outcome\": null,\n    \"next_action_type\": null,\n    \"next_action_date\": null,\n    \"follow_up_task\": null,\n    \"follow_up_visit\": null,\n    \"region\": \"ET01\",\n    \"zone\": \"ET0101\",\n    \"woreda\": \"ET010101\",\n    \"kebele\": \"ET01010101\",\n    \"client_op_id\": \"{{client_op_id}}\",\n    \"modified\": \"2026-11-19T09:00:00\",\n    \"latitude\": 9.032,\n    \"longitude\": 38.7469,\n    \"ui_status\": \"Planned\",\n    \"planner_status\": \"scheduled\",\n    \"creation\": \"2026-11-19T09:00:00\",\n    \"created_by_user\": \"{{user}}\",\n    \"modified_by\": \"{{user}}\",\n    \"advisory_qa\": [],\n    \"attachments\": [],\n    \"specializations\": [\n      \"Crop Production\"\n    ],\n    \"timeline\": [\n      {\n        \"label\": \"Planned\",\n        \"by\": \"{{user}}\",\n        \"when\": \"2026-11-19T09:00:00\",\n        \"done\": true\n      }\n    ]\n  },\n  \"meta\": {\n    \"api_version\": \"v1\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Reschedule visit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scheduled_date\": \"{{visit_date}}\",\n  \"scheduled_time\": \"15:30\",\n  \"reason\": \"Farmer unavailable\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/reschedule",
+            "description": "Body: scheduled_date + scheduled_time (both required), plus reason. The new visit copies plot and geo from the old one.\n\nReason options (doctype): Farmer unavailable / Weather or road access / Agent schedule conflict / Inputs not yet delivered / Other.\n\nFrom Planned / Confirmed / Missed: creates a new Planned visit with is_reschedule=1 and rescheduled_from (previous visit ID); old visit becomes Superseded; if old was Missed, old also gets is_missed=1.\n\nDependency: visit_id from Plan."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = (pm.response.json() || {}).data || {};",
+                  "pm.test(\"Reschedule flags\", function () {",
+                  "  if (pm.response.code === 200) {",
+                  "    pm.expect(data.is_reschedule).to.be.ok;",
+                  "    pm.expect(data.rescheduled_from).to.be.ok;",
+                  "    pm.expect(data.physical_status).to.eql(\"Planned\");",
+                  "  }",
+                  "});",
+                  "const visitId = data.name || data.id;",
+                  "if (visitId) {",
+                  "  pm.collectionVariables.set(\"visit_id\", visitId);",
+                  "  if (pm.environment.name) pm.environment.set(\"visit_id\", visitId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Start, outcome, evidence",
+      "description": "Order: Plan → (optional Reschedule) → Start → (optional Attachments) → Submit. Uses visit_id from Plan/Reschedule. Do not Cancel that visit first.",
+      "item": [
+        {
+          "name": "Start visit (check-in)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Start returns 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"arrived_at\": \"{{visit_date}} 09:05:00\",\n  \"gps\": {\n    \"lat\": 9.0321,\n    \"lng\": 38.7470,\n    \"accuracy_m\": 12.5\n  },\n  \"farmer_present\": true,\n  \"client_op_id\": \"start-{{visit_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/start",
+            "description": "Check-in. Sets physical_status = In progress.\n\nBody:\n- arrived_at (optional)\n- gps { lat, lng, accuracy_m } (optional)\n- farmer_present (default true)\n- client_op_id (optional; replay-safe if already In progress)"
+          },
+          "response": []
+        },
+        {
+          "name": "Upload attachment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Attachment upload returns 200 or 201\", function () {",
+                  "  pm.expect([200, 201]).to.include(pm.response.code);",
+                  "});",
+                  "var uploadBody = (pm.response.json() || {}).data || {};",
+                  "var attachmentId = uploadBody.id;",
+                  "if (attachmentId) {",
+                  "  pm.collectionVariables.set(\"attachment_id\", attachmentId);",
+                  "  if (pm.environment.name) pm.environment.set(\"attachment_id\", attachmentId);",
+                  "}",
+                  "pm.test(\"Attachment is Garage s3:// with view_url\", function () {",
+                  "  pm.expect(uploadBody.file).to.be.a(\"string\").and.match(/^s3:\\/\\//);",
+                  "  pm.expect(uploadBody.view_url).to.be.a(\"string\").and.include(\"/attachments/\");",
+                  "  pm.expect(uploadBody.id).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(uploadBody.name).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/Visits/fixtures/plot.png",
+                  "description": "Evidence file (required): JPG/PNG/WEBP/PDF/MP3. Path relative to repo root for CLI; in the Desktop app pick a local file."
+                },
+                {
+                  "key": "kind",
+                  "value": "Crop",
+                  "type": "text",
+                  "description": "Crop / Land / Animal / Document"
+                },
+                {
+                  "key": "lat",
+                  "value": "9.0321",
+                  "type": "text"
+                },
+                {
+                  "key": "lng",
+                  "value": "38.7470",
+                  "type": "text"
+                },
+                {
+                  "key": "captured_at",
+                  "value": "{{visit_date}} 09:10:00",
+                  "type": "text"
+                },
+                {
+                  "key": "content_hash",
+                  "value": "",
+                  "type": "text",
+                  "description": "Optional client hash for dedupe"
+                }
+              ]
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments",
+            "description": "multipart/form-data. Returns `{id, name, file s3://…, view_url, …}`. Garage only via DA Storage Settings (fail closed if incomplete). Rate limit: 60/min per user. CLI uses fixtures/plot.png; in Postman Desktop pick a local file if needed."
+          },
+          "response": []
+        },
+        {
+          "name": "List attachments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List attachments returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var listRows = (pm.response.json() || {}).data || [];",
+                  "pm.test(\"List rows are Garage evidence\", function () {",
+                  "  pm.expect(listRows).to.be.an(\"array\").that.is.not.empty;",
+                  "  pm.expect(listRows[0].file).to.match(/^s3:\\/\\//);",
+                  "  pm.expect(listRows[0].id).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(listRows[0].name).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "if (listRows[0] && listRows[0].id) {",
+                  "  pm.collectionVariables.set(\"attachment_id\", listRows[0].id);",
+                  "  if (pm.environment.name) pm.environment.set(\"attachment_id\", listRows[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments",
+            "description": "Evidence on the visit. Each row has `id` (view path), `name` (display file name), `file` (`s3://…`), and `view_url`. Same shape as upload and GET visit `attachments[]`."
+          },
+          "response": []
+        },
+        {
+          "name": "View attachment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"View attachment returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Response is a file body\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"image/\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "*/*"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments/{{attachment_id}}/view",
+            "description": "Streams Garage evidence bytes after Visit DocPerm (`storage.read_bytes` on `s3://` only). Optional ?download=1 forces Content-Disposition: attachment. Never returns a Garage URL. Dependency: `attachment_id` from Upload or List."
+          },
+          "response": []
+        },
+        {
+          "name": "Download attachment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Download attachment returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Content-Disposition is attachment\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Disposition\") || \"\").to.include(\"attachment\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "*/*"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/attachments/{{attachment_id}}/view?download=1",
+              "host": ["{{base_url}}"],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "visits",
+                "{{visit_id}}",
+                "attachments",
+                "{{attachment_id}}",
+                "view"
+              ],
+              "query": [
+                {
+                  "key": "download",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "Same as View with ?download=1. Bytes must match the uploaded fixture from Garage."
+          },
+          "response": []
+        },
+        {
+          "name": "List farmer attachments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"List farmer attachments returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "var rows = (pm.response.json() || {}).data || [];",
+                  "pm.test(\"Farmer rows are Garage evidence\", function () {",
+                  "  pm.expect(rows).to.be.an(\"array\");",
+                  "  if (rows.length) {",
+                  "    pm.expect(rows[0].file).to.match(/^s3:\\/\\//);",
+                  "    pm.expect(rows[0].visit_id).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(rows[0].farmer_id).to.be.a(\"string\").and.not.empty;",
+                  "  }",
+                  "});",
+                  "if (rows[0] && rows[0].id) {",
+                  "  pm.collectionVariables.set(\"attachment_id\", rows[0].id);",
+                  "  if (pm.environment.name) pm.environment.set(\"attachment_id\", rows[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/attachments",
+            "description": "All visit evidence of the farmer (any planner / any scope). Rows include visit_id, farmer_id, file as s3://, and view_url. Garage only."
+          },
+          "response": []
+        },
+        {
+          "name": "View farmer attachment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"View farmer attachment returns 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Response is a file body\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"image/\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "*/*"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/da-services/farmers/{{farmer_id}}/attachments/{{attachment_id}}/view",
+            "description": "Streams Garage bytes for one visit document of this farmer (ownership by farmer_id). Always inline; no download query."
+          },
+          "response": []
+        },
+        {
+          "name": "Submit visit outcome",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Submit returns 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"follow_up_skipped is present (conflict or null)\", function () { pm.expect(pm.response.json().data).to.have.property(\"follow_up_skipped\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"purpose\": \"Field check — crop stand and input uptake\",\n  \"farmer_response\": \"Agreed to top-dress next week if rain holds\",\n  \"observed\": \"Stand looks even; mild leaf spotting on plot edge.\",\n  \"advice_given\": \"Monitor spotting; apply recommended fungicide if it spreads.\",\n  \"inputs_actions\": \"Logged pending fertilizer voucher\",\n  \"next_action\": {\n    \"type\": \"Follow-up visit\",\n    \"note\": \"Re-check leaf spotting\",\n    \"date\": \"2026-11-24\",\n    \"time\": \"10:00\"\n  },\n  \"client_op_id\": \"outcome-{{visit_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits/{{visit_id}}/submit",
+            "description": "Submit outcome → physical_status = Physical Visit Complete.\n\nnext_action.type: None | Follow-up visit | Task.\nFollow-up visit creates a Planned DA Visit; Task creates a DA Task.\nFor Task / Follow-up visit, next_action.date and next_action.time (HH:MM, site-local) are both required — no server default time; missing or invalid → 400. They set the Task due_at and the follow-up visit's scheduled_date / scheduled_time, and are returned as next_action_date / next_action_time.\n\nResponse follow_up_skipped: null, or { conflicting_visit_id, conflicting_visit_type, conflicting_visit_status, blocked_specializations, plot_ref } when the follow-up visit was skipped because an open visit already covers that specialization for the farmer on that plot, or with no plot (plot_ref is the conflicting visit's plot, or null) (the Task is still created; status stays 200).\n\nDependency: visit must be started (In progress) per doctype rules."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4b. Cancel (optional)",
+      "description": "Plans a disposable visit and cancels it. Does not touch visit_id used by Start/Submit.",
+      "item": [
+        {
+          "name": "Cancel visit",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const token = pm.environment.get(\"access_token\") || pm.collectionVariables.get(\"access_token\");",
+                  "const base = pm.environment.get(\"base_url\") || pm.collectionVariables.get(\"base_url\");",
+                  "const user = pm.environment.get(\"user\") || pm.collectionVariables.get(\"user\");",
+                  "const day = pm.environment.get(\"visit_date\") || pm.collectionVariables.get(\"visit_date\");",
+                  "const v = (k) => pm.environment.get(k) || pm.collectionVariables.get(k);",
+                  "const body = {",
+                  "  user,",
+                  "  farmer_id: \"FRM-POSTMAN-CANCEL-\" + Date.now(),",
+                  "  farmer_name: \"Cancel Postman Farmer\",",
+                  "  scheduled_date: day,",
+                  "  scheduled_time: \"16:00\",",
+                  "  visit_type: \"Crop Survey\",",
+                  "  duration_min: 30,",
+                  "  plot_ref: \"CANCEL-PLOT-\" + Date.now(),",
+                  "  region_code: v(\"region_code\"),",
+                  "  zone_code: v(\"zone_code\"),",
+                  "  woreda_code: v(\"woreda_code\"),",
+                  "  kebele_code: v(\"kebele_code\"),",
+                  "  purpose: \"Disposable cancel sample\",",
+                  "  notify_farmer_sms: false,",
+                  "  client_op_id: \"cancel-src-\" + Date.now()",
+                  "};",
+                  "pm.sendRequest({",
+                  "  url: base + \"/api/v1/da-services/visits\",",
+                  "  method: \"POST\",",
+                  "  header: {",
+                  "    \"Content-Type\": \"application/json\",",
+                  "    Accept: \"application/json\",",
+                  "    Authorization: \"Bearer \" + token",
+                  "  },",
+                  "  body: { mode: \"raw\", raw: JSON.stringify(body) }",
+                  "}, function (err, res) {",
+                  "  if (err) { throw err; }",
+                  "  const data = (res.json() || {}).data || {};",
+                  "  const id = data.name || data.id;",
+                  "  if (!id) { throw new Error(\"Cancel prerequest could not plan a disposable visit\"); }",
+                  "  pm.collectionVariables.set(\"cancel_visit_id\", id);",
+                  "  if (pm.environment.name) pm.environment.set(\"cancel_visit_id\", id);",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cancel returns 200\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Farmer declined the visit\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/api/v1/da-services/visits/{{cancel_visit_id}}/cancel",
+            "description": "Body: { reason }. Prerequest plans FRM-POSTMAN-CANCEL-001 so Start/Submit visit_id stays intact."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5. Reports",
+      "item": [
+        {
+          "name": "Weekly activity report",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/da-services/reports/activity?week={{week}}&da_id={{da_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "da-services",
+                "reports",
+                "activity"
+              ],
+              "query": [
+                {
+                  "key": "week",
+                  "value": "{{week}}",
+                  "description": "ISO week e.g. 2026-W44"
+                },
+                {
+                  "key": "da_id",
+                  "value": "{{da_id}}",
+                  "description": "Optional; Supervisor filter"
+                }
+              ]
+            },
+            "description": "GET /reports/activity. Rate limit 120/min."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
