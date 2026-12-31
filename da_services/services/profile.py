@@ -46,7 +46,7 @@ from da_services.integrations.da_registry.schemas import DAReference, ProfileUpd
 from da_services.services import constants as C
 from da_services.services import profile_fields, profile_lists, registry_documents
 from da_services.services.da_lookup import get_da_reference
-from da_services.services.notifications import notify, notify_da
+from da_services.services.notifications import administrators, notify, notify_da
 from da_services.services.profile_lists import diff_from_doc, groups_from_doc, request_section
 from da_services.utils import audit
 
@@ -1368,18 +1368,6 @@ def _mark_applied(doc) -> None:
 # -- who is told -------------------------------------------------------------------------
 
 
-def _administrators() -> list[str]:
-	users = frappe.get_all(
-		"Has Role", filters={"role": C.ROLE_ADMIN, "parenttype": "User"}, pluck="parent", distinct=True
-	)
-	enabled = (
-		set(frappe.get_all("User", filters={"name": ("in", users), "enabled": 1}, pluck="name"))
-		if users
-		else set()
-	)
-	return sorted(enabled - {"Administrator", "Guest"})
-
-
 def _send(user: str, doc, title: str, *, body: str | None = None, event: str) -> None:
 	try:
 		notify(
@@ -1401,7 +1389,7 @@ def _tell_administrators(doc) -> None:
 	title = _("Profile change of DA {0} ({1}) waits for your approval").format(
 		doc.da_id, request_section(doc)
 	)
-	for user in _administrators():
+	for user in administrators():
 		if user != doc.owner:
 			_send(user, doc, title, event="profile_change_waiting")
 
