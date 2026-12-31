@@ -652,6 +652,73 @@ class TestDAVisit(IntegrationTestCase):
 			)
 		queue_sms.assert_not_called()
 
+	# -- notification to the DA of a visit someone else created ----------------------------
+
+	def _plan_as(self, creator, farmer_id, **more):
+		frappe.set_user(creator)
+		try:
+			return visits.plan_visit(
+				farmer_id=farmer_id,
+				farmer_name="Notify Farmer",
+				**visit_plan_fields(self.tomorrow),
+				user=DA1,
+				**more,
+			)["name"]
+		finally:
+			frappe.set_user(ADMIN)
+
+	def _reschedule_as(self, user, name):
+		frappe.set_user(user)
+		try:
+			return visits.reschedule_visit(name, scheduled_date=add_days(today(), 3), scheduled_time="09:30")[
+				"name"
+			]
+		finally:
+			frappe.set_user(ADMIN)
+
+	def _notifications(self, *visit_names):
+		return frappe.get_all(
+			"DA Notification",
+			filters={"reference_doctype": "DA Visit", "reference_name": ("in", visit_names)},
+			fields=["user", "kind", "event", "title", "body", "href", "reference_name"],
+		)
+
+	def test_a_visit_planned_by_someone_else_notifies_the_da(self):
+		name = self._plan_as(ADMIN, "FR-NTF-1")
+		[row] = self._notifications(name)
+		self.assertEqual(
+			(row.user, row.kind, row.event, row.title, row.href),
+			(DA1, "Visit", "visit.assigned", "New visit planned: Notify Farmer", f"/visits/{name}"),
+		)
+		self.assertIn(frappe.utils.get_fullname(ADMIN), row.body)
+		self.assertIn(str(frappe.db.get_value("DA Visit", name, "scheduled_date")), row.body)
+
+	def test_a_visit_the_da_plans_notifies_no_one(self):
+		self.assertEqual(self._notifications(self._plan_as(DA1, "FR-NTF-2")), [])
+
+	def test_a_reschedule_by_someone_else_notifies_the_da(self):
+		first = self._plan_as(DA1, "FR-NTF-3")
+		own = self._reschedule_as(DA1, first)
+		self.assertEqual(self._notifications(first, own), [])
+		new = self._reschedule_as(ADMIN, own)
+		[row] = self._notifications(first, own, new)
+		self.assertEqual(
+			(row.user, row.event, row.title, row.reference_name),
+			(DA1, "visit.rescheduled", "Visit rescheduled: Notify Farmer", new),
+		)
+		self.assertIn(f"{add_days(today(), 3)} 09:30", row.body)
+
+	def test_a_replayed_plan_does_not_notify_twice(self):
+		name = self._plan_as(ADMIN, "FR-NTF-4", client_op_id="visit-ntf-replay")
+		self.assertEqual(self._plan_as(ADMIN, "FR-NTF-4", client_op_id="visit-ntf-replay"), name)
+		self.assertEqual(len(self._notifications(name)), 1)
+
+	def test_a_failed_notification_keeps_the_visit(self):
+		with patch("da_services.da_services.doctype.da_visit.da_visit.notify", side_effect=RuntimeError):
+			name = self._plan_as(ADMIN, "FR-NTF-5")
+		self.assertTrue(frappe.db.exists("DA Visit", name))
+		self.assertEqual(self._notifications(name), [])
+
 	# -- plan contract (plot_name, required fields, schedule, geo, coordinates) ------------
 
 	def test_plot_name_is_stored_and_returned(self):

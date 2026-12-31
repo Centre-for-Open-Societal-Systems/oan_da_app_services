@@ -154,6 +154,43 @@ def notify(
 	return doc.name
 
 
+def administrators() -> list[str]:
+	"""The enabled OAN Administrators, for a notification that asks for their approval."""
+	users = frappe.get_all(
+		"Has Role", filters={"role": C.ROLE_ADMIN, "parenttype": "User"}, pluck="parent", distinct=True
+	)
+	enabled = (
+		set(frappe.get_all("User", filters={"name": ("in", users), "enabled": 1}, pluck="name"))
+		if users
+		else set()
+	)
+	return sorted(enabled - {"Administrator", "Guest"})
+
+
+def administrators_above(user: str) -> list[str]:
+	"""The enabled OAN Administrators above ``user`` in the DA Hierarchy, at any level.
+
+	With none there: the ones who have no DA Hierarchy node, so that someone is asked. An
+	Administrator elsewhere in the tree cannot open ``user``'s records (User Permissions on
+	User, services/hierarchy_user_permissions.py), nor can one whose node is Inactive.
+	"""
+	from da_services.services import hierarchy_user_permissions as hierarchy
+
+	admins = administrators()
+	status = dict(
+		frappe.get_all(
+			hierarchy.HIERARCHY, filters={"user": ("in", admins)}, fields=["user", "status"], as_list=True
+		)
+		if admins
+		else []
+	)
+	node = frappe.db.get_value(hierarchy.HIERARCHY, {"user": user}, "parent_da_hierarchy")
+	above = hierarchy.users_above(node)
+	return [a for a in admins if a in above and status.get(a) != hierarchy.INACTIVE] or [
+		a for a in admins if a not in status
+	]
+
+
 def notify_da(da_id: str, **kwargs) -> str | None:
 	"""notify() addressed by DA-ID; skips silently when no user is bound yet (pre-provisioning)."""
 	user = user_for_da(da_id)

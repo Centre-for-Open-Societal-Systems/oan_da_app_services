@@ -4,11 +4,11 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import get_datetime, getdate, now_datetime
+from frappe.utils import format_time, get_datetime, get_fullname, getdate, now_datetime
 
 from da_services.services import storage
 from da_services.services import visit_specializations as spec_svc
-from da_services.services.notifications import notify_da
+from da_services.services.notifications import notify, notify_da
 from da_services.services.utils import is_schedule_past
 from da_services.utils.parsers import parse_time
 
@@ -53,6 +53,9 @@ class DAVisit(Document):
 	def before_insert(self):
 		self.physical_status = self.physical_status or PLANNED
 
+	def after_insert(self):
+		self._notify_assigned_user()
+
 	def validate(self):
 		self._validate_transition()
 		self._validate_plan()
@@ -67,6 +70,51 @@ class DAVisit(Document):
 			if not pointer:
 				continue
 			storage.delete_object(file_url=pointer)
+
+	def _notify_assigned_user(self):
+		"""Tell ``user`` about a visit someone else created for them, a reschedule included.
+
+		Best effort: a failure is logged and never stops the visit being saved.
+		"""
+		if not self.user or self.owner == self.user:
+			return
+		try:
+			farmer = self.farmer_name or self.farmer_id
+			creator = get_fullname(self.owner)
+			when = (
+				f"{getdate(self.scheduled_date)} {format_time(self.scheduled_time, 'HH:mm')}"
+				if self.scheduled_date and self.scheduled_time
+				else None
+			)
+			if self.is_reschedule:
+				event = "visit.rescheduled"
+				title = _("Visit rescheduled: {0}").format(farmer)
+				body = (
+					_("Rescheduled by {0} to {1}.").format(creator, when)
+					if when
+					else _("Rescheduled by {0}.").format(creator)
+				)
+			else:
+				event = "visit.assigned"
+				title = _("New visit planned: {0}").format(farmer)
+				body = (
+					_("Planned by {0} for {1}.").format(creator, when)
+					if when
+					else _("Planned by {0}.").format(creator)
+				)
+			notify(
+				self.user,
+				kind="Visit",
+				title=title,
+				body=body,
+				href=f"/visits/{self.name}",
+				event=event,
+				reference_doctype=self.doctype,
+				reference_name=self.name,
+				da_id=self.da_id,
+			)
+		except Exception:
+			frappe.log_error(title=f"DA Visit {self.name}: notification failed")
 
 	# -- rules -------------------------------------------------------------------
 

@@ -255,8 +255,8 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual(first, second)
 		self.assertEqual(first["visits"], 6)
 		self.assertEqual(first["tasks"], 7)
-		# assignment_created (from assign) + sync + broadcast
-		self.assertEqual(first["notifications"], 3)
+		# assignment_created (from assign) + sync + broadcast, + one per visit: Administrator plans them
+		self.assertEqual(first["notifications"], 3 + 6)
 		with as_user("da.demo@da.local"):
 			out = dashboard.summary(da_id="DA-000001")
 		self.assertEqual(

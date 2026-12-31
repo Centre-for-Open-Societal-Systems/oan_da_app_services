@@ -24,9 +24,11 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.workflow import get_workflow_name
+from frappe.utils import get_fullname
 
 from da_services.integrations.da_registry.client import DARegistryError, get_client
 from da_services.integrations.da_registry.schemas import ProfileUpdate
+from da_services.services import constants as C
 from da_services.services.kebele_user_permissions import sync_user_permissions
 from da_services.services.profile_fields import build_geo_chain
 
@@ -77,6 +79,7 @@ class DAKebeleAssignment(Document):
 		for user in users:
 			sync_user_permissions(user)
 		self._notify_da()
+		self._notify_administrators()
 
 	def _notify_da(self):
 		"""Tell the DA about a new Effective or Flagged decision with a DA Notification.
@@ -107,6 +110,36 @@ class DAKebeleAssignment(Document):
 			)
 		except Exception:
 			frappe.log_error(title=f"DA Kebele Assignment {self.name}: notification failed")
+
+	def _notify_administrators(self):
+		"""Ask the OAN Administrators above the DA in the DA Hierarchy to approve a new assignment.
+
+		Not for a system-generated row or an OAN Administrator's own: both are approved on create.
+		Best effort: a failure is logged and never fails the assignment.
+		"""
+		if self.is_system_generated or C.ROLE_ADMIN in frappe.get_roles(self.owner):
+			return
+		from da_services.services.notifications import administrators_above, notify
+
+		try:
+			kebele_name = frappe.db.get_value("DA Kebele", self.kebele, "kebele_name") or self.kebele
+			title = _("Kebele assignment of {0} to {1} waits for your approval").format(
+				get_fullname(self.user), kebele_name
+			)
+			for admin in administrators_above(self.user):
+				notify(
+					admin,
+					kind="Approval",
+					title=title,
+					body=_("Created by {0}.").format(get_fullname(self.owner)),
+					href="/approvals",
+					event="assignment_waiting",
+					reference_doctype=self.doctype,
+					reference_name=self.name,
+					da_id=self.da_id,
+				)
+		except Exception:
+			frappe.log_error(title=f"DA Kebele Assignment {self.name}: approval notification failed")
 
 	def on_update(self):
 		self._update_hierarchy()  # on insert too: Frappe runs on_update after after_insert
