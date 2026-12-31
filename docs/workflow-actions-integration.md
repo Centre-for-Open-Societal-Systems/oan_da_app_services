@@ -10,13 +10,16 @@ Code: `da_services/api/v1/workflow.py` (endpoints), `da_services/services/workfl
 ## Who sees what
 
 Frappe creates one `Workflow Action` row per document while it is in a state with a transition, with
-the roles allowed to act (`permitted_roles`). The list is read with `frappe.get_list`, so only Frappe's
-own rules apply:
+the roles allowed to act (`permitted_roles`). The list applies Frappe's own permissions, on the action
+and on its document:
 
 - DocPerm read on Workflow Action is for **Desk User**: Supervisor, Executive and OAN Administrator have
   desk access; a Development Agent does not and gets `403 PERMISSION_DENIED`.
 - Frappe's Workflow Action permission query shows a user only the **Open** actions whose permitted roles
   they hold. Administrator sees every action.
+- An **Open** action is listed only when the caller may read its document (DocPerm and User Permissions
+  of the reference doctype: area and team). `meta.total` counts the same rows. The Completed actions the
+  caller completed stay listed even when the document is no longer in their scope.
 
 ## Approval on create (DA Services module)
 
@@ -45,7 +48,7 @@ on create refuses the request.
 
 | Query | Default | Notes |
 | --- | --- | --- |
-| `status` | `Open` | `Open`, `Completed` or `all`. Anything else is `400 VALIDATION_ERROR`. Administrator gets every action of that status. Anyone else gets the Open actions whose permitted roles they hold and, for `Completed` / `all`, the Completed actions they completed themselves (`completed_by` = the caller). |
+| `status` | `Open` | `Open`, `Completed` or `all`. Anything else is `400 VALIDATION_ERROR`. Administrator gets every action of that status. Anyone else gets the Open actions whose permitted roles they hold, on documents they may read, and, for `Completed` / `all`, the Completed actions they completed themselves (`completed_by` = the caller). |
 | `reference_doctype` | | Multi-select (comma-separated, JSON array or repeated): e.g. `DA Profile Change Request`. |
 | `workflow_state` | | Multi-select: values from each doctype's Workflow (PCR: `Pending`, `Approved by Supervisor`, `Rejected by Supervisor`, `Approved by Admin`, `Rejected by Admin`; Broadcast: `Pending`, `Approved`, `Rejected`). |
 | `limit`, `start` | 50, 0 | `limit` at most 500. |

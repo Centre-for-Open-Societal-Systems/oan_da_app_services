@@ -3,12 +3,15 @@
 Frappe creates a ``Workflow Action`` row for each document of a doctype with an active
 Workflow, while the document is in a state with a transition: ``reference_doctype`` /
 ``reference_name``, its ``workflow_state`` and the roles that may act on it. The list is read
-with ``frappe.get_list``, so Frappe's own rules apply: DocPerm read (Desk User) and the
+with Frappe's permission-aware query, so Frappe's own rules apply: DocPerm read (Desk User) and the
 Workflow Action permission query (only Open actions whose permitted roles the caller holds;
-Administrator sees all). A non-Administrator asking for ``Completed`` or every status also
-gets the Completed actions they completed themselves (``completed_by``), which Frappe's
-query cannot return; those are read with an explicit scope (``_own_rows``). Any doctype a Workflow is applied to shows up. Only the Workflow
-Action's own fields are returned, with ``owner_full_name``: the full name of its ``owner``
+Administrator sees all). For a non-Administrator, an Open action is listed only when they may
+also read its document: Frappe scopes Workflow Action by role alone, so ``_document_is_readable``
+adds the document's own DocPerm and User Permissions. A non-Administrator asking for
+``Completed`` or every status also gets the Completed actions they completed themselves
+(``completed_by``), which Frappe's query cannot return; those are read with an explicit scope
+(``_own_rows``). Any doctype a Workflow is applied to shows up. Only the Workflow Action's own
+fields are returned, with ``owner_full_name``: the full name of its ``owner``
 (the user whose save created it).
 
 Acting (``apply_action`` / ``apply_bulk_action``) goes through Frappe's
@@ -27,8 +30,10 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.model.workflow import WorkflowStateError, apply_workflow, get_transitions, get_workflow_name
+from frappe.permissions import has_permission
 from frappe.query_builder import Order
 from frappe.query_builder.functions import Count
+from pypika.terms import Criterion
 
 from da_services.utils.permissions import require_permission
 
@@ -88,8 +93,8 @@ def list_workflow_actions(
 
 
 def _permitted_rows(status, reference_doctypes, workflow_states, limit, start) -> tuple[list, int]:
-	"""``frappe.get_list``: DocPerm read plus Frappe's Workflow Action permission query (for a
-	non-Administrator, only Open rows whose permitted roles they hold)."""
+	"""DocPerm read plus Frappe's Workflow Action permission query (for a non-Administrator,
+	only Open rows whose permitted roles they hold), on documents the caller may read."""
 	filters: dict = {}
 	if status:
 		filters["status"] = status
@@ -97,20 +102,36 @@ def _permitted_rows(status, reference_doctypes, workflow_states, limit, start) -
 		filters["reference_doctype"] = ("in", reference_doctypes)
 	if workflow_states:
 		filters["workflow_state"] = ("in", workflow_states)
-	rows = frappe.get_list(
-		DOCTYPE,
-		filters=filters,
-		fields=list(FIELDS),
-		order_by="creation desc",
-		limit_start=start,
-		limit_page_length=limit,
+	action = frappe.qb.DocType(DOCTYPE)
+	query = {"filters": filters, "ignore_permissions": False}
+	page = frappe.qb.get_query(
+		DOCTYPE, fields=list(FIELDS), order_by="creation desc", limit=limit, offset=start, **query
 	)
-	# Same permission-aware query, counted. order_by="" drops the default ORDER BY, which
-	# PostgreSQL refuses next to COUNT(*).
-	total = frappe.get_list(DOCTYPE, filters=filters, fields=[{"COUNT": "*", "as": "total"}], order_by="")[
-		0
-	].total
+	count = frappe.qb.get_query(DOCTYPE, fields=[{"COUNT": "*", "as": "total"}], **query)
+	if frappe.session.user != "Administrator":
+		readable = _document_is_readable(action, reference_doctypes)
+		page, count = page.where(readable), count.where(readable)
+	rows = page.run(as_dict=True)
+	total = count.run(as_dict=True)[0].total
 	return rows, total
+
+
+def _document_is_readable(action, reference_doctypes: list[str] | None):
+	"""Condition on ``action``: the caller may read the document it points at.
+
+	One permission-aware subquery per doctype with Open actions, so that paging and the total
+	stay right. A doctype the caller cannot read at all is left out, not refused.
+	"""
+	filters: dict = {"status": "Open"}
+	if reference_doctypes:
+		filters["reference_doctype"] = ("in", reference_doctypes)
+	conditions = [
+		(action.reference_doctype == doctype)
+		& action.reference_name.isin(frappe.qb.get_query(doctype, fields=["name"], ignore_permissions=False))
+		for doctype in frappe.get_all(DOCTYPE, filters=filters, pluck="reference_doctype", distinct=True)
+		if frappe.db.exists("DocType", doctype) and has_permission(doctype, "read", print_logs=False)
+	]
+	return Criterion.any(conditions) if conditions else action.name.isnull()
 
 
 def _own_rows(user, status, reference_doctypes, workflow_states, limit, start) -> tuple[list, int]:
@@ -118,8 +139,8 @@ def _own_rows(user, status, reference_doctypes, workflow_states, limit, start) -
 
 	Frappe's permission query on Workflow Action keeps only Open rows, and cannot be widened,
 	so this reads the table with ``frappe.qb``, with the scope written out: the Open rows
-	Frappe would give (a permitted role is one of the caller's) and the Completed rows the
-	caller completed (``completed_by``). DocPerm read on Workflow Action is still required.
+	Frappe would give (a permitted role is one of the caller's), on documents the caller may
+	read, and the Completed rows the caller completed (``completed_by``). DocPerm read on Workflow Action is still required.
 	"""
 	require_permission(DOCTYPE, "read", user=user)
 	action = frappe.qb.DocType(DOCTYPE)
@@ -134,7 +155,7 @@ def _own_rows(user, status, reference_doctypes, workflow_states, limit, start) -
 			.select(permitted.parent)
 			.where(permitted.role.isin(frappe.get_roles(user)))
 		)
-		scope = open_for_my_roles | completed_by_me
+		scope = (open_for_my_roles & _document_is_readable(action, reference_doctypes)) | completed_by_me
 	if reference_doctypes:
 		scope &= action.reference_doctype.isin(reference_doctypes)
 	if workflow_states:
