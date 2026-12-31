@@ -178,6 +178,24 @@ class TestWorkflowActions(IntegrationTestCase):
 				self.assertNotIn(unreadable, names)
 				self.assertIn(self.sup_action, names)
 
+	def test_open_actions_on_documents_with_a_numeric_name_are_listed(self):
+		# An autoincrement name is a bigint: PostgreSQL (CI) refuses to compare it with reference_name.
+		doctype = "DA Password Reset OTP"
+		frappe.get_doc("User", SUP).add_roles("System Manager")  # the role that reads it
+		self.addCleanup(lambda: frappe.get_doc("User", SUP).remove_roles("System Manager"))
+		otp = frappe.get_doc({"doctype": doctype, "user": SUP, "otp_hash": "zztest"}).insert(
+			ignore_permissions=True
+		)
+		self.addCleanup(frappe.db.delete, doctype, {"name": otp.name})
+		action = _action(doctype, str(otp.name), C.ROLE_SUPERVISOR)
+		self.addCleanup(frappe.db.delete, "Workflow Action", {"name": action})
+		for status in ("Open", "all"):
+			with self.subTest(status), as_user(SUP):
+				out = api.list_workflow_actions(status=status, reference_doctype=doctype)
+				self.assertEqual(out["status"], "success", out)
+				self.assertEqual([i["name"] for i in out["data"]], [action])
+				self.assertEqual(out["meta"]["total"], 1)
+
 	def test_a_user_without_desk_access_is_refused(self):
 		with as_user(self.da_user):
 			out = api.list_workflow_actions()

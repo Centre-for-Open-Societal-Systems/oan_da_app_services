@@ -32,7 +32,7 @@ from frappe import _
 from frappe.model.workflow import WorkflowStateError, apply_workflow, get_transitions, get_workflow_name
 from frappe.permissions import has_permission
 from frappe.query_builder import Order
-from frappe.query_builder.functions import Count
+from frappe.query_builder.functions import Cast_, Count
 from pypika.terms import Criterion
 
 from da_services.utils.permissions import require_permission
@@ -126,12 +126,24 @@ def _document_is_readable(action, reference_doctypes: list[str] | None):
 	if reference_doctypes:
 		filters["reference_doctype"] = ("in", reference_doctypes)
 	conditions = [
-		(action.reference_doctype == doctype)
-		& action.reference_name.isin(frappe.qb.get_query(doctype, fields=["name"], ignore_permissions=False))
+		(action.reference_doctype == doctype) & action.reference_name.isin(_readable_names(doctype))
 		for doctype in frappe.get_all(DOCTYPE, filters=filters, pluck="reference_doctype", distinct=True)
 		if frappe.db.exists("DocType", doctype) and has_permission(doctype, "read", print_logs=False)
 	]
 	return Criterion.any(conditions) if conditions else action.name.isnull()
+
+
+def _readable_names(doctype: str):
+	"""Query of the names of the ``doctype`` documents the caller may read, as text.
+
+	``reference_name`` is text, but an autoincrement or UUID name is not on PostgreSQL, which
+	refuses to compare the two. Other names are left uncast, so their index is used.
+	"""
+	names = frappe.qb.get_query(doctype, fields=["name"], ignore_permissions=False)
+	if frappe.get_meta(doctype).autoname not in ("autoincrement", "UUID"):
+		return names
+	readable = names.as_("readable")
+	return frappe.qb.from_(readable).select(Cast_(readable.name, "varchar"))
 
 
 def _own_rows(user, status, reference_doctypes, workflow_states, limit, start) -> tuple[list, int]:
