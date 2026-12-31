@@ -10,6 +10,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import today
 
 from da_services.api.v1 import workflow as approvals_api
+from da_services.da_services.doctype.da_hierarchy.da_hierarchy import ROOT, ensure_root
 from da_services.integrations.da_registry import client as registry_client
 from da_services.integrations.da_registry.http import HttpDARegistryClient
 from da_services.integrations.da_registry.schemas import IntegrationResult
@@ -171,6 +172,75 @@ class TestKebeleAssignmentWorkflow(IntegrationTestCase):
 				name = self._in_force()
 				self.assertEqual(self._states(name), ("Approved", "Effective"))
 				self.assertEqual(self._open_actions(name), 0)
+
+	def _asked(self, name):
+		"""The approval notifications of an assignment, by user."""
+		rows = frappe.get_all(
+			"DA Notification",
+			filters={"reference_doctype": DOCTYPE, "reference_name": name, "event": "assignment_waiting"},
+			fields=["user", "kind", "title", "body", "href"],
+		)
+		self.assertEqual(len(rows), len({row.user for row in rows}))  # one each
+		return {row.user: row for row in rows}
+
+	def test_a_supervisors_assignment_asks_the_enabled_admins_to_approve(self):
+		disabled = frappe.copy_doc(frappe.get_doc("User", ADMIN))
+		disabled.update({"email": "kaswf-off@da.local", "username": None, "enabled": 0})
+		disabled.insert(ignore_permissions=True)
+		asked = self._asked(self._propose(SUP))
+		self.assertIn(ADMIN, asked)
+		self.assertFalse({SUP, self.da, disabled.name, "Administrator"} & set(asked))
+		row = asked[ADMIN]
+		self.assertEqual((row.kind, row.href), ("Approval", "/approvals"))
+		self.assertIn("waits for your approval", row.title)
+		self.assertIn(frappe.utils.get_fullname(SUP), row.body)
+
+	def _place(self, *chain):
+		"""Put ``chain`` in the DA Hierarchy, each one under the one before."""
+		parent = ROOT
+		for user in chain:
+			name = frappe.db.get_value("DA Hierarchy", {"user": user})
+			doc = (
+				frappe.get_doc("DA Hierarchy", name)
+				if name
+				else frappe.get_doc({"doctype": "DA Hierarchy", "user": user})
+			)
+			doc.update({"parent_da_hierarchy": parent, "is_group": 1, "status": "Active"})
+			parent = doc.save(ignore_permissions=True).name
+
+	def _admin(self, email):
+		doc = frappe.copy_doc(frappe.get_doc("User", ADMIN))
+		doc.update({"email": email, "username": None})
+		return doc.insert(ignore_permissions=True).name
+
+	def test_only_the_admins_above_the_da_in_the_hierarchy_are_asked(self):
+		top, elsewhere, no_node = (self._admin(f"kaswf-{n}@da.local") for n in ("top", "else", "none"))
+		ensure_root()
+		self._place(top, ADMIN, SUP, self.da)
+		self._place(elsewhere)
+		name = self._propose(SUP)
+		self.assertEqual(set(self._asked(name)), {top, ADMIN})
+		for user, can_open in ((ADMIN, True), (elsewhere, False)):  # why the others are not asked
+			self.assertEqual(frappe.has_permission(DOCTYPE, "read", doc=name, user=user), can_open)
+
+		frappe.db.set_value("DA Hierarchy", {"user": ADMIN}, "status", "Inactive")
+		self.assertEqual(set(self._asked(self._propose(SUP, KEBELE_C))), {top})
+
+		self._place(SUP, self.da)  # no Administrator above any more
+		asked = self._asked(self._propose(SUP))
+		self.assertIn(no_node, asked)
+		self.assertFalse({top, ADMIN, elsewhere} & set(asked))
+
+	def test_an_assignment_approved_on_create_asks_no_one(self):
+		self.assertEqual(self._asked(self._propose(ADMIN)), {})
+		with as_user(SUP):  # the sync runs in any session
+			self.assertEqual(self._asked(self._in_force()), {})
+
+	def test_a_failed_approval_notification_keeps_the_assignment(self):
+		with patch("da_services.services.notifications.notify", side_effect=RuntimeError):
+			name = self._propose(SUP)
+		self.assertEqual(self._states(name), ("Pending", "Proposed"))
+		self.assertEqual(self._asked(name), {})
 
 	def test_a_replaced_assignment_can_no_longer_be_approved(self):
 		first = self._propose(SUP)

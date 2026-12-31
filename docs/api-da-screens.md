@@ -678,12 +678,15 @@ matching row, not just the current page.
 The row is created with `frappe.new_doc` as `state = Proposed` and `mode = Automatic`, with the caller's
 permissions; the message is "Assignment proposed". A Proposed row is a decision waiting for review, not a posting
 in force: saving it marks only the DA's earlier pending rows (Proposed / Validated / Flagged) `Superseded`, and
-the DA's Effective row, their User Permissions and their Kebele stay as they were. No notification is sent.
+the DA's Effective row, their User Permissions and their Kebele stay as they were. The DA is not
+notified; each enabled OAN Administrator above the DA in the DA Hierarchy (when there is none,
+each one with no DA Hierarchy node) gets a `DA Notification` (kind `Approval`, event `assignment_waiting`,
+href `/approvals`), unless the creator is an OAN Administrator, whose own row is approved on create.
 
 The `DA Notification` (kind `Assignment`, event `assignment_created`, title "Assigned to {Kebele name}", body =
 `reason`, href `/assignments`) comes from the doctype's `after_insert` for a new **Effective** row, from any path
 (Desk, import, the DA Registry sync). A Flagged row sends `assignment_flagged` ("Assignment to {Kebele name}
-flagged", body = `geofence_reason`) instead. Other states send nothing.
+flagged", body = `geofence_reason`) instead. Other states send the DA nothing.
 
 An **Effective** row also moves its user's DA Hierarchy node to the row's `region`, `zone`, `woreda` and `kebele`
 (`on_update` of DA Kebele Assignment: on insert, and when a row is later saved as Effective). A user with no
