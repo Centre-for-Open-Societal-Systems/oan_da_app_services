@@ -48,7 +48,7 @@ Frontend nav (`NAV_GROUPS`), DA items in bold:
 | Performance | **/performance**, **/surveys** | DA, Supervisor, Executive (+ Admin on /surveys) |
 | Administration | /admin/users, /admin/reports, /admin/settings | Admin (reports: officers) |
 
-Approvals inbox (`/approvals`): `GET /approvals?status&reference_doctype&workflow_state&limit&start` lists the Open Frappe Workflow Actions of the caller's roles, and with `status=Completed` / `all` also the ones the caller completed (Administrator: every action) (Workflow Action fields, plus `owner_full_name`), for any doctype with a Workflow; the detail is `GET /approvals/{reference_doctype}/{reference_name}` (the document, the caller's available actions and its Workflow / remark history); Approve / Reject (one, or the checked ones) are `POST /approvals/action {update_action, reference_doctype, reference_name, remark}` and `POST /approvals/bulk_action {update_action, documents[], remark}` (Frappe `apply_workflow`) (see [workflow-actions-integration.md](workflow-actions-integration.md)).
+Approvals inbox (`/approvals`): `GET /approvals?status&reference_doctype&workflow_state&limit&start` lists the Open Frappe Workflow Actions of the caller's roles on documents they may read (User Permissions), and with `status=Completed` / `all` also the ones the caller completed (Administrator: every action) (Workflow Action fields, plus `owner_full_name`), for any doctype with a Workflow; the detail is `GET /approvals/{reference_doctype}/{reference_name}` (the document, the caller's available actions and its Workflow / remark history); Approve / Reject (one, or the checked ones) are `POST /approvals/action {update_action, reference_doctype, reference_name, remark}` and `POST /approvals/bulk_action {update_action, documents[], remark}` (Frappe `apply_workflow`) (see [workflow-actions-integration.md](workflow-actions-integration.md)).
 
 Routes without a nav item that the DA still uses: `/farmers/new`, `/farmers/{id}`, `/farmers/{id}/services`,
 `/visits` and `/visits/{id}` (planner, reached from the dashboard), `/visits/{id}/outcome`, `/assignments`
@@ -678,12 +678,15 @@ matching row, not just the current page.
 The row is created with `frappe.new_doc` as `state = Proposed` and `mode = Automatic`, with the caller's
 permissions; the message is "Assignment proposed". A Proposed row is a decision waiting for review, not a posting
 in force: saving it marks only the DA's earlier pending rows (Proposed / Validated / Flagged) `Superseded`, and
-the DA's Effective row, their User Permissions and their Kebele stay as they were. No notification is sent.
+the DA's Effective row, their User Permissions and their Kebele stay as they were. The DA is not
+notified; each enabled OAN Administrator above the DA in the DA Hierarchy (when there is none,
+each one with no DA Hierarchy node) gets a `DA Notification` (kind `Approval`, event `assignment_waiting`,
+href `/approvals`), unless the creator is an OAN Administrator, whose own row is approved on create.
 
 The `DA Notification` (kind `Assignment`, event `assignment_created`, title "Assigned to {Kebele name}", body =
 `reason`, href `/assignments`) comes from the doctype's `after_insert` for a new **Effective** row, from any path
 (Desk, import, the DA Registry sync). A Flagged row sends `assignment_flagged` ("Assignment to {Kebele name}
-flagged", body = `geofence_reason`) instead. Other states send nothing.
+flagged", body = `geofence_reason`) instead. Other states send the DA nothing.
 
 An **Effective** row also moves its user's DA Hierarchy node to the row's `region`, `zone`, `woreda` and `kebele`
 (`on_update` of DA Kebele Assignment: on insert, and when a row is later saved as Effective). A user with no

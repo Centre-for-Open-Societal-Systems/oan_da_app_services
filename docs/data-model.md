@@ -517,7 +517,8 @@ sync keep `Pending`.
 | `client_op_id` | | idempotency |
 
 `after_insert` supersedes the rows this decision replaces, syncs User Permissions and sends the DA a
-`DA Notification` (`assignment_created` for Effective, `assignment_flagged` for Flagged).
+`DA Notification` (`assignment_created` for Effective, `assignment_flagged` for Flagged). It also sends the
+OAN Administrators above the DA in the DA Hierarchy one (`assignment_waiting`), except for a system-generated row or an OAN Administrator's own.
 
 The geofence check (`utils/geofence.py`) is kept, but the geo masters (4.1) hold no Kebele
 boundary, so every assignment records `geofence_result` = Not checked.

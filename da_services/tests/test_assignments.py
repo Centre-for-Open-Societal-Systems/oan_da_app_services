@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -97,6 +98,11 @@ class TestGeofence(unittest.TestCase):
 
 class TestAssignments(IntegrationTestCase):
 	def setUp(self):
+		# These rows are made as Administrator, whose assignments a site Workflow approves on create
+		# (test_kebele_assignment_workflow covers that).
+		no_workflow = patch("da_services.services.workflow_levels.get_workflow_name", return_value=None)
+		no_workflow.start()
+		self.addCleanup(no_workflow.stop)
 		frappe.set_user("Administrator")
 		for dt in DOCTYPES:
 			frappe.db.delete(dt)

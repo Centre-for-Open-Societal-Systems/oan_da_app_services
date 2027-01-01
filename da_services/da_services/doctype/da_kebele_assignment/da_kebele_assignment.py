@@ -23,9 +23,12 @@ record are not sent back.
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.model.workflow import get_workflow_name
+from frappe.utils import get_fullname
 
 from da_services.integrations.da_registry.client import DARegistryError, get_client
 from da_services.integrations.da_registry.schemas import ProfileUpdate
+from da_services.services import constants as C
 from da_services.services.kebele_user_permissions import sync_user_permissions
 from da_services.services.profile_fields import build_geo_chain
 
@@ -76,6 +79,7 @@ class DAKebeleAssignment(Document):
 		for user in users:
 			sync_user_permissions(user)
 		self._notify_da()
+		self._notify_administrators()
 
 	def _notify_da(self):
 		"""Tell the DA about a new Effective or Flagged decision with a DA Notification.
@@ -106,6 +110,36 @@ class DAKebeleAssignment(Document):
 			)
 		except Exception:
 			frappe.log_error(title=f"DA Kebele Assignment {self.name}: notification failed")
+
+	def _notify_administrators(self):
+		"""Ask the OAN Administrators above the DA in the DA Hierarchy to approve a new assignment.
+
+		Not for a system-generated row or an OAN Administrator's own: both are approved on create.
+		Best effort: a failure is logged and never fails the assignment.
+		"""
+		if self.is_system_generated or C.ROLE_ADMIN in frappe.get_roles(self.owner):
+			return
+		from da_services.services.notifications import administrators_above, notify
+
+		try:
+			kebele_name = frappe.db.get_value("DA Kebele", self.kebele, "kebele_name") or self.kebele
+			title = _("Kebele assignment of {0} to {1} waits for your approval").format(
+				get_fullname(self.user), kebele_name
+			)
+			for admin in administrators_above(self.user):
+				notify(
+					admin,
+					kind="Approval",
+					title=title,
+					body=_("Created by {0}.").format(get_fullname(self.owner)),
+					href="/approvals",
+					event="assignment_waiting",
+					reference_doctype=self.doctype,
+					reference_name=self.name,
+					da_id=self.da_id,
+				)
+		except Exception:
+			frappe.log_error(title=f"DA Kebele Assignment {self.name}: approval notification failed")
 
 	def on_update(self):
 		self._update_hierarchy()  # on insert too: Frappe runs on_update after after_insert
@@ -156,6 +190,9 @@ class DAKebeleAssignment(Document):
 			# Set where the row is not a user's decision: the DA Registry assignment sync (the row
 			# comes from the registry record), seed_demo and test setup.
 			return
+		if self.flags.registry_pushed == self.kebele:
+			# An OAN Administrator's row is approved, and sent, in a save inside its own insert.
+			return
 		# On insert there is no earlier version, though a db_set in after_insert loads one.
 		before = None if self.flags.in_insert else self.get_doc_before_save()
 		if before and before.state == "Effective" and before.kebele == self.kebele:
@@ -187,6 +224,7 @@ class DAKebeleAssignment(Document):
 			},
 			update_modified=False,
 		)
+		self.flags.registry_pushed = self.kebele
 
 	def _registry_push_failed(self, error: str | None):
 		"""Log the failure and stop the save: the whole save is rolled back."""
@@ -218,13 +256,21 @@ class DAKebeleAssignment(Document):
 			order_by="creation asc",
 			pluck="name",
 		)
+		values = {"state": "Superseded", "superseded_by": self.name}
+		if get_workflow_name("DA Kebele Assignment"):
+			values["workflow_state"] = "Superseded"
+			# A replaced row must not be approved any more.
+			if prior:
+				frappe.db.delete(
+					"Workflow Action",
+					{
+						"reference_doctype": "DA Kebele Assignment",
+						"reference_name": ("in", prior),
+						"status": "Open",
+					},
+				)
 		for name in prior:
-			frappe.db.set_value(
-				"DA Kebele Assignment",
-				name,
-				{"state": "Superseded", "superseded_by": self.name},
-				update_modified=True,
-			)
+			frappe.db.set_value("DA Kebele Assignment", name, values, update_modified=True)
 		if prior:
 			self.db_set("supersedes", prior[-1], update_modified=False)
 		return prior

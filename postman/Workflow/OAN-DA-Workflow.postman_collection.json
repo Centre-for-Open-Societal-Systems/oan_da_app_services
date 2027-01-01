@@ -135,7 +135,7 @@
               }
             ],
             "url": "{{base_url}}/api/v1/da-services/approvals?limit=50&start=0",
-            "description": "The Open Workflow Actions of any doctype with a Workflow whose permitted roles the caller holds, newest first. Each item is the Workflow Action's own fields: name, reference_doctype, reference_name, workflow_state, status, user, completed_by, completed_by_role, owner, owner_full_name (the owner's full name), creation, modified."
+            "description": "The Open Workflow Actions of any doctype with a Workflow whose permitted roles the caller holds, on documents they may read (DocPerm and User Permissions), newest first. Each item is the Workflow Action's own fields: name, reference_doctype, reference_name, workflow_state, status, user, completed_by, completed_by_role, owner, owner_full_name (the owner's full name), creation, modified."
           },
           "event": [
             {
@@ -227,7 +227,7 @@
               }
             ],
             "url": "{{base_url}}/api/v1/da-services/approvals?status=all",
-            "description": "status: Open (default), Completed or all. Administrator gets every action of that status. Anyone else gets the Open actions whose permitted roles they hold, and, for Completed / all, the Completed actions they completed themselves (completed_by = the caller)."
+            "description": "status: Open (default), Completed or all. Administrator gets every action of that status. Anyone else gets the Open actions whose permitted roles they hold, on documents they may read, and, for Completed / all, the Completed actions they completed themselves (completed_by = the caller)."
           },
           "event": [
             {
