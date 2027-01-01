@@ -8,7 +8,7 @@ this file only holds the constants of this repository and loads that file at OAN
     package_chart.py package   develop: writes built-chart/oan-da-services-<version>.tgz
     package_chart.py promote   staging: the develop chart of this source tree, its image also tagged for staging;
                                main: the staging chart of this source tree, as the release candidate
-    package_chart.py publish   adds built-chart/ to repository/<branch>/ of oan-helm (repository/staging/ on main)
+    package_chart.py publish   adds built-chart/ to repository/<branch>/ of oan-helm (repository/main/ on main)
     package_chart.py gateway-package, gateway-publish   the same for the routes chart apisix/k8s
     package_chart.py release-uat   main only: opens the oan-helm pull request that points UAT at the release candidate
 
@@ -51,8 +51,7 @@ CONFIG = {
 	"release_candidate": {
 		"values_overlay": "helm/environments/uat/oan-da-services.yaml",
 		"gateway_values_overlay": "helm/environments/uat/oan-da-services-gateway.yaml",
-		"install": "Then run environments/ati/install/da-app.sh for ONLY=da-services and ONLY=da-services-gateway from an "
-		"up-to-date oan-helm main.",
+		"install": "The same Jenkins build installs it on UAT; merge once that build is green.",
 	},
 }
 
