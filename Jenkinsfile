@@ -3,7 +3,7 @@ pipeline {
 
     options {
         disableConcurrentBuilds()
-        timeout(time: 90, unit: 'MINUTES')
+        timeout(time: 150, unit: 'MINUTES')
     }
 
     environment {
@@ -339,9 +339,9 @@ docker builder prune -f --max-used-space 10gb > /dev/null || true
 
         // ---- main -> release candidate N.N.N-rc.<build>, then the UAT (ATI oan-cluster) pull request in oan-helm ----
         // Nothing is rebuilt: the staging chart of this same source tree and its image get the -rc version, and the chart is
-        // published to repository/staging/ of oan-helm, where -rc versions belong. release-uat then opens the pull
-        // request that moves the UAT pin to it. Merging that approves the release; an operator installs it with oan-helm's
-        // environments/ati/install/da-app.sh, which uses helm/environments/uat of the released commit.
+        // published to repository/main/ of oan-helm. release-uat then opens the pull request that moves the UAT pin to it, and
+        // the last stage installs it on UAT from the branch of that pull request, with helm/environments/uat of the released
+        // commit. Merge the pull request once the build is green, so oan-helm records what UAT runs.
         stage('main → release candidate chart') {
             when { branch 'main' }
             steps {
@@ -375,6 +375,89 @@ docker builder prune -f --max-used-space 10gb > /dev/null || true
             steps {
                 withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
                     sh 'python3 ci/package_chart.py release-uat'
+                }
+            }
+        }
+
+        // Nothing reaches UAT unless every GitHub check of this commit passed, as in oan_farmer_app_service. It waits up to 30
+        // minutes for running ones, here and not in the next stage, which holds the only executor of its label.
+        stage('main → checks green') {
+            when { branch 'main' }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+                    sh '''#!/usr/bin/env bash
+                        set -euo pipefail
+                        check=$(mktemp)
+                        trap 'rm -f "$check"' EXIT
+                        curl -fsSL --retry 3 -o "$check" \
+                            https://raw.githubusercontent.com/Centre-for-Open-Societal-Systems/oan-helm/main/scripts/ci/require_green_checks.sh
+                        bash "$check" Centre-for-Open-Societal-Systems/oan_da_app_services HEAD
+                    '''
+                }
+            }
+        }
+
+        // Every merge to main is installed on UAT, from the branch the release pull request was opened with: only the API and its routes,
+        // never the releases of the UI, which have their own repository and release. The script stops before any change when the cluster is
+        // not oan-cluster, the version cannot be told to be newer than what UAT runs (the first -rc after a -staging version of
+        // the same N.N.N is installed by hand), or the dry run or the database backup fails.
+        // No automatic rollback: Helm cannot undo a Frappe migration. After a failed install, fix the cause and start a build of
+        // main by hand (only that may upgrade a failed release).
+        stage('main → UAT oan-cluster (helm)') {
+            when { beforeAgent true; branch 'main' }
+            // The registries' prod deploys run here: ATI allows only the Jenkins controller's address. It has one executor,
+            // shared with them, and neither helm nor kubectl: both run from the images those deploys use. Never build here.
+            agent { label 'ati-prod-deploy' }
+            options { timeout(time: 60, unit: 'MINUTES') }
+            steps {
+                script {
+                    env.RETRY_FAILED = currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause').isEmpty() ? '0' : '1'
+                }
+                withCredentials([file(credentialsId: 'uat-da-app-deployer-kubeconfig', variable: 'KUBECONFIG')]) {
+                    sh '''#!/usr/bin/env bash
+                        set -euo pipefail
+                        release="uat/oan-da-services-$IMMUTABLE_TAG"
+                        rm -rf oan-helm-uat uat-tools
+                        trap 'rm -rf "$WORKSPACE/oan-helm-uat" "$WORKSPACE/uat-tools"' EXIT
+                        git clone --quiet --depth 1 --filter=blob:none --sparse --no-checkout --branch "$release" \
+                            https://github.com/Centre-for-Open-Societal-Systems/oan-helm.git oan-helm-uat
+                        cd oan-helm-uat
+                        git sparse-checkout set scripts/ci environments/ati
+                        git checkout --quiet "$release"
+
+                        # Commands on PATH, not functions: oan-helm's scripts start shells of their own. Temporary files
+                        # go under the workspace, the only folder the containers see.
+                        mkdir -p "$WORKSPACE/uat-tools/tmp"
+                        tool() {
+                            {
+                                echo '#!/bin/sh'
+                                echo 'exec docker run --rm -i --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e KUBECONFIG=/kubeconfig -v "$KUBECONFIG:/kubeconfig:ro" -v "$WORKSPACE:$WORKSPACE" -w "$PWD" '"$2"' "$@"'
+                            } > "$WORKSPACE/uat-tools/$1"
+                            chmod +x "$WORKSPACE/uat-tools/$1"
+                        }
+                        tool helm alpine/helm:3.19.0
+                        tool kubectl registry.k8s.io/kubectl:v1.31.4
+                        export PATH="$WORKSPACE/uat-tools:$PATH" TMPDIR="$WORKSPACE/uat-tools/tmp"
+
+                        bash scripts/ci/deliver_uat_app.sh da-app da-services da-services-gateway
+
+                        # The installer waits for the Deployments only: also wait for the release's Jobs (site-config
+                        # runs bench migrate), so that a failed migration fails this build.
+                        jobs=$(helm get manifest da-services -n da-app \
+                            | awk '/^---/{job=0} /^kind: Job$/{job=1} job && /^  name: /{print $2; job=0}')
+                        [ -n "$jobs" ] || { echo "STOP: no Jobs found in release da-services"; exit 1; }
+                        for job in $jobs; do
+                            state=""
+                            for i in $(seq 1 90); do
+                                state=$(kubectl get job "$job" -n da-app \
+                                    -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type} {end}' || true)
+                                case "$state" in *Complete*|*Failed*) break ;; esac
+                                sleep 10
+                            done
+                            echo "job $job: ${state:-not finished}"
+                            case "$state" in *Complete*) ;; *) echo "STOP: $job did not complete; the database may be partly migrated"; exit 1 ;; esac
+                        done
+                    '''
                 }
             }
         }
